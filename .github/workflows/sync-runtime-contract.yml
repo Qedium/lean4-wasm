@@ -1,0 +1,121 @@
+name: Sync · runtime contract
+run-name: Sync runtime contract · ${{ inputs.arch }} · ${{ inputs.ref }}
+
+# 可选、手动触发的跨仓契约同步。它既不接入 runtime-wasm32.yml / spike-wasm64.yml，
+# 也不参与核心发布流：发布与 5 层一致性门禁通过后，由维护者按需手动运行。
+#
+# 权限（最小集，二选一）：
+#   * GitHub App（推荐）：安装到 Qedium/lean-init-ide，仅授予 `Contents: write` +
+#     `Pull requests: write`，将 App ID / 私钥存为仓库变量 `APP_ID` 与密钥 `APP_PRIVATE_KEY`；
+#   * 细粒度或经典 PAT：仅对 Qedium/lean-init-ide 授予 `contents: write` + `pull_requests: write`，
+#     存为 secret `CONTRACT_SYNC_TOKEN`。
+# 本仓在此流程中只读。
+
+on:
+  workflow_dispatch:
+    inputs:
+      arch:
+        description: 需要同步的运行时架构
+        type: choice
+        options: [wasm32, wasm64]
+        default: wasm32
+      ref:
+        description: 本仓中包含已发布清单的 ref/tag
+        required: true
+        default: wasm64-v4.36.0
+      dry_run:
+        description: 仅渲染差异，不推送、不提 PR
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-runtime-contract-${{ inputs.arch }}
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    name: 同步 ${{ inputs.arch }} 运行时契约
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TARGET_REPO: Qedium/lean-init-ide
+      ARCH: ${{ inputs.arch }}
+      DRY_RUN: ${{ inputs.dry_run }}
+      GH_TOKEN: ${{ secrets.CONTRACT_SYNC_TOKEN }}
+    steps:
+      - name: 检出运行时仓（只读）
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref }}
+          path: runtime
+          persist-credentials: false
+
+      - name: 解析清单路径与版本
+        id: manifest
+        run: |
+          set -euo pipefail
+          case "$ARCH" in
+            wasm64) SRC=wasm-foundry/config/lean4-wasm64-runtime.json; DEST=config/lean4-wasm64-runtime.json ;;
+            *)      SRC=wasm-foundry/config/lean4-runtime.json;        DEST=config/lean4-runtime.json ;;
+          esac
+          VERSION=$(node -p "require('./runtime/${SRC}').leanVersion")
+          {
+            echo "src=${SRC}"
+            echo "dest=${DEST}"
+            echo "version=${VERSION}"
+          } >> "$GITHUB_OUTPUT"
+          echo "本仓清单：${SRC}（Lean ${VERSION}）→ 目标：${DEST}"
+
+      - name: 检出主应用仓
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: Qedium/lean-init-ide
+          token: ${{ secrets.CONTRACT_SYNC_TOKEN }}
+          path: target
+
+      - name: 生成差异
+        id: diff
+        run: |
+          set -euo pipefail
+          cp "runtime/${{ steps.manifest.outputs.src }}" "target/${{ steps.manifest.outputs.dest }}"
+          if git -C target diff --quiet -- "${{ steps.manifest.outputs.dest }}"; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "清单无变化，跳过提交。"
+            exit 0
+          fi
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          git -C target --no-pager diff --stat -- "${{ steps.manifest.outputs.dest }}"
+          git -C target --no-pager diff -- "${{ steps.manifest.outputs.dest }}"
+
+      - name: 提交并提 PR
+        if: steps.diff.outputs.changed == 'true' && inputs.dry_run == false
+        run: |
+          set -euo pipefail
+          BRANCH="chore/runtime-contract-${ARCH}-v${{ steps.manifest.outputs.version }}"
+          BASE=$(gh repo view "$TARGET_REPO" --json defaultBranchRef -q .defaultBranchRef.name)
+
+          git -C target config user.name "qedium-runtime-sync[bot]"
+          git -C target config user.email "runtime-sync@users.noreply.github.com"
+          git -C target switch -c "$BRANCH"
+          git -C target add "${{ steps.manifest.outputs.dest }}"
+          git -C target commit -m "chore: sync ${ARCH} runtime contract to ${{ steps.manifest.outputs.version }}"
+          git -C target push -u origin "$BRANCH" --force
+
+          if gh pr view "$BRANCH" --repo "$TARGET_REPO" >/dev/null 2>&1; then
+            echo "已存在对应 PR，分支已更新。"
+          else
+            gh pr create --repo "$TARGET_REPO" --base "$BASE" --head "$BRANCH" \
+              --title "chore: sync ${ARCH} runtime contract to ${{ steps.manifest.outputs.version }}" \
+              --body "在 \`Qedium/lean4-wasm\` 的 5 层一致性门禁通过并发布 \`${ARCH}\` 产物后，将 \`${{ steps.manifest.outputs.src }}\` 同步到 \`${{ steps.manifest.outputs.dest }}\`。
+
+          来源：${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
+          架构：${ARCH}
+          Lean 版本：${{ steps.manifest.outputs.version }}"
+          fi
+
+      - name: 干跑提示
+        if: steps.diff.outputs.changed == 'true' && inputs.dry_run == true
+        run: echo "dry_run=true：已展示差异，未推送、未提 PR。"

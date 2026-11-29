@@ -4,7 +4,7 @@
 
 本仓库是 `leanprover/lean4`（当前基线 `v4.36.0`）面向 WebAssembly 的 ABI 兼容软 Fork：
 - 仓根 `src/` 保存转正后的 Emscripten / MEMORY64 / 显式工作栈原生 Commit；
-- 本目录 `wasm-foundry/` 承接全部 WASM 运行时构建、差分等价门禁、深栈探针与 R2 / 魔搭镜像发布工具链，对接主应用仓 [lean-online/lean-init-ide](https://github.com/lean-online/lean-init-ide)。
+- 本目录 `wasm-foundry/` 承接全部 WASM 运行时构建、差分等价门禁、深栈探针与 R2 / 魔搭镜像发布工具链，对接主应用仓 [Qedium/lean-init-ide](https://github.com/Qedium/lean-init-ide)。
 
 ## 1. 目录职责
 
@@ -15,7 +15,7 @@
 | `scripts/*.mjs` | wasm32 打包（zstd level 19）、扩展打包、R2 / 魔搭上传与清单校验 | 源解析用 `scripts/lib/manifest-sources.mjs`；S3 参数解析用 `scripts/lib/upload-config.mjs` |
 | `scripts/patches/` | 4.35.0 时代的增量 emscripten 补丁（历史） | 仅供重建 `runtime-v4.35.0` 历史资产；wasm32 / wasm64 现已直接编译仓根软 Fork 源码（ADR-06），补丁不再参与日常构建 |
 | `scripts/depth-probe/` | Emscripten 递归深度与 WHNF 尾调用探针 | 手写 C/C++ 受 `.clang-format` / `.clang-tidy` / `scripts/check-cpp.sh` 约束 |
-| `config/` | `lean4-runtime.json` 与 `lean4-wasm64-runtime.json` | 产物发版后同步更新主应用仓 `lean-online/lean-init-ide` 的对应清单（wasm32 同步需在主仓重跑 `pnpm run patch:lsp`） |
+| `config/` | `lean4-runtime.json` 与 `lean4-wasm64-runtime.json` | 产物发版后同步更新主应用仓 `Qedium/lean-init-ide` 的对应清单（wasm32 同步需在主仓重跑 `pnpm run patch:lsp`） |
 
 ## 2. 红线
 

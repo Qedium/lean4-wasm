@@ -50,6 +50,8 @@ jobs:
         run: pnpm run typecheck
       - name: 资产清单校验
         run: pnpm run verify:manifest
+      - name: 文档与契约校验
+        run: pnpm run verify:docs
 
   test:
     name: 单元测试与覆盖率

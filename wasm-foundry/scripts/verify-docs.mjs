@@ -1,6 +1,9 @@
 #!/usr/bin/env node
-// 文档双语一致性校验：X.md 必须有 X.en.md，首行语言切换必须互链，
-// 两种语言的内部 .md 链接不得串语，且所有相对文档链接必须存在。
+// 文档与契约校验（零外部依赖，Node 24）：
+// 1. 双语一致性：X.md 必须有 X.en.md，首行语言切换必须互链，两种语言内部链接不得串语，且所有相对文档链接必须存在；
+// 2. 旧组织名防回归：全仓禁止残留 lean-online（应改为 Qedium）；
+// 3. 过时声明拦截：禁止再出现「Issues/Discussions 已关闭 / disabled on purpose」类表述；
+// 4. DIVERGENCES 契约完整性：登记簿引用的相对文件必须存在，且 DIV-xxx 编号与代码登记双向同步。
 // 与主仓 lean-init-ide 的 locale-parity / verify:docs 设计保持一致。
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
@@ -69,6 +72,102 @@ for (const abs of docs) {
     }
     if (!existsSync(resolve(dirname(abs), target))) {
       errors.push(`${rel(abs)}: 文档链接不存在 ${target}`);
+    }
+  }
+}
+
+// --- 旧组织名防回归 / 过时 Issues 声明 / DIVERGENCES 契约完整性 ---
+
+const REPO_ROOT = resolve(ROOT, '..');
+const TEXT_EXTENSIONS = new Set([
+  '.md',
+  '.json',
+  '.ts',
+  '.mjs',
+  '.js',
+  '.yml',
+  '.yaml',
+  '.sh',
+  '.lean',
+  '.txt',
+  '.toml',
+]);
+// 校验脚本自身必然包含被拦截的字面量（组织名与过时声明），不参与残留扫描。
+const SKIP_FILES = new Set(['pnpm-lock.yaml', 'verify-docs.mjs']);
+
+const collectTextFiles = (dir, out) => {
+  for (const name of readdirSync(dir).sort()) {
+    if (SKIP_DIRS.has(name) || SKIP_FILES.has(name)) continue;
+    const abs = join(dir, name);
+    if (statSync(abs).isDirectory()) collectTextFiles(abs, out);
+    else if (TEXT_EXTENSIONS.has(name.slice(name.lastIndexOf('.')))) out.push(abs);
+  }
+};
+
+const residueFiles = [];
+collectTextFiles(ROOT, residueFiles);
+if (existsSync(join(REPO_ROOT, '.github'))) {
+  collectTextFiles(join(REPO_ROOT, '.github'), residueFiles);
+}
+residueFiles.push(join(REPO_ROOT, 'README.md'));
+
+const STALE_ISSUES_PATTERNS = [
+  /Issues\s*与\s*Discussions\s*在本仓是关闭的/,
+  /Issues and Discussions are disabled on\s*purpose/i,
+  /disabled on purpose/i,
+];
+
+for (const abs of residueFiles) {
+  if (!existsSync(abs)) continue;
+  const content = read(abs);
+  const repoPath = relative(REPO_ROOT, abs).split('\\').join('/');
+  if (content.includes('lean-online')) {
+    errors.push(`${repoPath}: 残留旧组织名 lean-online（应改为 Qedium）`);
+  }
+  if (STALE_ISSUES_PATTERNS.some((pattern) => pattern.test(content))) {
+    errors.push(`${repoPath}: 含过时的 Issues/Discussions 关闭声明（应改为分流契约）`);
+  }
+}
+
+const divergenceDocs = [
+  join(ROOT, 'docs', 'DIVERGENCES.md'),
+  join(ROOT, 'docs', 'DIVERGENCES.en.md'),
+];
+const divergenceRegistry = join(ROOT, 'scripts', 'lib', 'divergences.ts');
+if (!existsSync(divergenceRegistry)) {
+  errors.push('scripts/lib/divergences.ts: 有意差异登记簿缺失');
+}
+
+const NON_MD_REF_RE = /\]\(([^)\s#?]+\.(?:ts|mjs|js|json|sh|yml|yaml|lean))\)/g;
+for (const abs of divergenceDocs) {
+  if (!existsSync(abs)) {
+    errors.push(`${rel(abs)}: 有意差异登记簿缺失`);
+    continue;
+  }
+  for (const match of read(abs).matchAll(NON_MD_REF_RE)) {
+    const target = match[1];
+    if (/^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith('/')) continue;
+    if (!existsSync(resolve(dirname(abs), target))) {
+      errors.push(`${rel(abs)}: DIVERGENCES 引用不存在 ${target}`);
+    }
+  }
+}
+
+if (existsSync(divergenceRegistry) && existsSync(divergenceDocs[0])) {
+  const documentedIds = [...read(divergenceDocs[0]).matchAll(/^##\s+(DIV-\d+)\b/gm)].map(
+    (match) => match[1],
+  );
+  const registeredIds = [...read(divergenceRegistry).matchAll(/id:\s*'(DIV-\d+)'/g)].map(
+    (match) => match[1],
+  );
+  for (const id of documentedIds) {
+    if (!registeredIds.includes(id)) {
+      errors.push(`docs/DIVERGENCES.md: ${id} 未在 scripts/lib/divergences.ts 登记`);
+    }
+  }
+  for (const id of registeredIds) {
+    if (!documentedIds.includes(id)) {
+      errors.push(`scripts/lib/divergences.ts: ${id} 缺少 docs/DIVERGENCES.md 登记`);
     }
   }
 }

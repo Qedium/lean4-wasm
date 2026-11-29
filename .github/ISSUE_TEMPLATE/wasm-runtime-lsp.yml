@@ -1,0 +1,76 @@
+name: WASM runtime / LSP worker
+description: Report a WASM runtime, LSP worker, memory-model, or build-chain issue in this repository.
+title: '[wasm-runtime] '
+labels: ['bug']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This repository owns the WebAssembly runtime: `wasm32` / experimental `wasm64` builds, the LSP worker,
+        the memory model, and the build/consistency toolchain under `wasm-foundry/`.
+
+        Frontend IDE, curriculum, and i18n issues belong in
+        [Qedium/lean-init-ide](https://github.com/Qedium/lean-init-ide/issues).
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - wasm32 runtime
+        - wasm64 runtime (experimental)
+        - LSP worker / diagnostics
+        - memory64 / stack model
+        - build chain / Emscripten
+        - differential / consistency gate
+    validations:
+      required: true
+  - type: input
+    id: runtime-tag
+    attributes:
+      label: Runtime tag / Lean version
+      description: e.g. `runtime-v4.36.0`, `runtime-v4.36.0-wasm64`, or the `LEAN_PIN` version.
+      placeholder: runtime-v4.36.0
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Minimal steps or a minimal Lean snippet; avoid Mathlib/Batteries dependencies where possible.
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected-actual
+    attributes:
+      label: Expected behavior vs actual behavior
+      description: What you expected, and what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Browser/Chrome version, OS, Node version, and whether wasm32 or wasm64.
+      placeholder: Chrome 120 / macOS 15 / Node 24 / wasm64
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / stderr
+      description: Paste relevant `[LEAN_WASM_ERR]` markers, traps, or gate output.
+      render: shell
+    validations:
+      required: false
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: Confirmations
+      options:
+        - label: I reduced this to a minimal, self-contained reproduction.
+          required: true
+        - label: This is a runtime/LSP/build issue, not a frontend, curriculum, or i18n issue.
+          required: true

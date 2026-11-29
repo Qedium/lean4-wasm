@@ -1,0 +1,73 @@
+name: Build & CI
+description: Report build failures, cache problems, workflow issues, or release/publish problems in this repository.
+title: '[build-ci] '
+labels: ['bug']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form for CI and build-chain problems: workflow failures, cache mismatches, actionlint errors,
+        release/publish steps, or the 5-layer consistency gate.
+
+        Frontend IDE, curriculum, and i18n issues belong in
+        [Qedium/lean-init-ide](https://github.com/Qedium/lean-init-ide/issues).
+  - type: dropdown
+    id: workflow
+    attributes:
+      label: Affected workflow
+      options:
+        - ci.yml
+        - runtime-wasm32.yml
+        - spike-wasm64.yml
+        - native-consistency-gate.yml
+        - cpp-gate.yml
+        - depth-probe.yml
+        - modelscope.yml
+        - other
+    validations:
+      required: true
+  - type: input
+    id: run-url
+    attributes:
+      label: Failing run URL
+      description: Link to the GitHub Actions run (or the exact failing command if local).
+      placeholder: https://github.com/Qedium/lean4-wasm/actions/runs/...
+    validations:
+      required: true
+  - type: dropdown
+    id: layer
+    attributes:
+      label: Consistency gate layer (if applicable)
+      options:
+        - Not applicable
+        - Layer 1 — official tests/elab regression
+        - Layer 2 — differential fuzzing
+        - Layer 3 — negative rejection set
+        - Layer 4 — C exported-symbol ABI diff
+        - Layer 5 — dual independent checkers
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / error output
+      description: Paste the first error and surrounding lines, not the whole log.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Recent changes, cache keys, or anything else that might explain the failure.
+    validations:
+      required: false
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: Confirmations
+      options:
+        - label: I checked whether this failure already exists on the target branch.
+          required: true
+        - label: This is a build/CI issue, not a frontend, curriculum, or i18n issue.
+          required: true

@@ -2,7 +2,7 @@
 
 # lean4-wasm (`wasm-foundry`)
 
-The **ABI-compatible soft fork of `leanprover/lean4` and its WebAssembly build foundry** for the browser-side Lean IDE ([lean-online/lean-init-ide](https://github.com/lean-online/lean-init-ide)):
+The **ABI-compatible soft fork of `leanprover/lean4` and its WebAssembly build foundry** for the browser-side Lean IDE ([Qedium/lean-init-ide](https://github.com/Qedium/lean-init-ide)):
 
 - **Repository root `src/`**: based on `leanprover/lean4` `v4.36.0` (`611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9`) with 5 native commits covering Emscripten static compatibility, `MEMORY64` + `64MB` thread stack + `LEAN_GITHASH_OVERRIDE` + structured diagnostics, and explicit heap work stacks in `replace_fn` / `whnfCoreStep` / `simpLoopStep`.
 - **`wasm-foundry/` directory**: hosts the entire build, test, and publishing toolchain decoupled from the upstream Lean sources.
@@ -12,7 +12,7 @@ The **ABI-compatible soft fork of `leanprover/lean4` and its WebAssembly build f
 - **wasm32 4.36.0 production build and extension publishing** (ADR-06: build the soft fork at the repository root directly, `-DLEAN_WASM64` defaults to OFF): `../.github/workflows/runtime-wasm32.yml`, `scripts/patch-wasm32.sh`, `scripts/package-runtime-assets.mjs`, `scripts/package-runtime-extension.mjs`, `scripts/upload-assets.mjs`, `scripts/upload-modelscope.mjs`, `scripts/assets/runner-worker.js`
 - **wasm64 build chain and 5-layer consistency gate**: `../.github/workflows/spike-wasm64.yml`, `../.github/workflows/native-consistency-gate.yml`, `scripts/pin-lean.ts` (default `4.36.0`), `scripts/wasm64-patch-equivalence.ts`, `scripts/ci/check-abi-diff.ts`, `scripts/ci/verify-dual-checkers.ts`, [docs/DIVERGENCES.en.md](docs/DIVERGENCES.en.md), `scripts/package-wasm64-*.ts`, `npm/`
 - **C/C++ gate and recursion-depth probes**: `../.github/workflows/cpp-gate.yml`, `scripts/check-cpp.sh`, `../.github/workflows/depth-probe.yml`, `scripts/depth-probe/`
-- **Main application repository (`lean-online/lean-init-ide`)**: only hosts the frontend app and edge gateway; the two repositories hand off via the `config/lean4-runtime.json` and `config/lean4-wasm64-runtime.json` contracts.
+- **Main application repository (`Qedium/lean-init-ide`)**: only hosts the frontend app and edge gateway; the two repositories hand off via the `config/lean4-runtime.json` and `config/lean4-wasm64-runtime.json` contracts.
 
 ## Common local commands (run inside `wasm-foundry/`)
 
