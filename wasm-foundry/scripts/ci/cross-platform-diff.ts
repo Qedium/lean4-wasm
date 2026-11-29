@@ -62,7 +62,7 @@ export interface CrossDiffOptions {
   readonly harnessDir?: string;
   readonly gluePath: string;
   readonly manifestPath: string;
-  readonly suite: 'init' | 'all';
+  readonly suite: 'init' | 'extended' | 'all';
   readonly caseIds?: readonly string[];
   readonly summaryPath?: string;
   readonly reportPath?: string;
@@ -77,7 +77,7 @@ const SPEC: Record<string, FlagSpec> = {
   'harness-dir': { kind: 'string', valueName: 'dirWithHarnessMjs' },
   glue: { kind: 'string', valueName: '/lean-adapted-proxy.mjs' },
   manifest: { kind: 'string', valueName: '/olean-manifest.json' },
-  suite: { kind: 'string', valueName: 'init|all' },
+  suite: { kind: 'string', valueName: 'init|extended|all' },
   cases: { kind: 'string', valueName: 'id1,id2' },
   summary: { kind: 'string', valueName: 'file' },
   report: { kind: 'string', valueName: 'report.json' },
@@ -92,9 +92,10 @@ export const parseCrossDiffOptions = (argv: readonly string[]): CrossDiffOptions
     throw new CliError('必须提供 --dist-dir 或 --packed-runtime 之一');
   }
   const suiteRaw = optionalString(parsed, 'suite') ?? 'init';
-  if (suiteRaw !== 'init' && suiteRaw !== 'all') {
-    throw new CliError(`--suite 只能是 init 或 all，收到 ${suiteRaw}`);
+  if (suiteRaw !== 'init' && suiteRaw !== 'extended' && suiteRaw !== 'all') {
+    throw new CliError(`--suite 只能是 init、extended 或 all，收到 ${suiteRaw}`);
   }
+  const suite: CrossDiffOptions['suite'] = suiteRaw;
   const timeoutMs = parsed.flags.timeout === undefined ? 180_000 : requireNumber(parsed, 'timeout');
   if (!Number.isInteger(timeoutMs) || timeoutMs <= 0) {
     throw new CliError(`--timeout 必须是正整数，收到 ${timeoutMs}`);
@@ -124,7 +125,7 @@ export const parseCrossDiffOptions = (argv: readonly string[]): CrossDiffOptions
     ...(harnessDir === undefined ? {} : { harnessDir: requireDir(harnessDir, 'harness-dir') }),
     gluePath,
     manifestPath,
-    suite: suiteRaw,
+    suite,
     ...(caseIds === undefined ? {} : { caseIds }),
     ...(summaryPath === undefined ? {} : { summaryPath }),
     ...(reportPath === undefined ? {} : { reportPath }),
@@ -425,6 +426,8 @@ export const runChromeCrossDiff = async (
       mode: 'cross-diff',
       manifest: '/cross-diff-manifest.json',
       glue: options.gluePath,
+      // 浏览器侧原本写死 300s/900s 预算，--timeout 只约束原生端；把同一预算传给页面。
+      timeout: String(options.timeoutMs),
     });
     await page.goto(`${origin}/?${query.toString()}`, { waitUntil: 'load', timeout: 60_000 });
     await Promise.race([

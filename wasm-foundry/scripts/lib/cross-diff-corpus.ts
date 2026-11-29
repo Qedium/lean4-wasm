@@ -1,11 +1,13 @@
 /**
  * 官方原生 `lean` vs Chrome `wasm64` 跨端差分一致性语料与规范化比较器（Issue #83 第二项）：
  *
- * 覆盖 25 组代表性样本：
- * - `core-proof`（5）：GMP 大整数、64 位平台字长、归纳证明、omega/decide、宇宙多态 Fin；
- * - `recursion-stack`（5）：5 万层尾调用（-mtail-call）、simp 显式续延栈、WHNF let 链、DAG 共享 replace、超限拒绝；
- * - `memory-alloc`（4）：20 万元素数组、Std.HashMap、512KB 倍增字符串、3.2 万节点二叉树；
- * - `multi-file`（3）：多文件辅助模块编译 import、Std+Lean JSON 解析、缺失模块拒绝；
+ * 覆盖 34 组代表性样本：
+ * - `core-proof`（10）：运行时身份（githash/version）、GMP 大整数、64 位平台字长、归纳证明、
+ *   omega/decide、宇宙多态 Fin、Int 欧几里得除法、UInt 回绕、BitVec、Unicode 字符串；
+ * - `recursion-stack`（7）：5 万层尾调用（-mtail-call）、simp 显式续延栈、WHNF let 链、
+ *   DAG 共享 replace、超限拒绝、互递归、非尾结构递归；
+ * - `memory-alloc`（5）：20 万元素数组、Std.HashMap、512KB 倍增字符串、3.2 万节点二叉树、排序；
+ * - `multi-file`（4）：辅助模块 import、Std+Lean JSON 解析、缺失模块拒绝、菱形依赖；
  * - `error-diagnostic`（5）：类型不匹配、rfl 失败、未知标识符、未闭合目标、宇宙层级冲突；
  * - `mathlib-tactic`（3）：Mathlib.Order.Basic、Nat.Prime、Tactic.Ring。
  */
@@ -44,6 +46,10 @@ export interface CrossDiffCase {
   readonly expectOk: boolean;
   readonly expectErrorCategory?: DiagnosticCategory;
   readonly expectOutputs?: readonly string[];
+  /** 双端归一化后的 stdout 必须逐行完全一致，用于身份 / 数值这类不该有任何格式漂移的输出。 */
+  readonly expectExactStdout?: boolean;
+  /** 错误诊断必须落在指定 1-based 行号（两端都要命中）。 */
+  readonly expectErrorLine?: number;
 }
 
 export interface NormalizedDiagnostic {
@@ -81,7 +87,26 @@ export interface CrossDiffReport {
 }
 
 export const CROSS_DIFF_CORPUS: readonly CrossDiffCase[] = [
-  // === core-proof (5) ===
+  // === core-proof (10) ===
+  {
+    id: 'init_runtime_identity',
+    suite: 'init',
+    category: 'core-proof',
+    description: '运行时身份：官方 githash 与版本号在双端必须一致',
+    fileName: 'CdRuntimeIdentity.lean',
+    code: [
+      'import Init',
+      '',
+      // githash 由 -DLEAN_GITHASH_OVERRIDE 锁定；版本三元组来自同一份 CMake 配置。
+      // 这两者漂移意味着 wasm 产物不再对应官方 ABI 基线。
+      '#eval Lean.githash',
+      '#eval s!"{Lean.version.major}.{Lean.version.minor}.{Lean.version.patch}"',
+      '',
+    ].join('\n'),
+    expectOk: true,
+    expectExactStdout: true,
+    expectOutputs: ['4.36'],
+  },
   {
     id: 'init_gmp_pow2_100',
     suite: 'init',
@@ -167,8 +192,83 @@ export const CROSS_DIFF_CORPUS: readonly CrossDiffCase[] = [
     expectOk: true,
     expectOutputs: ['7'],
   },
+  {
+    id: 'init_int_division',
+    suite: 'init',
+    category: 'core-proof',
+    description: 'Int 欧几里得除法 / 取模在双端逐行一致（含负数）',
+    fileName: 'CdIntDivision.lean',
+    code: [
+      'import Init',
+      '',
+      '#eval (7 : Int) / (-2)',
+      '#eval (7 : Int) % (-2)',
+      '#eval (-7 : Int) / 2',
+      '#eval (-7 : Int) % 2',
+      '',
+    ].join('\n'),
+    expectOk: true,
+    expectExactStdout: true,
+    expectOutputs: ['-3'],
+  },
+  {
+    id: 'init_uint_wrap',
+    suite: 'init',
+    category: 'core-proof',
+    description: '固定宽度无符号整数回绕与移位（UInt8/32/64）',
+    fileName: 'CdUintWrap.lean',
+    code: [
+      'import Init',
+      '',
+      '#eval (UInt8.ofNat 255 + 1)',
+      '#eval (UInt32.ofNat 4294967295 + 1)',
+      '#eval (UInt64.ofNat 18446744073709551615 + 1)',
+      '#eval ((18446744073709551615 : UInt64) >>> 32)',
+      '',
+    ].join('\n'),
+    expectOk: true,
+    expectExactStdout: true,
+    expectOutputs: ['4294967295'],
+  },
+  {
+    id: 'init_bitvec_ops',
+    suite: 'init',
+    category: 'core-proof',
+    description: 'BitVec 位运算、截断与移位在双端一致',
+    fileName: 'CdBitVecOps.lean',
+    code: [
+      'import Init.Data.BitVec',
+      '',
+      '#eval (0xF0 : BitVec 8) &&& 0x0F',
+      '#eval ((0x0F : BitVec 8) <<< 4)',
+      '#eval (BitVec.ofNat 8 300)',
+      '#eval (BitVec.ofNat 8 300).toNat',
+      '',
+    ].join('\n'),
+    expectOk: true,
+    expectExactStdout: true,
+    expectOutputs: ['44'],
+  },
+  {
+    id: 'init_unicode_string',
+    suite: 'init',
+    category: 'core-proof',
+    description: 'UTF-8 码点计数与字节长度（含多字节字符）',
+    fileName: 'CdUnicodeString.lean',
+    code: [
+      'import Init',
+      '',
+      '#eval "héllo🌍".length',
+      '#eval "héllo🌍".utf8ByteSize',
+      '#eval "héllo🌍".toList.length',
+      '',
+    ].join('\n'),
+    expectOk: true,
+    expectExactStdout: true,
+    expectOutputs: ['10'],
+  },
 
-  // === recursion-stack (5) ===
+  // === recursion-stack (7) ===
   {
     id: 'rec_tailcall_50k',
     suite: 'init',
@@ -275,8 +375,54 @@ export const CROSS_DIFF_CORPUS: readonly CrossDiffCase[] = [
     expectOk: false,
     expectErrorCategory: 'max-steps',
   },
+  {
+    id: 'rec_mutual_10k',
+    suite: 'init',
+    category: 'recursion-stack',
+    description: '互递归 even/odd 编译产物（_mutual 辅助函数）双端一致',
+    fileName: 'CdMutual.lean',
+    code: [
+      'import Init',
+      '',
+      'mutual',
+      '  def cdEven : Nat → Bool',
+      '    | 0 => true',
+      '    | n + 1 => cdOdd n',
+      '  def cdOdd : Nat → Bool',
+      '    | 0 => false',
+      '    | n + 1 => cdEven n',
+      'end',
+      '',
+      '#eval cdEven 10000',
+      '#eval cdOdd 10000',
+      '',
+    ].join('\n'),
+    expectOk: true,
+    expectExactStdout: true,
+    expectOutputs: ['true', 'false'],
+  },
+  {
+    id: 'rec_non_tail_1k',
+    suite: 'init',
+    category: 'recursion-stack',
+    description: '非尾结构递归 1,000 层（普通原生栈帧）双端一致',
+    fileName: 'CdNonTail.lean',
+    code: [
+      'import Init',
+      '',
+      'def cdSumDown : Nat → Nat',
+      '  | 0 => 0',
+      '  | n + 1 => (n + 1) + cdSumDown n',
+      '',
+      '#eval cdSumDown 1000',
+      '',
+    ].join('\n'),
+    expectOk: true,
+    expectExactStdout: true,
+    expectOutputs: ['500500'],
+  },
 
-  // === memory-alloc (4) ===
+  // === memory-alloc (5) ===
   {
     id: 'mem_array_fold_200k',
     suite: 'init',
@@ -355,8 +501,25 @@ export const CROSS_DIFF_CORPUS: readonly CrossDiffCase[] = [
     expectOk: true,
     expectOutputs: ['32767'],
   },
+  {
+    id: 'mem_sort_200',
+    suite: 'init',
+    category: 'memory-alloc',
+    description: 'List.mergeSort / Array.qsort 稳定性与顺序双端一致',
+    fileName: 'CdSort200.lean',
+    code: [
+      'import Init',
+      '',
+      '#eval ((List.range 200).reverse.mergeSort (· ≤ ·)) == List.range 200',
+      '#eval ((Array.range 200).reverse.qsort (· < ·)) == (Array.range 200)',
+      '',
+    ].join('\n'),
+    expectOk: true,
+    expectExactStdout: true,
+    expectOutputs: ['true'],
+  },
 
-  // === multi-file (3) ===
+  // === multi-file (4) ===
   {
     id: 'multifile_import_helper',
     suite: 'init',
@@ -415,6 +578,53 @@ export const CROSS_DIFF_CORPUS: readonly CrossDiffCase[] = [
     expectOk: false,
     expectErrorCategory: 'unknown-module',
   },
+  {
+    id: 'multifile_diamond',
+    suite: 'init',
+    category: 'multi-file',
+    description: '菱形依赖（Base ← Left/Right ← Main）的 .olean 装载与引用一致',
+    fileName: 'CdDiamondMain.lean',
+    helperModules: {
+      'CrossDiffDiamondBase.lean': [
+        'import Init',
+        '',
+        'namespace CrossDiffDiamond',
+        'def base : Nat := 7',
+        'theorem base_eq : base = 7 := rfl',
+        'end CrossDiffDiamond',
+        '',
+      ].join('\n'),
+      'CrossDiffDiamondLeft.lean': [
+        'import Init',
+        'import CrossDiffDiamondBase',
+        '',
+        'namespace CrossDiffDiamond',
+        'def left : Nat := base + 1',
+        'end CrossDiffDiamond',
+        '',
+      ].join('\n'),
+      'CrossDiffDiamondRight.lean': [
+        'import Init',
+        'import CrossDiffDiamondBase',
+        '',
+        'namespace CrossDiffDiamond',
+        'def right : Nat := base + 2',
+        'end CrossDiffDiamond',
+        '',
+      ].join('\n'),
+    },
+    code: [
+      'import Init',
+      'import CrossDiffDiamondLeft',
+      'import CrossDiffDiamondRight',
+      '',
+      '#eval CrossDiffDiamond.left + CrossDiffDiamond.right',
+      '',
+    ].join('\n'),
+    expectOk: true,
+    expectExactStdout: true,
+    expectOutputs: ['17'],
+  },
 
   // === error-diagnostic (5) ===
   {
@@ -426,6 +636,7 @@ export const CROSS_DIFF_CORPUS: readonly CrossDiffCase[] = [
     code: ['import Init', '', 'example : (1 : Nat) = "abc" := rfl', ''].join('\n'),
     expectOk: false,
     expectErrorCategory: 'type-mismatch',
+    expectErrorLine: 3,
   },
   {
     id: 'err_rfl_false_eq',
@@ -532,14 +743,19 @@ export const CROSS_DIFF_CORPUS: readonly CrossDiffCase[] = [
   },
 ];
 
+/** `extended` 表示 Init + Std/Lean 两个梯次，供没有 Mathlib 产物的缓存构建使用。 */
+export type CrossDiffSelection = 'init' | 'extended' | 'all';
+
 export const selectCrossDiffCases = (
-  suite: 'init' | 'all',
+  suite: CrossDiffSelection,
   filterIds?: readonly string[],
 ): readonly CrossDiffCase[] => {
   const bySuite =
     suite === 'all'
       ? CROSS_DIFF_CORPUS
-      : CROSS_DIFF_CORPUS.filter((entry) => entry.suite === suite);
+      : suite === 'extended'
+        ? CROSS_DIFF_CORPUS.filter((entry) => entry.suite !== 'mathlib')
+        : CROSS_DIFF_CORPUS.filter((entry) => entry.suite === 'init');
   if (!filterIds || filterIds.length === 0) return bySuite;
   const want = new Set(filterIds);
   const selected = bySuite.filter((entry) => want.has(entry.id));
@@ -573,7 +789,8 @@ export const classifyDiagnostic = (
   return 'other-error';
 };
 
-const LEAN_DIAG_HEADER = /^.+?:(\d+):(\d+): (error|warning|info): (.*)$/;
+// Lean 4.36 的错误头可能带机器可读代码：`error(lean.unknownIdentifier): ...`。
+const LEAN_DIAG_HEADER = /^.+?:(\d+):(\d+): (error|warning|info)(?:\([^)]*\))?: (.*)$/;
 
 /** 解析官方原生 `lean` CLI 的 stdout/stderr，分离诊断项与 #eval 输出。 */
 export const parseNativeLeanOutput = (
@@ -601,7 +818,9 @@ export const parseNativeLeanOutput = (
       continue;
     }
     const current = diagnostics.at(-1);
-    if (current && line.startsWith('  ')) {
+    // Lean 的错误正文既有缩进行，也有顶格的 `has type` / `but is expected to have type`。
+    // 只对 error 吞掉顶格续行；warning / info 后仍可能跟普通 `#eval` 输出，不能误收。
+    if (current && (line.startsWith('  ') || (current.severity === 'error' && line !== ''))) {
       current.lines.push(line.trim());
     } else if (line !== '') {
       plainLines.push(line);
@@ -687,6 +906,14 @@ export const normalizeChromeLspResult = (
   };
 };
 
+/** stdout 归一化为非空行：忽略行尾空白与空行，但保留顺序，供逐行精确比对。 */
+export const normalizeStdoutLines = (stdout: string): string[] =>
+  stdout
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((line) => line.trimEnd())
+    .filter((line) => line !== '');
+
 /** 对比原生 Lean 与 Chrome wasm64 对同一样本的退出语义、核心输出与关键诊断类别。 */
 export const compareCrossPlatformResults = (
   testCase: CrossDiffCase,
@@ -735,6 +962,33 @@ export const compareCrossPlatformResults = (
     }
     if (!chrome.stdout.includes(expected)) {
       mismatches.push(`Chrome LSP info 缺少关键片段: ${expected}`);
+    }
+  }
+
+  if (testCase.expectExactStdout === true) {
+    const nativeLines = normalizeStdoutLines(native.stdout);
+    const chromeLines = normalizeStdoutLines(chrome.stdout);
+    if (nativeLines.join('\n') !== chromeLines.join('\n')) {
+      mismatches.push(
+        `双端 stdout 非逐行一致: native=${JSON.stringify(nativeLines)} chrome=${JSON.stringify(chromeLines)}`,
+      );
+    }
+  }
+
+  if (testCase.expectErrorLine !== undefined) {
+    const hasLine = (result: CrossSideResult): boolean =>
+      result.diagnostics.some(
+        (diag) =>
+          diag.severity === 'error' &&
+          diag.line === testCase.expectErrorLine &&
+          (testCase.expectErrorCategory === undefined ||
+            diag.category === testCase.expectErrorCategory),
+      );
+    if (!hasLine(native)) {
+      mismatches.push(`原生错误未落在第 ${testCase.expectErrorLine} 行`);
+    }
+    if (!hasLine(chrome)) {
+      mismatches.push(`Chrome 错误未落在第 ${testCase.expectErrorLine} 行`);
     }
   }
 

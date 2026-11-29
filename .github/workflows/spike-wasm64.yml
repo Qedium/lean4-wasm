@@ -86,6 +86,9 @@ jobs:
       lean_core_changed: ${{ steps.audit.outputs.lean_core_changed }}
       change_tier: ${{ steps.audit.outputs.change_tier }}
       change_lean_core_changed: ${{ steps.audit.outputs.change_lean_core_changed }}
+      needs_wasm64_build: ${{ steps.plan.outputs.wasm64_build }}
+      needs_wasm64_deep: ${{ steps.plan.outputs.wasm64_deep }}
+      cross_diff_suites: ${{ steps.plan.outputs.cross_diff_suites }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -146,6 +149,33 @@ jobs:
               --summary "$GITHUB_STEP_SUMMARY" --output "$GITHUB_OUTPUT"
           fi
 
+      # 在审计的「相对上游改了什么」之外，再按本次增量决定准备 / deep / 跨端差分该跑哪一档。
+      - name: 验证分层计划（本次增量）
+        id: plan
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            node wasm-foundry/scripts/ci/plan-verification.ts \
+              --assume-all --output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          BASE_REF=""
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE_REF="${{ github.event.pull_request.base.sha }}"
+          elif [ "${{ github.event_name }}" = "push" ] && [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
+            BASE_REF="${{ github.event.before }}"
+          fi
+          if [ -n "$BASE_REF" ] && git rev-parse --verify -q "${BASE_REF}^{commit}" > /dev/null; then
+            git diff --name-only "${BASE_REF}..HEAD" > "$RUNNER_TEMP/changed-paths.txt"
+            node wasm-foundry/scripts/ci/plan-verification.ts \
+              --paths-file "$RUNNER_TEMP/changed-paths.txt" \
+              --output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
+          else
+            # 拿不到增量基线（新分支 / 强推）时按全量处理，宁可多跑也不漏跑。
+            node wasm-foundry/scripts/ci/plan-verification.ts \
+              --assume-all --output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: 安装依赖
         working-directory: wasm-foundry
         run: |
@@ -166,6 +196,7 @@ jobs:
         run: pnpm run format:check
 
       - name: 单测与覆盖率
+        if: steps.plan.outputs.unit_tests == 'true'
         working-directory: wasm-foundry
         run: pnpm run test:coverage
 
@@ -176,7 +207,11 @@ jobs:
 
   prepare:
     needs: lint
-    if: github.event.inputs.mode != 'publish' && github.event.inputs.mode != 'cross-diff' && needs.lint.outputs.run_build == 'true'
+    if: >-
+      github.event.inputs.mode != 'publish' &&
+      github.event.inputs.mode != 'cross-diff' &&
+      needs.lint.outputs.run_build == 'true' &&
+      needs.lint.outputs.needs_wasm64_build == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 360
     defaults:
@@ -673,7 +708,8 @@ jobs:
       github.event_name == 'schedule' ||
       (github.event_name == 'workflow_dispatch' && github.event.inputs.mode == 'deep') ||
       (github.event_name == 'push' && contains(github.event.head_commit.message, '[wasm64-deep]')) ||
-      needs.lint.outputs.change_lean_core_changed == 'true'
+      needs.lint.outputs.change_lean_core_changed == 'true' ||
+      needs.lint.outputs.needs_wasm64_deep == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 360
     defaults:
@@ -1679,8 +1715,26 @@ jobs:
       - name: 运行独立跨端差分套件（复用缓存构建产物）
         run: |
           BOOT="$(bash scripts/ci/ensure-boot.sh "$GITHUB_WORKSPACE/wasm-foundry")"
-          SUITE=init
-          if [ -f work/packed-runtime/lean-mathlib-64.index.json ]; then SUITE=all; fi
+          # 计划要求跑哪一档，与缓存产物实际带有哪些 olean，取较小者。
+          WANT="${{ needs.lint.outputs.cross_diff_suites }}"
+          case ",$WANT," in
+            *,mathlib,*) WANT=all ;;
+            *,extended,*) WANT=extended ;;
+            *) WANT=init ;;
+          esac
+          AVAILABLE=init
+          if [ -f work/packed-runtime/lean-mathlib-64.index.json ]; then
+            AVAILABLE=all
+          elif [ -f work/packed-runtime/lean-std-64.index.json ]; then
+            AVAILABLE=extended
+          fi
+          if [ "$WANT" = "all" ] && [ "$AVAILABLE" = "all" ]; then
+            SUITE=all
+          elif [ "$WANT" != "init" ] && [ "$AVAILABLE" != "init" ]; then
+            SUITE=extended
+          else
+            SUITE=init
+          fi
           node scripts/ci/cross-platform-diff.ts \
             --boot-lean "$BOOT/bin/lean" \
             --boot-lib "$BOOT/lib/lean" \

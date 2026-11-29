@@ -38,7 +38,53 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # 先算本次增量的验证档位：纯脚本改动不再无条件重建原生 Stage 1，
+  # 真正触及 src/ 时才跑全量回归。计划失败会让整个工作流变红，不会被跳过掩盖。
+  plan:
+    name: 验证分层
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      native_elab: ${{ steps.plan.outputs.native_elab }}
+      native_diff: ${{ steps.plan.outputs.native_diff }}
+      abi_diff: ${{ steps.plan.outputs.abi_diff }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+
+      - name: 计算验证分层
+        id: plan
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            node wasm-foundry/scripts/ci/plan-verification.ts \
+              --assume-all --output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          BASE_REF=""
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE_REF="${{ github.event.pull_request.base.sha }}"
+          elif [ "${{ github.event_name }}" = "push" ] && [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
+            BASE_REF="${{ github.event.before }}"
+          fi
+          if [ -n "$BASE_REF" ] && git rev-parse --verify -q "${BASE_REF}^{commit}" > /dev/null; then
+            git diff --name-only "${BASE_REF}..HEAD" > "$RUNNER_TEMP/changed-paths.txt"
+            node wasm-foundry/scripts/ci/plan-verification.ts \
+              --paths-file "$RUNNER_TEMP/changed-paths.txt" \
+              --output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
+          else
+            node wasm-foundry/scripts/ci/plan-verification.ts \
+              --assume-all --output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
+          fi
+
   abi-diff:
+    needs: plan
+    if: needs.plan.outputs.abi_diff == 'true'
     name: 第 4 层 · C 导出符号表 ABI Diff
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -74,6 +120,8 @@ jobs:
 
   native-consistency:
     name: 第 1/2/3/5 层 · 原生全量回归与双检验器
+    needs: plan
+    if: needs.plan.outputs.native_elab == 'true' || needs.plan.outputs.native_diff == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 180
     env:
@@ -179,6 +227,7 @@ jobs:
           key: native-stage1-v1-${{ hashFiles('CMakeLists.txt', 'src/**', 'tests/CMakeLists.txt', 'wasm-foundry/scripts/pin-lean.ts') }}
 
       - name: 第 2/3/5 层 · 原生差分 Fuzzing (300 组) + 反向拒绝集 + 双独立检验器
+        if: needs.plan.outputs.native_diff == 'true'
         working-directory: wasm-foundry
         run: |
           node scripts/wasm64-patch-equivalence.ts \
@@ -195,7 +244,9 @@ jobs:
             --timeout 180000
 
       - name: 第 1 层 · 官方全量 tests/elab 与 tests/elab_fail 回归
-        if: github.event_name != 'workflow_dispatch' || github.event.inputs.run_full_elab
+        if: >-
+          needs.plan.outputs.native_elab == 'true' &&
+          (github.event_name != 'workflow_dispatch' || github.event.inputs.run_full_elab)
         working-directory: wasm-foundry
         run: |
           set -euo pipefail

@@ -69,6 +69,18 @@ describe('cross-platform-diff CLI 与准备工作', () => {
     expect(packedOpts.suite).toBe('all');
     expect(packedOpts.gluePath).toBe('/lean-lsp-adapted.mjs');
 
+    const extendedOpts = parseCrossDiffOptions([
+      '--boot-lean',
+      leanBin,
+      '--boot-lib',
+      bootLib,
+      '--dist-dir',
+      distDir,
+      '--suite',
+      'extended',
+    ]);
+    expect(extendedOpts.suite).toBe('extended');
+
     expect(() => parseCrossDiffOptions(['--boot-lean', leanBin, '--boot-lib', bootLib])).toThrow(
       /必须提供/,
     );
@@ -200,7 +212,10 @@ describe('cross-platform-diff CLI 与准备工作', () => {
             ],
             [
               'err_type_mismatch',
-              normalizeChromeLspResult([{ severity: 1, message: 'type mismatch' }], 40),
+              normalizeChromeLspResult(
+                [{ severity: 1, message: 'type mismatch', range: { start: { line: 2 } } }],
+                40,
+              ),
             ],
           ]),
       },
