@@ -391,8 +391,8 @@ const runLspDoc = async (
     files: { [`/workspace/${name}`]: text },
     args: ['-j4', '--worker', uri],
     env: {
-      LEAN_STACK_SIZE_KB: '16384',
-      LEAN_MAIN_USE_THREAD: '0',
+      LEAN_STACK_SIZE_KB: '1024',
+      LEAN_MAIN_USE_THREAD: '1',
     },
     timezone: FALLBACK_TZIF,
   });
