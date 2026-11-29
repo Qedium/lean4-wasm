@@ -25,7 +25,7 @@ export const buildPackageManifest = (options: Pick<PackOptions, 'name' | 'versio
   exports: { '.': './index.mjs', './lean.mjs': './lean.mjs', './lean.wasm.zst': './lean.wasm.zst' },
   files: ['index.mjs', 'README.md', 'lean.mjs', 'lean.wasm.zst'],
   license: 'Apache-2.0',
-  repository: { type: 'git', url: 'https://github.com/lean-online/lean4-wasm.git' },
+  repository: { type: 'git', url: 'https://github.com/Qedium/lean4-wasm.git' },
   publishConfig: { access: 'public' },
   // node:zlib 的 zstdDecompressSync 从 22.15 起可用。
   engines: { node: '>=22.15' },

@@ -1,0 +1,101 @@
+name: 构建链 / CI · Build chain
+description: runtime-wasm32 / spike-wasm64、5 层一致性门禁、C++ 门禁或发布流水线失败
+title: '[build] '
+labels: ['bug']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        本模板用于**构建、门禁与发布链**问题。运行时语义差异请用「WASM 运行时 / LSP」模板；
+        前端与课程问题请去 [Qedium/lean-init-ide Issues](https://github.com/Qedium/lean-init-ide/issues)。
+
+        5 层一致性门禁说明见 [`wasm-foundry/docs/WASM64-SPIKE.md`](https://github.com/Qedium/lean4-wasm/blob/wasm64-v4.36.0/wasm-foundry/docs/WASM64-SPIKE.md)，
+        有意行为差异见 [`wasm-foundry/docs/DIVERGENCES.md`](https://github.com/Qedium/lean4-wasm/blob/wasm64-v4.36.0/wasm-foundry/docs/DIVERGENCES.md)。
+
+  - type: dropdown
+    id: workflow
+    attributes:
+      label: 工作流 / Workflow
+      options:
+        - runtime-wasm32.yml（wasm32 生产构建与发布）
+        - spike-wasm64.yml（wasm64 smoke / deep / publish）
+        - native-consistency-gate.yml（5 层门禁 + 双检验器）
+        - cpp-gate.yml（clang-format / clang-tidy）
+        - depth-probe.yml（递归深度探针）
+        - ci.yml（wasm-foundry 工具链）
+        - modelscope.yml（镜像上传）
+        - 不确定
+    validations:
+      required: true
+
+  - type: dropdown
+    id: layer
+    attributes:
+      label: 门禁层级 / Gate layer
+      options:
+        - 第 1 层：官方 tests/elab 全量回归
+        - 第 2 层：Expr DAG + WHNF 差分 Fuzzing
+        - 第 3 层：双独立检验器（leanchecker / nanoda_bin）
+        - 第 4 层：C 导出符号 ABI Diff
+        - 第 5 层：DIVERGENCES 边界与登记同步
+        - 打包 / 上传 / 发布
+        - 编译 / 缓存 / 环境
+        - 不确定
+    validations:
+      required: true
+
+  - type: input
+    id: run
+    attributes:
+      label: 失败 run 链接
+      description: Actions run URL，能直接定位 job 与日志
+      placeholder: https://github.com/Qedium/lean4-wasm/actions/runs/...
+    validations:
+      required: true
+
+  - type: input
+    id: commit
+    attributes:
+      label: 触发提交 / Tag
+      placeholder: 801e725 / runtime-v4.36.0
+    validations:
+      required: true
+
+  - type: textarea
+    id: failing
+    attributes:
+      label: 失败步骤与报错
+      description: 粘贴首个非零退出的步骤名与关键报错；不要整段日志刷屏
+      render: shell
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: 最近改动与影响面（可选）
+      description: 是否改了构建脚本、pin、patches、workflow 缓存键或发布参数
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 提交前自查
+      options:
+        - label: 我已确认这不是前端 / 课程 / i18n 问题（那类会去 lean-init-ide）
+          required: true
+        - label: 我确认日志里没有 token 或私有路径
+          required: true

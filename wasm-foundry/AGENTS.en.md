@@ -4,7 +4,7 @@
 
 This repository is the ABI-compatible soft fork of `leanprover/lean4` (current baseline `v4.36.0`) targeting WebAssembly:
 - The repository root `src/` holds the promoted native commits for Emscripten / MEMORY64 / explicit work stacks;
-- This `wasm-foundry/` directory hosts the entire WASM runtime build, differential-equivalence gates, deep-stack probes, and R2 / ModelScope mirror publishing toolchain, integrating with the main application repository [lean-online/lean-init-ide](https://github.com/lean-online/lean-init-ide).
+- This `wasm-foundry/` directory hosts the entire WASM runtime build, differential-equivalence gates, deep-stack probes, and R2 / ModelScope mirror publishing toolchain, integrating with the main application repository [Qedium/lean-init-ide](https://github.com/Qedium/lean-init-ide).
 
 ## 1. Directory responsibilities
 
@@ -15,7 +15,7 @@ This repository is the ABI-compatible soft fork of `leanprover/lean4` (current b
 | `scripts/*.mjs` | wasm32 packaging (zstd level 19), extension packaging, R2 / ModelScope upload and manifest validation | Use `scripts/lib/manifest-sources.mjs` for source resolution and `scripts/lib/upload-config.mjs` for S3 parameter parsing |
 | `scripts/patches/` | Incremental emscripten patches from the 4.35.0 era (historical) | Only used to rebuild historical `runtime-v4.35.0` assets; wasm32 / wasm64 now compile the soft-fork sources at the repository root directly (ADR-06), and the patches no longer participate in routine builds |
 | `scripts/depth-probe/` | Emscripten recursion-depth and WHNF tail-call probes | Hand-written C/C++ is constrained by `.clang-format` / `.clang-tidy` / `scripts/check-cpp.sh` |
-| `config/` | `lean4-runtime.json` and `lean4-wasm64-runtime.json` | After a release, sync the corresponding manifests in the main application repository `lean-online/lean-init-ide` (for wasm32 sync, re-run `pnpm run patch:lsp` in the main repository) |
+| `config/` | `lean4-runtime.json` and `lean4-wasm64-runtime.json` | After a release, sync the corresponding manifests in the main application repository `Qedium/lean-init-ide` (for wasm32 sync, re-run `pnpm run patch:lsp` in the main repository) |
 
 ## 2. Red lines
 
@@ -32,5 +32,6 @@ pnpm run lint
 pnpm run typecheck
 pnpm run verify:manifest
 pnpm run verify:docs
+pnpm run verify:narrative
 pnpm run test:coverage
 ```

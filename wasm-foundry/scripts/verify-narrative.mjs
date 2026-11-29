@@ -1,0 +1,172 @@
+#!/usr/bin/env node
+/**
+ * 叙事与契约不变量门禁（零外部依赖，Node 24 原生执行）：
+ * 1. 拦截旧组织名 `lean-online` 残留（链接、徽章、配置一起拦）；
+ * 2. 拦截「本仓 Issues 已关闭」这类过时声明；
+ * 3. 校验 `wasm-foundry/docs/` 内 Markdown 相对链接；
+ * 4. 校验 `DIVERGENCES.md` 的 DIV-ID 与 `scripts/lib/divergences.ts` 双向一致。
+ */
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, relative, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
+const DEFAULT_ROOT = resolve(SCRIPT_DIR, '../..');
+
+const SKIP_DIRS = new Set([
+  '.git',
+  'node_modules',
+  'src',
+  'tests',
+  'doc',
+  'build',
+  'work',
+  'dist',
+  'coverage',
+  'public',
+  'stage0',
+  'stage1',
+  'toolchain',
+  '.lake',
+]);
+
+const TEXT_FILE = /\.(?:md|ya?ml|json|mjs|cjs|ts|sh|toml)$/i;
+
+/** 传感器自身与测试固件包含旧组织名，跳过自检。 */
+const SELF_FILES = new Set([
+  'wasm-foundry/scripts/verify-narrative.mjs',
+  'wasm-foundry/scripts/verify-narrative.test.mjs',
+]);
+
+const OLD_ORG_NAME = 'lean-online';
+
+const STALE_ISSUE_CLAIMS = [
+  /Issues\s*(?:与|和)\s*Discussions\s*在本仓是关闭的/,
+  /Issues and Discussions are disabled/i,
+  /disabled on purpose/i,
+  /关闭了\s*Issues/,
+];
+
+const rel = (rootDir, file) => relative(rootDir, file).split('\\').join('/');
+
+const walk = (dir, predicate, out = []) => {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isSymbolicLink()) continue;
+    const full = resolve(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (SKIP_DIRS.has(entry.name) || entry.name === 'assets') continue;
+      walk(full, predicate, out);
+    } else if (predicate(entry.name)) {
+      out.push(full);
+    }
+  }
+  return out;
+};
+
+const read = (file) => readFileSync(file, 'utf8');
+
+/** 收集需要扫描的文本文件（相对仓库根）。 */
+export const collectNarrativeFiles = (rootDir) =>
+  walk(rootDir, (name) => TEXT_FILE.test(name))
+    .map((file) => rel(rootDir, file))
+    .filter((file) => !SELF_FILES.has(file))
+    .sort();
+
+const checkOldOrgName = (files, rootDir, errors) => {
+  for (const file of files) {
+    if (read(resolve(rootDir, file)).includes(OLD_ORG_NAME)) {
+      errors.push(`${file}: 仍包含旧组织名 \`${OLD_ORG_NAME}\``);
+    }
+  }
+};
+
+const checkStaleIssueClaims = (files, rootDir, errors) => {
+  for (const file of files) {
+    const content = read(resolve(rootDir, file));
+    for (const pattern of STALE_ISSUE_CLAIMS) {
+      if (pattern.test(content)) {
+        errors.push(`${file}: 仍声明「本仓 Issues 已关闭」等过时信息`);
+      }
+    }
+  }
+};
+
+const checkDocLinks = (rootDir, errors) => {
+  const docsDir = resolve(rootDir, 'wasm-foundry/docs');
+  if (!existsSync(docsDir)) return;
+  const docs = walk(docsDir, (name) => name.endsWith('.md'));
+
+  for (const file of docs) {
+    const content = read(file);
+    for (const match of content.matchAll(/\]\(([^)\s]+)\)/g)) {
+      const raw = match[1];
+      if (/^(?:[a-z][a-z0-9+.-]*:|\/|#)/i.test(raw)) continue;
+      const target = raw.split('#')[0].split('?')[0];
+      if (!target) continue;
+      if (!existsSync(resolve(dirname(file), target)) && !existsSync(resolve(rootDir, target))) {
+        errors.push(`${rel(rootDir, file)}: 文档链接不存在 ${raw}`);
+      }
+    }
+  }
+};
+
+const checkDivergenceRegistry = (rootDir, errors) => {
+  const codePath = resolve(rootDir, 'wasm-foundry/scripts/lib/divergences.ts');
+  const docPaths = ['DIVERGENCES.md', 'DIVERGENCES.en.md'].map((name) =>
+    resolve(rootDir, 'wasm-foundry/docs', name),
+  );
+  if (!existsSync(codePath)) return;
+
+  const codeIds = new Set(
+    [...read(codePath).matchAll(/\bid:\s*'(DIV-\d+)'/g)].map((match) => match[1]),
+  );
+  if (codeIds.size === 0) return;
+
+  for (const docPath of docPaths) {
+    if (!existsSync(docPath)) {
+      errors.push(`${rel(rootDir, docPath)}: 缺少有意差异登记簿`);
+      continue;
+    }
+    const docIds = new Set(
+      [...read(docPath).matchAll(/^##\s+(DIV-\d+)/gm)].map((match) => match[1]),
+    );
+    for (const id of codeIds) {
+      if (!docIds.has(id)) {
+        errors.push(`${rel(rootDir, docPath)}: 缺少代码中已登记的 ${id}`);
+      }
+    }
+    for (const id of docIds) {
+      if (!codeIds.has(id)) {
+        errors.push(`${rel(rootDir, docPath)}: ${id} 未在 divergences.ts 登记`);
+      }
+    }
+  }
+};
+
+/** 返回人类可读的错误列表；空数组表示通过。 */
+export const verifyNarrative = (rootDir) => {
+  const errors = [];
+  const files = collectNarrativeFiles(rootDir);
+  checkOldOrgName(files, rootDir, errors);
+  checkStaleIssueClaims(files, rootDir, errors);
+  checkDocLinks(rootDir, errors);
+  checkDivergenceRegistry(rootDir, errors);
+  return errors;
+};
+
+const main = () => {
+  const rootDir = DEFAULT_ROOT;
+  const errors = verifyNarrative(rootDir);
+  if (errors.length > 0) {
+    console.error('叙事与契约不变量校验失败：');
+    for (const error of errors) console.error(`  - ${error}`);
+    process.exit(1);
+  }
+  console.log(
+    `叙事与契约不变量校验通过（扫描 ${collectNarrativeFiles(rootDir).length} 个文本文件）`,
+  );
+};
+
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  main();
+}

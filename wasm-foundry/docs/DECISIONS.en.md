@@ -1,14 +1,14 @@
 <h3><a href="DECISIONS.md">简体中文</a> | English</h3>
 
 **When to read this**: read before you need to understand "why the current runtime build and distribution chain is designed this way" or before changing patch/mirror architecture plans.
-**Single source of truth**: architecture constraints live in [AGENTS.en.md](../AGENTS.en.md); Web IDE main-repository decisions live in [lean-init-ide DECISIONS](https://github.com/lean-online/lean-init-ide/blob/main/docs/DECISIONS.md).
+**Single source of truth**: architecture constraints live in [AGENTS.en.md](../AGENTS.en.md); Web IDE main-repository decisions live in [lean-init-ide DECISIONS](https://github.com/Qedium/lean-init-ide/blob/main/docs/DECISIONS.md).
 **Maintenance boundary**: each ADR states only "decision / reason / rejected alternative" in three sentences; append a new number for each major decision.
 
 # Architecture Decision Records (ADR)
 
 ## ADR-01: Use a flat directory layout for ModelScope mirrors {#adr-01}
 
-- **Decision**: For the ModelScope dataset mirror ([scripts/upload-modelscope.mjs](../scripts/upload-modelscope.mjs) and the main repository's [asset-sources.mjs](https://github.com/lean-online/lean-init-ide/blob/main/src/asset-sources.mjs)), use a flat `<prefix>/<asset.name>` layout for both base assets and extension packages, instead of R2's subdirectory tree.
+- **Decision**: For the ModelScope dataset mirror ([scripts/upload-modelscope.mjs](../scripts/upload-modelscope.mjs) and the main repository's [asset-sources.mjs](https://github.com/Qedium/lean-init-ide/blob/main/src/asset-sources.mjs)), use a flat `<prefix>/<asset.name>` layout for both base assets and extension packages, instead of R2's subdirectory tree.
 - **Reason**: ModelScope dataset repositories are mainly pulled via a single path; the frontend `addMirror` builds direct links from `${prefix}/${asset.name}`. Mixing in `extensions/<id>/` subdirectories causes upload/download path mismatches and 404s.
 - **Rejected alternative**: Do not have the upload script write files verbatim by `asset.key` into ModelScope subdirectories with multiple `extensions/<id>/` levels while the frontend still assembles flat URLs.
 

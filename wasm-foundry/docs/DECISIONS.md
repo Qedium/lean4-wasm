@@ -1,14 +1,14 @@
 <h3>简体中文 | <a href="DECISIONS.en.md">English</a></h3>
 
 **何时读我**：需要理解「为什么当前运行时构建与分发链这样设计」或准备修改补丁/镜像架构方案前阅读。
-**单一事实来源**：架构约束见 [AGENTS.md](../AGENTS.md)，Web IDE 主仓决策见 [lean-init-ide DECISIONS](https://github.com/lean-online/lean-init-ide/blob/main/docs/DECISIONS.md)。
+**单一事实来源**：架构约束见 [AGENTS.md](../AGENTS.md)，Web IDE 主仓决策见 [lean-init-ide DECISIONS](https://github.com/Qedium/lean-init-ide/blob/main/docs/DECISIONS.md)。
 **维护边界**：每条 ADR 只用三句话写清「决定 / 原因 / 禁止回退的替代方案」；新增重大决策追加编号。
 
 # 架构决策记录（ADR）
 
 ## ADR-01：魔搭镜像统一采用扁平目录结构 {#adr-01}
 
-- **决定**：ModelScope 数据集镜像（[scripts/upload-modelscope.mjs](../scripts/upload-modelscope.mjs) 与主仓 [asset-sources.mjs](https://github.com/lean-online/lean-init-ide/blob/main/src/asset-sources.mjs)）对基础资产与扩展包统一使用 `<prefix>/<asset.name>` 扁平布局，而非 R2 的子目录树。
+- **决定**：ModelScope 数据集镜像（[scripts/upload-modelscope.mjs](../scripts/upload-modelscope.mjs) 与主仓 [asset-sources.mjs](https://github.com/Qedium/lean-init-ide/blob/main/src/asset-sources.mjs)）对基础资产与扩展包统一使用 `<prefix>/<asset.name>` 扁平布局，而非 R2 的子目录树。
 - **原因**：魔搭数据集仓库以单一路径拉取为主，前端 `addMirror` 基于 `${prefix}/${asset.name}` 构造直链；混入 `extensions/<id>/` 子目录会导致上传与下载路径错位 404。
 - **禁止回退的方案**：禁止上传脚本按 `asset.key` 原样落盘到带多级 `extensions/<id>/` 的魔搭子目录而前端仍拼扁平 URL。
 

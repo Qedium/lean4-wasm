@@ -20,7 +20,7 @@
 1. `git rebase` 仓根 `src/` 上的 5 个原生 Commit 到目标官方 tag。
 2. 更新 [scripts/pin-lean.ts](../scripts/pin-lean.ts) 中的 `LEAN_PIN`（版本、官方 commit、Linux 引导包 URL 与 SHA-256）。
 3. **同一份源码构建 `.olean`**（见 [DECISIONS.md](DECISIONS.md) ADR-02）：当 `.lean` 改动改变了公开或内部签名时，绝不能与上游未改动官方 `.olean` 混用；构建通过 `-DLEAN_GITHASH_OVERRIDE="$LEAN_COMMIT"` 锁定官方 `githash`。
-4. 在 Actions 运行完整构建与差分门禁通过后，再将产出的清单同步更新至主仓 `lean-online/lean-init-ide`。
+4. 在 Actions 运行完整构建与差分门禁通过后，再将产出的清单同步更新至主仓 `Qedium/lean-init-ide`。
 
 ## 三处现行堆栈改造（已转正为仓根原生 Commit）
 
@@ -51,5 +51,5 @@ Actions 中的行为硬基准为 [scripts/wasm64-patch-equivalence.ts](../script
 ## 现行浏览器侧关键机制与待收口项
 
 - **诊断与协议隔离**：stdout 专供 JSON-RPC `Content-Length` 帧，`../src/util/shell.cpp` 异常按 `[LEAN_WASM_ERR]` 输出到 stderr（支持 `Module.ENV.LEAN_WASM_TRACE=1`）。
-- **IPC 环形缓冲**：主应用仓库 [lean-wasm64-supervisor.ts](https://github.com/lean-online/lean-init-ide/blob/main/src/lean-wasm64-supervisor.ts) 管理独立 Worker 进程与 SharedArrayBuffer stdin 环形缓冲（memory64 下 `struct iovec` 为 16 字节 stride，`_fd_read` 短等 1ms 并泵 `__emscripten_check_mailbox()`）。
+- **IPC 环形缓冲**：主应用仓库 [lean-wasm64-supervisor.ts](https://github.com/Qedium/lean-init-ide/blob/main/src/lean-wasm64-supervisor.ts) 管理独立 Worker 进程与 SharedArrayBuffer stdin 环形缓冲（memory64 下 `struct iovec` 为 16 字节 stride，`_fd_read` 短等 1ms 并泵 `__emscripten_check_mailbox()`）。
 - **当前待收口项**：`.olean` 自洽构建与按需扩展包接入尚未完成全量浏览器联调，详见 [DECISIONS.md](DECISIONS.md)。

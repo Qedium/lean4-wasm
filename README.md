@@ -1,17 +1,20 @@
-<!-- lean-online:fork-entry begin · 同步上游时保留本区块，冲突只需整体接受 -->
-> **本仓是 `leanprover/lean4` 的 WebAssembly 软 Fork，为浏览器 IDE [Lean Init IDE](https://github.com/lean-online/lean-init-ide) 提供编译成 WebAssembly 的 Lean 运行时。**
+<!-- Qedium:fork-entry begin · 同步上游时保留本区块，冲突只需整体接受 -->
+> **本仓是 `leanprover/lean4` 的 WebAssembly 软 Fork，为浏览器 IDE [Lean Init IDE](https://github.com/Qedium/lean-init-ide) 提供编译成 WebAssembly 的 Lean 运行时。**
 >
-> **Issues 与 Discussions 在本仓是关闭的**，缺陷、路线图与排期统一托管在主应用仓 `lean-init-ide`：
-> 运行时 / 编译器问题走[「引擎 / 运行时问题」模板](https://github.com/lean-online/lean-init-ide/issues/new?template=bug-report.yml)，
-> 版本排期与可认领任务见[公开路线图 Discussion #74](https://github.com/lean-online/lean-init-ide/discussions/74)。
+> **Issue 分流**：WASM 运行时、LSP Worker、内存与构建链问题请提在本仓 [Issues](https://github.com/Qedium/lean4-wasm/issues)，
+> 并选「WASM 运行时 / LSP」或「构建链 / CI」模板；前端 IDE、课程与 i18n 问题请提在
+> [Qedium/lean-init-ide Issues](https://github.com/Qedium/lean-init-ide/issues)。
+> 版本排期与可认领任务见[公开路线图 Discussion #74](https://github.com/Qedium/lean-init-ide/discussions/74)。
 > 本 Fork 自己的构建、差分门禁与资产发布工具链说明在 [`wasm-foundry/README.md`](wasm-foundry/README.md)。
 >
-> This fork hosts the WebAssembly runtime for **Lean Init IDE**: its Issues and Discussions are disabled on
-> purpose — file bugs, and follow the roadmap, in
-> [`lean-init-ide`](https://github.com/lean-online/lean-init-ide). **Everything below this block is the upstream
-> [`leanprover/lean4`](https://github.com/leanprover/lean4) README** and describes upstream Lean, not this fork;
-> fork-specific build and publish docs live in [`wasm-foundry/`](wasm-foundry/README.md).
-<!-- lean-online:fork-entry end -->
+> **Issue triage**: WASM runtime, LSP worker, memory and build-chain issues belong in this repository's
+> [Issues](https://github.com/Qedium/lean4-wasm/issues) using the "WASM runtime / LSP" or "Build chain / CI"
+> template; frontend IDE, lesson and i18n issues belong in
+> [`lean-init-ide`](https://github.com/Qedium/lean-init-ide/issues). Roadmap and claimable tasks live in
+> [Discussion #74](https://github.com/Qedium/lean-init-ide/discussions/74). **Everything below this block is the
+> upstream [`leanprover/lean4`](https://github.com/leanprover/lean4) README** and describes upstream Lean, not this
+> fork; fork-specific build and publish docs live in [`wasm-foundry/`](wasm-foundry/README.md).
+<!-- Qedium:fork-entry end -->
 
 This is the repository for **Lean 4**.
 
