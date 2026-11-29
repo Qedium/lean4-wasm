@@ -1,3 +1,5 @@
+<h3>简体中文 | <a href="README.en.md">English</a></h3>
+
 # lean4-wasm (`wasm-foundry`)
 
 面向浏览器端 Lean IDE（[lean-online/lean-init-ide](https://github.com/lean-online/lean-init-ide)）的 **`leanprover/lean4` ABI 兼容软 Fork 与 WebAssembly 构建铸造厂**：
@@ -22,6 +24,7 @@ pnpm run format:check
 pnpm run lint
 pnpm run typecheck
 pnpm run verify:manifest
+pnpm run verify:docs
 pnpm run test:coverage
 ```
 

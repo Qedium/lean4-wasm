@@ -1,3 +1,5 @@
+<h3>简体中文 | <a href="WASM32-STACK-SPIKE.en.md">English</a></h3>
+
 > **历史归档声明**：本文档记录早期基于 Lean 4.34.1 的 `wasm32` 递归深度与 `-O3` 编译实验日志（归档自 `docs/WASM32-STACK-SPIKE.md`）。生产已迁移至 Lean 4.36.0 软 Fork 源码树（ADR-06，见 `.github/workflows/runtime-wasm32.yml`）；下文仅保留历史实测数据，请勿作为当前实现与开发规范的直接依据。
 
 # wasm32 递归深度与编译性能 spike 结论（历史归档）

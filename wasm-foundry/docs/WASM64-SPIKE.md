@@ -1,3 +1,5 @@
+<h3>简体中文 | <a href="WASM64-SPIKE.en.md">English</a></h3>
+
 **何时读我**：修改实验性 `wasm64` 构建链、升级 Lean 软 Fork 基线、调整三处显式工作栈改造或排查差分门禁失败时阅读。
 **单一事实来源**：版本 pin（引导包 & `LEAN_GITHASH_OVERRIDE`）见 [pin-lean.ts](../scripts/pin-lean.ts)，现行架构边界见 [DECISIONS.md](DECISIONS.md#adr-02)。
 **维护边界**：只记录当前生效的 `wasm64` 构建与验证规范；历史实验探针与早期调试日志已归档到 [WASM64-SPIKE-EXPERIMENTS.md](archive/WASM64-SPIKE-EXPERIMENTS.md)。
