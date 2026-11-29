@@ -186,6 +186,7 @@ describe('wasm64-patch-equivalence (v2)', () => {
   it('语料覆盖正向/负向/Fuzzing/深栈压测全部关键元素', () => {
     const diff = buildDifferentialCorpus();
     expect(diff).toContain('e.replace');
+    expect(diff).toContain('replace_ptr_reuse');
     expect(diff).toContain('withTrackingZetaDelta');
     expect(NEGATIVE_CORPUS_CASES).toHaveLength(6);
     expect(NEGATIVE_CORPUS_CASES.map((c) => c.name)).toContain('neg_kernel_adddecl_illtyped.lean');
