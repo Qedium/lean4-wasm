@@ -1,3 +1,5 @@
+<h3>简体中文 | <a href="DECISIONS.en.md">English</a></h3>
+
 **何时读我**：需要理解「为什么当前运行时构建与分发链这样设计」或准备修改补丁/镜像架构方案前阅读。
 **单一事实来源**：架构约束见 [AGENTS.md](../AGENTS.md)，Web IDE 主仓决策见 [lean-init-ide DECISIONS](https://github.com/lean-online/lean-init-ide/blob/main/docs/DECISIONS.md)。
 **维护边界**：每条 ADR 只用三句话写清「决定 / 原因 / 禁止回退的替代方案」；新增重大决策追加编号。

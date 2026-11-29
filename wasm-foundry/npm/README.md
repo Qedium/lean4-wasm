@@ -1,6 +1,8 @@
+<h3>简体中文 | <a href="README.en.md">English</a></h3>
+
 # lean4-wasm64
 
-Lean 4.34.1 前端/解释器的 **真 64 位 WebAssembly** 构建（Emscripten `MEMORY64=1` + 线程 + GMP）。
+Lean 4.36.0 前端/解释器的 **真 64 位 WebAssembly** 构建（Emscripten `MEMORY64=1` + 线程 + GMP）。
 
 - 加载官方 64 位 `Init` / `Std` / `Lean` olean（GMP 编码，flags=1）
 - CLI 编译可用（`lean -o Foo.olean Foo.lean`）
@@ -13,7 +15,7 @@ Lean 4.34.1 前端/解释器的 **真 64 位 WebAssembly** 构建（Emscripten `
 import { createLeanRuntime, callLean } from 'lean4-wasm64';
 import { mkdirSync } from 'node:fs';
 
-// libraryDir 需要是官方 Lean 4.34.1 的 lib/lean（olean/ir/olean.server），
+// libraryDir 需要是官方 Lean 4.36.0 的 lib/lean（olean/ir/olean.server），
 // 例如从 leanprover/lean4 的 linux 发行包解出来。
 const lean = await createLeanRuntime({ libraryDir: '/opt/lean/lib/lean', workDir: '/tmp/work' });
 const code = callLean(lean, ['-j1', '-R', '/src', '-o', '/src/Foo.olean', '/src/Foo.lean']);

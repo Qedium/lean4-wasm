@@ -1,3 +1,5 @@
+<h3>简体中文 | <a href="AGENTS.en.md">English</a></h3>
+
 # AGENTS.md · lean4-wasm（wasm-foundry）协作指南
 
 本仓库是 `leanprover/lean4`（当前基线 `v4.36.0`）面向 WebAssembly 的 ABI 兼容软 Fork：
@@ -29,5 +31,6 @@ pnpm run format:check
 pnpm run lint
 pnpm run typecheck
 pnpm run verify:manifest
+pnpm run verify:docs
 pnpm run test:coverage
 ```

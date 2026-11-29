@@ -1,3 +1,5 @@
+<h3>简体中文 | <a href="DIVERGENCES.en.md">English</a></h3>
+
 **何时读我**：向软 Fork 提交任何会影响语义或外显行为的补丁、或发现等价门禁 / 原生 `tests/elab` 报告行为差异前阅读。
 **单一事实来源**：机器可校验条目与专属边界用例定义在 [scripts/lib/divergences.ts](../scripts/lib/divergences.ts) 的 `INTENTIONAL_DIVERGENCES`，文档与代码通过单测强制双向同步。
 **维护边界**：只有经过充分论证确属预期目标的有意差异才允许登记在此；禁止把未查明 Bug 或运行时限制写进有意差异清单。

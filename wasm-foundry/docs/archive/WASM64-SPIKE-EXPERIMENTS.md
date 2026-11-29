@@ -1,3 +1,5 @@
+<h3>简体中文 | <a href="WASM64-SPIKE-EXPERIMENTS.en.md">English</a></h3>
+
 > **历史归档声明**：本文档保存 2026-11-15 至 2026-11-18 期间针对 `wasm64` 构建选项、`-mtail-call` 审计、Chrome Worker 递归深度探针（ASYNCIFY / JSPI / pthread / 显式工作栈）与早期排障的过程日志，供审计与历史考古参考。**严禁将本文内容当作当前实现或开发规范**；现行 wasm64 架构与升级规范请阅读 [docs/WASM64-SPIKE.md](../WASM64-SPIKE.md) 与 [docs/DECISIONS.md](../DECISIONS.md)。
 
 # wasm64 早期实验与探针历史日志（归档）
