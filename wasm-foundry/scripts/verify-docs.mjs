@@ -24,7 +24,10 @@ walk(ROOT);
 
 const rel = (abs) => relative(ROOT, abs).split('\\').join('/');
 const read = (abs) => readFileSync(abs, 'utf8');
-const firstLine = (abs) => read(abs).split(/\r?\n/).find((line) => line.trim() !== '') ?? '';
+const firstLine = (abs) =>
+  read(abs)
+    .split(/\r?\n/)
+    .find((line) => line.trim() !== '') ?? '';
 const docSet = new Set(docs);
 const errors = [];
 
