@@ -90,7 +90,7 @@ export const packageWasm64Runtime = (options: PackageWasm64Options): Wasm64Runti
   const bucket = options.bucket ?? 'lean4-ide-releases';
   const fallbackBaseUrl =
     options.fallbackBaseUrl ??
-    `https://github.com/lean-online/lean4-wasm/releases/download/runtime-v${leanVersion}-wasm64/`;
+    `https://github.com/Qedium/lean4-wasm/releases/download/runtime-v${leanVersion}-wasm64/`;
 
   mkdirSync(outDir, { recursive: true });
 

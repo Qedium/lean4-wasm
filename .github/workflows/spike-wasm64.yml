@@ -1421,7 +1421,7 @@ jobs:
               m.runtime = `Lean ${version} Init (wasm64 experimental)`;
               m.fallback = {
                 label: "GitHub release",
-                baseUrl: `https://github.com/lean-online/lean4-wasm/releases/download/runtime-v${version}-wasm64/`,
+                baseUrl: `https://github.com/Qedium/lean4-wasm/releases/download/runtime-v${version}-wasm64/`,
               };
               for (const a of m.assets) a.key = `wasm-lean4/${version}-wasm64/` + a.name;
               for (const e of m.extensions || []) {

@@ -340,8 +340,8 @@ size_categories:
 Std 与 Batteries 作为独立扩展包按需下载（同样 zstd + SHA-256），不包含 Lean 编译器 / Lake / Mathlib；
 语言服务器在 Web Worker 中运行。
 
-- 运行时构建仓库：https://github.com/lean-online/lean4-wasm
-- Web IDE 主仓：https://github.com/lean-online/lean-init-ide
+- 运行时构建仓库：https://github.com/Qedium/lean4-wasm
+- Web IDE 主仓：https://github.com/Qedium/lean-init-ide
 - 在线使用：https://criticalthinking.de5.net
 - 上游构建：seo-rii/wasm-llvm（producer/lean-browser） + Lean v4.35.0
 

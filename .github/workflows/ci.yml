@@ -50,6 +50,10 @@ jobs:
         run: pnpm run typecheck
       - name: 资产清单校验
         run: pnpm run verify:manifest
+      - name: 文档双语与链接校验
+        run: pnpm run verify:docs
+      - name: 叙事与契约不变量（旧组织名 / Issue 分流 / DIV-ID）
+        run: pnpm run verify:narrative
 
   test:
     name: 单元测试与覆盖率

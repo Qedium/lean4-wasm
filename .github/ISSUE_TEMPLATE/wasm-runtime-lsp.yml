@@ -1,0 +1,112 @@
+name: WASM 运行时 / LSP · Runtime or LSP
+description: wasm32 / wasm64 运行时、LSP Worker、内存、胶水或资产打包问题
+title: '[runtime] '
+labels: ['bug']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        本仓负责 WASM 运行时、LSP Worker、内存模型与构建链。**前端 IDE、课程与 i18n 问题**请去
+        [Qedium/lean-init-ide Issues](https://github.com/Qedium/lean-init-ide/issues)。
+
+        构建与发布 SOP 见 [`wasm-foundry/README.md`](https://github.com/Qedium/lean4-wasm/blob/wasm64-v4.36.0/wasm-foundry/README.md)，
+        行为差异登记见 [`wasm-foundry/docs/DIVERGENCES.md`](https://github.com/Qedium/lean4-wasm/blob/wasm64-v4.36.0/wasm-foundry/docs/DIVERGENCES.md)。
+
+  - type: dropdown
+    id: arch
+    attributes:
+      label: 架构 / Architecture
+      options:
+        - wasm32（生产默认）
+        - wasm64（实验，Memory64 + GMP）
+        - 两者都受影响
+        - 不确定
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: 受影响区域 / Area
+      multiple: true
+      options:
+        - Lean 运行时（编译、求值、tactic）
+        - LSP Worker（诊断、补全、Goal）
+        - 内存 / OOM / 栈溢出
+        - 胶水与 ABI（lean.wasm / lean-lsp.mjs）
+        - 资产打包与分发（zstd / pack / 清单）
+        - 不确定
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: 版本与 cacheKey
+      description: 清单里的 Lean 版本、cacheKey 或 Release tag（如 runtime-v4.36.0 / z5ea18057）
+      placeholder: Lean 4.36.0 / z5ea18057
+    validations:
+      required: true
+
+  - type: input
+    id: browser
+    attributes:
+      label: 浏览器 / 宿主环境
+      description: 浏览器问题需要 COOP/COEP + SharedArrayBuffer；CLI 问题写操作系统与 Node 版本
+      placeholder: Chrome 131 / Node 24.1 / Ubuntu 24.04
+    validations:
+      required: true
+
+  - type: input
+    id: reproduction
+    attributes:
+      label: 复现链接
+      description: 主应用 `#codez=` 链接、最小 `.lean` 片段地址，或 CI run 链接
+      placeholder: https://criticalthinking.de5.net/zh/playground#codez=...
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      value: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果
+      description: 报错文本、Trap、OOM、LSP 无响应等；与官方 Lean 不一致时请附对照
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志 / 诊断（可选）
+      description: 可直接粘贴 RuntimeError、wasm trap、Worker 报错或 CI 关键日志
+      render: shell
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 提交前自查
+      options:
+        - label: 我已搜索本仓与 lean-init-ide 的现有 Issue，确认没有重复
+          required: true
+        - label: 这不是纯前端 / 课程 / i18n 问题（那类会去 lean-init-ide）
+          required: true
+        - label: 我确认没有粘贴 token、私有代码或设备指纹
+          required: true

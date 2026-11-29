@@ -12,7 +12,7 @@
   },
   "fallback": {
     "label": "GitHub release",
-    "baseUrl": "https://github.com/lean-online/lean4-wasm/releases/download/runtime-v4.36.0-wasm64/"
+    "baseUrl": "https://github.com/Qedium/lean4-wasm/releases/download/runtime-v4.36.0-wasm64/"
   },
   "mirror": {
     "label": "魔搭镜像（国内）",

@@ -20,7 +20,7 @@ Upgrade order (must not be reversed):
 1. `git rebase` the 5 native commits on `src/` at the repository root onto the target official tag.
 2. Update `LEAN_PIN` in [scripts/pin-lean.ts](../scripts/pin-lean.ts) (version, official commit, Linux bootstrap package URL, and SHA-256).
 3. **Build `.olean` from the same sources** (see [DECISIONS.en.md](DECISIONS.en.md) ADR-02): when `.lean` changes alter public or internal signatures, never mix them with unmodified official upstream `.olean`; builds pin the official `githash` via `-DLEAN_GITHASH_OVERRIDE="$LEAN_COMMIT"`.
-4. After the full build and differential gates pass in Actions, sync the produced manifests to the main repository `lean-online/lean-init-ide`.
+4. After the full build and differential gates pass in Actions, sync the produced manifests to the main repository `Qedium/lean-init-ide`.
 
 ## Three current stack changes (promoted to native commits at the repository root)
 
@@ -51,5 +51,5 @@ The hard behavioral baseline in Actions is the **5-layer consistency gate + dual
 ## Current browser-side key mechanisms and open items
 
 - **Diagnostics and protocol isolation**: stdout is dedicated to JSON-RPC `Content-Length` frames; exceptions in `../src/util/shell.cpp` are written to stderr as `[LEAN_WASM_ERR]` (with `Module.ENV.LEAN_WASM_TRACE=1` support).
-- **IPC ring buffer**: the main application repository's [lean-wasm64-supervisor.ts](https://github.com/lean-online/lean-init-ide/blob/main/src/lean-wasm64-supervisor.ts) manages a separate Worker process and a SharedArrayBuffer stdin ring buffer (under memory64, `struct iovec` has a 16-byte stride; `_fd_read` waits briefly for 1 ms and pumps `__emscripten_check_mailbox()`).
+- **IPC ring buffer**: the main application repository's [lean-wasm64-supervisor.ts](https://github.com/Qedium/lean-init-ide/blob/main/src/lean-wasm64-supervisor.ts) manages a separate Worker process and a SharedArrayBuffer stdin ring buffer (under memory64, `struct iovec` has a 16-byte stride; `_fd_read` waits briefly for 1 ms and pumps `__emscripten_check_mailbox()`).
 - **Current open items**: full browser integration testing of self-consistent `.olean` builds and on-demand extension-package loading is not yet complete; see [DECISIONS.en.md](DECISIONS.en.md).

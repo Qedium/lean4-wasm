@@ -9,7 +9,7 @@
   },
   "fallback": {
     "label": "GitHub release",
-    "baseUrl": "https://github.com/lean-online/lean4-wasm/releases/download/runtime-v4.36.0/"
+    "baseUrl": "https://github.com/Qedium/lean4-wasm/releases/download/runtime-v4.36.0/"
   },
   "mirror": {
     "label": "ModelScope",
