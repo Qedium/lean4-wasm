@@ -656,10 +656,6 @@ private:
 
         // make reference reassignable...
         std::reference_wrapper<fn_body const> b(b0);
-        // Deferred releases for tail calls to other interpreted functions. They run only when the
-        // whole tail-call chain returns, so arguments borrowed by the callee stay alive.
-        struct pending_dec { object * obj; size_t count; };
-        std::vector<pending_dec> pending_decs;
         while (true) {
             DEBUG_CODE(lean_trace(*g_interpreter_step,
                                   tout() << std::string(m_call_stack.size(), ' ') << format_fn_body_head(b) << "\n";);)
@@ -686,62 +682,6 @@ private:
                         b = b0;
                         check_system();
                         break;
-                    }
-                    // Tail call to another interpreted function: reuse the current frame and defer
-                    // the trailing `dec`s until the whole chain returns. Restricted to scalar
-                    // results for now so a deferred dec cannot free the returned object.
-                    if (expr_tag(e) == expr_kind::FAp) {
-                        name const & callee_name = expr_fap_fun(e);
-                        const symbol_cache_entry & callee = lookup_symbol(callee_name);
-                        if (!callee.m_native.m_addr && decl_tag(callee.m_decl) != decl_kind::Extern &&
-                            type_is_scalar(decl_type(callee.m_decl))) {
-                            fn_body const * tail = &cont;
-                            bool matched = true;
-                            for (; fn_body_tag(*tail) == fn_body_kind::Dec;
-                                 tail = &fn_body_dec_cont(*tail)) {
-                                if (fn_body_dec_var(*tail) == fn_body_vdecl_var(b)) {
-                                    matched = false;
-                                    break;
-                                }
-                            }
-                            if (!matched || fn_body_tag(*tail) != fn_body_kind::Ret) {
-                                matched = false;
-                            } else {
-                                arg const & ret_arg = fn_body_ret_arg(*tail);
-                                matched = !arg_is_irrelevant(ret_arg) &&
-                                          arg_var_id(ret_arg) == fn_body_vdecl_var(b);
-                            }
-                            if (matched) {
-                                array_ref<arg> const & args = expr_fap_args(e);
-                                size_t arg_bp = get_frame().m_arg_bp;
-                                size_t jp_bp = get_frame().m_jp_bp;
-                                size_t old_size = m_arg_stack.size();
-                                for (const auto & arg : args) {
-                                    m_arg_stack.push_back(eval_arg(arg));
-                                }
-                                for (fn_body const * cur = &cont;
-                                     fn_body_tag(*cur) == fn_body_kind::Dec;
-                                     cur = &fn_body_dec_cont(*cur)) {
-                                    pending_decs.push_back(
-                                        {var(fn_body_dec_var(*cur)).m_obj,
-                                         fn_body_dec_val(*cur).get_small_value()});
-                                }
-                                size_t need = arg_bp + decl_max_var(callee.m_decl).get_small_value();
-                                if (m_arg_stack.size() < need) m_arg_stack.resize(need);
-                                size_t nparams = decl_params(callee.m_decl).size();
-                                lean_assert(nparams == args.size());
-                                for (size_t i = 0; i < nparams; i++) {
-                                    m_arg_stack[arg_bp + i] = m_arg_stack[old_size + i];
-                                }
-                                m_arg_stack.resize(need);
-                                m_jp_stack.resize(jp_bp +
-                                                  decl_max_jp(callee.m_decl).get_small_value());
-                                get_frame().m_fn = callee_name;
-                                b = decl_fun_body(callee.m_decl);
-                                check_system();
-                                break;
-                            }
-                        }
                     }
                     value v = eval_expr(fn_body_vdecl_expr(b), fn_body_vdecl_type(b));
                     // NOTE: `var` must be called *after* `eval_expr` because the stack may get resized and invalidate
@@ -848,14 +788,8 @@ private:
                     throw exception("incomplete case");
                     done: break;
                 }
-                case fn_body_kind::Ret: {
-                    value r = eval_arg(fn_body_ret_arg(b));
-                    for (auto it = pending_decs.rbegin(); it != pending_decs.rend(); ++it) {
-                        for (size_t i = 0; i < it->count; i++) dec(it->obj);
-                    }
-                    pending_decs.clear();
-                    return r;
-                }
+                case fn_body_kind::Ret:
+                    return eval_arg(fn_body_ret_arg(b));
                 case fn_body_kind::Jmp: { // jump to join-point
                     fn_body const & jp = *get_jp(fn_body_jmp_jp(b));
                     lean_assert(fn_body_jdecl_params(jp).size() == fn_body_jmp_args(b).size());

@@ -612,6 +612,8 @@ const runCrossDiffMode = async (
 
   for (const item of cases) {
     const started = performance.now();
+    // 页面级崩溃会丢掉末尾的 `log`，逐条打到 console 才能定位到具体用例。
+    console.log(`[cross-diff] start ${item.id}`);
     // 浏览器 Worker 偶发启动卡死/超时与运行时不变量无关；单次重试可避免把抖动计入门禁结果。
     for (let attempt = 1; ; attempt += 1) {
       try {
@@ -622,6 +624,7 @@ const runCrossDiffMode = async (
           elapsedMs: out.elapsedMs,
           peakMemoryBytes: out.peakMemoryBytes,
         });
+        console.log(`[cross-diff] done ${item.id} in ${Math.round(performance.now() - started)}ms`);
         break;
       } catch (error: unknown) {
         const message = error instanceof Error ? error.message : String(error);

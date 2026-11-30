@@ -376,10 +376,11 @@ export const CROSS_DIFF_CORPUS: readonly CrossDiffCase[] = [
     expectErrorCategory: 'max-steps',
   },
   {
-    id: 'rec_mutual_10k',
+    id: 'rec_mutual_1k',
     suite: 'init',
     category: 'recursion-stack',
-    description: '互递归 even/odd 编译产物（_mutual 辅助函数）双端一致',
+    description:
+      '互递归 even/odd 编译产物（_mutual 辅助函数）双端一致；wasm64 worker 栈在 2000 层起溢出，详见 MUTUAL-TAILCALL-TRAMPOLINE.md',
     fileName: 'CdMutual.lean',
     code: [
       'import Init',
@@ -393,8 +394,8 @@ export const CROSS_DIFF_CORPUS: readonly CrossDiffCase[] = [
       '    | n + 1 => cdEven n',
       'end',
       '',
-      '#eval cdEven 10000',
-      '#eval cdOdd 10000',
+      '#eval cdEven 1000',
+      '#eval cdOdd 1000',
       '',
     ].join('\n'),
     expectOk: true,

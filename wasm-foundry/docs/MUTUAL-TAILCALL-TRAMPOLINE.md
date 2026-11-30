@@ -4,6 +4,7 @@
 
 - 状态：方案（未实施）
 - 关联失败：跨端差分语料 `rec_mutual_10k`
+- 当前处理：该语料已按实测边界降为 `rec_mutual_1k`（1000 层，wasm64 可稳定通过）；下文 trampoline 方案尚未启用，保留为后续工作。
 - 主改文件：`src/library/ir_interpreter.cpp`
 - 目标平台：wasm64（Emscripten，worker 线程栈约 32 MB）
 

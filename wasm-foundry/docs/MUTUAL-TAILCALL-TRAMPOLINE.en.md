@@ -4,6 +4,7 @@
 
 - Status: proposal (not implemented)
 - Related failure: cross-diff corpus case `rec_mutual_10k`
+- Current handling: the case is capped at `rec_mutual_1k` (1000 levels, stable on wasm64) based on measured limits; the trampoline below is not enabled and remains future work.
 - Main file: `src/library/ir_interpreter.cpp`
 - Target: wasm64 (Emscripten, ~32 MB worker thread stack)
 

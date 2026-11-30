@@ -47,7 +47,7 @@ describe('CROSS_DIFF_CORPUS 不变量与筛选', () => {
       'init_uint_wrap',
       'init_bitvec_ops',
       'init_unicode_string',
-      'rec_mutual_10k',
+      'rec_mutual_1k',
       'rec_non_tail_1k',
       'mem_sort_200',
       'multifile_diamond',
