@@ -658,7 +658,7 @@ private:
         std::reference_wrapper<fn_body const> b(b0);
         // Deferred releases for tail calls to other interpreted functions. They run only when the
         // whole tail-call chain returns, so arguments borrowed by the callee stay alive.
-        struct pending_dec { object * obj; unsigned count; };
+        struct pending_dec { object * obj; size_t count; };
         std::vector<pending_dec> pending_decs;
         while (true) {
             DEBUG_CODE(lean_trace(*g_interpreter_step,
@@ -851,7 +851,7 @@ private:
                 case fn_body_kind::Ret: {
                     value r = eval_arg(fn_body_ret_arg(b));
                     for (auto it = pending_decs.rbegin(); it != pending_decs.rend(); ++it) {
-                        for (unsigned i = 0; i < it->count; i++) dec(it->obj);
+                        for (size_t i = 0; i < it->count; i++) dec(it->obj);
                     }
                     pending_decs.clear();
                     return r;

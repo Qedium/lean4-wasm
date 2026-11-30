@@ -43,7 +43,7 @@ jobs:
   plan:
     name: 验证分层
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     outputs:
       native_elab: ${{ steps.plan.outputs.native_elab }}
       native_diff: ${{ steps.plan.outputs.native_diff }}
