@@ -1,0 +1,31 @@
+{"plugins": [],
+ "options": {"linter.redundantVisibility": true, "linter.coreInternal": true},
+ "name": "Init.Syntax",
+ "isModule": true,
+ "importArts":
+ {"Init.Tactics":
+  [["/workspace/build-native/stage1/lib/lean/Init/Tactics.olean",
+    "/workspace/build-native/stage1/lib/lean/Init/Tactics.olean.server"],
+   ["/workspace/build-native/stage1/lib/lean/Init/Tactics.ir.sig",
+    "/workspace/build-native/stage1/lib/lean/Init/Tactics.ir"]],
+  "Init.Prelude":
+  [["/workspace/build-native/stage1/lib/lean/Init/Prelude.olean",
+    "/workspace/build-native/stage1/lib/lean/Init/Prelude.olean.server"],
+   ["/workspace/build-native/stage1/lib/lean/Init/Prelude.ir.sig",
+    "/workspace/build-native/stage1/lib/lean/Init/Prelude.ir"]],
+  "Init.Notation":
+  [["/workspace/build-native/stage1/lib/lean/Init/Notation.olean",
+    "/workspace/build-native/stage1/lib/lean/Init/Notation.olean.server"],
+   ["/workspace/build-native/stage1/lib/lean/Init/Notation.ir.sig",
+    "/workspace/build-native/stage1/lib/lean/Init/Notation.ir"]],
+  "Init.Data.Array.Set":
+  [["/workspace/build-native/stage1/lib/lean/Init/Data/Array/Set.olean",
+    "/workspace/build-native/stage1/lib/lean/Init/Data/Array/Set.olean.server"],
+   ["/workspace/build-native/stage1/lib/lean/Init/Data/Array/Set.ir.sig",
+    "/workspace/build-native/stage1/lib/lean/Init/Data/Array/Set.ir"]],
+  "Init.Coe":
+  [["/workspace/build-native/stage1/lib/lean/Init/Coe.olean",
+    "/workspace/build-native/stage1/lib/lean/Init/Coe.olean.server"],
+   ["/workspace/build-native/stage1/lib/lean/Init/Coe.ir.sig",
+    "/workspace/build-native/stage1/lib/lean/Init/Coe.ir"]]},
+ "dynlibs": []}

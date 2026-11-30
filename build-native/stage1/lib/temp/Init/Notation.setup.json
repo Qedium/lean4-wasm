@@ -1,0 +1,16 @@
+{"plugins": [],
+ "options": {"linter.redundantVisibility": true, "linter.coreInternal": true},
+ "name": "Init.Notation",
+ "isModule": true,
+ "importArts":
+ {"Init.Prelude":
+  [["/workspace/build-native/stage1/lib/lean/Init/Prelude.olean",
+    "/workspace/build-native/stage1/lib/lean/Init/Prelude.olean.server"],
+   ["/workspace/build-native/stage1/lib/lean/Init/Prelude.ir.sig",
+    "/workspace/build-native/stage1/lib/lean/Init/Prelude.ir"]],
+  "Init.Coe":
+  [["/workspace/build-native/stage1/lib/lean/Init/Coe.olean",
+    "/workspace/build-native/stage1/lib/lean/Init/Coe.olean.server"],
+   ["/workspace/build-native/stage1/lib/lean/Init/Coe.ir.sig",
+    "/workspace/build-native/stage1/lib/lean/Init/Coe.ir"]]},
+ "dynlibs": []}
