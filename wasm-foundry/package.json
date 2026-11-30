@@ -19,6 +19,7 @@
     "verify:manifest": "node scripts/verify-manifest.mjs",
     "verify:docs": "node scripts/verify-docs.mjs",
     "verify:narrative": "node scripts/verify-narrative.mjs",
+    "plan:verification": "node scripts/ci/plan-verification.ts",
     "check:abi": "node scripts/ci/check-abi-diff.ts",
     "verify:dual-checkers": "node scripts/ci/verify-dual-checkers.ts",
     "fetch:assets": "node scripts/fetch-assets.mjs",
