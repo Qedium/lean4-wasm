@@ -1,6 +1,0 @@
-{"plugins": [],
- "options": {"linter.redundantVisibility": true, "linter.coreInternal": true},
- "name": "Init.Prelude",
- "isModule": true,
- "importArts": {},
- "dynlibs": []}

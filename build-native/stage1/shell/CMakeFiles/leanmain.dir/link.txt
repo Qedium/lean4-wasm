@@ -1,2 +1,0 @@
-/usr/bin/ar qc ../lib/temp/libleanmain.a CMakeFiles/leanmain.dir/lean.cpp.o
-/usr/bin/ranlib ../lib/temp/libleanmain.a

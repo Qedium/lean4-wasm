@@ -4,6 +4,7 @@
 .lake
 lake-manifest.json
 /build
+/build-native*
 /src/lakefile.toml
 /lakefile.toml
 GPATH
