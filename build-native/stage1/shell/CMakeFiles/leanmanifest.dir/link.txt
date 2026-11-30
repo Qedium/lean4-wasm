@@ -1,0 +1,2 @@
+/usr/bin/ar qc ../lib/lean/libleanmanifest.a CMakeFiles/leanmanifest.dir/__/temp/empty.c.o
+/usr/bin/ranlib ../lib/lean/libleanmanifest.a

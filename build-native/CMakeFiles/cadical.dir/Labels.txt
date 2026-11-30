@@ -1,0 +1,13 @@
+# Target labels
+ cadical
+# Source files and their labels
+/workspace/build-native/CMakeFiles/cadical
+/workspace/build-native/CMakeFiles/cadical.rule
+/workspace/build-native/CMakeFiles/cadical-complete.rule
+/workspace/build-native/cadical/src/cadical-stamp/cadical-build.rule
+/workspace/build-native/cadical/src/cadical-stamp/cadical-configure.rule
+/workspace/build-native/cadical/src/cadical-stamp/cadical-download.rule
+/workspace/build-native/cadical/src/cadical-stamp/cadical-install.rule
+/workspace/build-native/cadical/src/cadical-stamp/cadical-mkdir.rule
+/workspace/build-native/cadical/src/cadical-stamp/cadical-patch.rule
+/workspace/build-native/cadical/src/cadical-stamp/cadical-update.rule

@@ -1,0 +1,2 @@
+/usr/bin/ar qc ../lib/lean/libinitialize_minimal.a CMakeFiles/initialize_minimal.dir/init.cpp.o
+/usr/bin/ranlib ../lib/lean/libinitialize_minimal.a

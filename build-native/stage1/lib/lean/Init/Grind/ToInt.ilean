@@ -1,0 +1,1 @@
+{"decls":{"Lean.Grind.ToInt":[13,0,18,30,18,6,18,11]},"directImports":[],"module":"Init.Grind.ToInt","references":{"{\"c\":{\"m\":\"Init.Grind.ToInt\",\"n\":\"Lean.Grind.ToInt\"}}":{"definition":[18,6,18,11,"Lean.Grind.ToInt"],"usages":[]}},"version":5}

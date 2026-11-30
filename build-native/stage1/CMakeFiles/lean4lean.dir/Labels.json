@@ -1,0 +1,43 @@
+{
+	"sources" : 
+	[
+		{
+			"file" : "/workspace/build-native/stage1/CMakeFiles/lean4lean"
+		},
+		{
+			"file" : "/workspace/build-native/stage1/CMakeFiles/lean4lean.rule"
+		},
+		{
+			"file" : "/workspace/build-native/stage1/CMakeFiles/lean4lean-complete.rule"
+		},
+		{
+			"file" : "/workspace/build-native/stage1/lean4lean/src/lean4lean-stamp/lean4lean-build.rule"
+		},
+		{
+			"file" : "/workspace/build-native/stage1/lean4lean/src/lean4lean-stamp/lean4lean-configure.rule"
+		},
+		{
+			"file" : "/workspace/build-native/stage1/lean4lean/src/lean4lean-stamp/lean4lean-download.rule"
+		},
+		{
+			"file" : "/workspace/build-native/stage1/lean4lean/src/lean4lean-stamp/lean4lean-install.rule"
+		},
+		{
+			"file" : "/workspace/build-native/stage1/lean4lean/src/lean4lean-stamp/lean4lean-mkdir.rule"
+		},
+		{
+			"file" : "/workspace/build-native/stage1/lean4lean/src/lean4lean-stamp/lean4lean-patch.rule"
+		},
+		{
+			"file" : "/workspace/build-native/stage1/lean4lean/src/lean4lean-stamp/lean4lean-update.rule"
+		}
+	],
+	"target" : 
+	{
+		"labels" : 
+		[
+			"lean4lean"
+		],
+		"name" : "lean4lean"
+	}
+}

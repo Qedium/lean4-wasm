@@ -1,0 +1,37 @@
+{"synthetic": false,
+ "schemaVersion": "2025-09-10",
+ "outputs":
+ {"rs": "19c5d2f853862ad0.ir.sig",
+  "r": "dbb2d8a796185977.ir",
+  "o":
+  ["a4779f18441230f9.olean",
+   "2ffb47bc8fde46c9.olean.server",
+   "62d2509863c9ded2.olean.private"],
+  "m": true,
+  "i": "b28c88bcb78d74ff.ilean",
+  "c": "c7e39e87544571ab.c"},
+ "log":
+ [{"message":
+   ".> LEAN_PATH=/workspace/build-native/stage1/lib/lean /workspace/wasm-foundry/work/lean-4.36.0-linux/bin/lean -Dinterpreter.prefer_native=false -Dpp.rawOnError=true /workspace/src/Init/Prelude.lean -o /workspace/build-native/stage1/lib/lean/Init/Prelude.olean -i /workspace/build-native/stage1/lib/lean/Init/Prelude.ilean -c /workspace/build-native/stage1/lib/temp/Init/Prelude.c --setup /workspace/build-native/stage1/lib/temp/Init/Prelude.setup.json --json",
+   "level": "trace"}],
+ "inputs":
+ [["deps",
+   [["lean4/Init:extraDep", [["@lean4:extraDep", "00000000000006bb"]]],
+    ["imports", "00000000000006bb"]]],
+  ["libs",
+   [["import dynlibs", "00000000000006bb"],
+    ["package external libraries", "00000000000006bb"],
+    ["module dynlibs", "00000000000006bb"],
+    ["module plugins", "00000000000006bb"]]],
+  ["Lean 4.36.0, commit f95900a15a8de37521c8860587c50d738a53346d",
+   "3509b1c6daa6b747"],
+  ["/workspace/src/Init/Prelude.lean", "8cf5e7142bfb4803"],
+  ["options",
+   [["-Dlinter.coreInternal=true", "fe8b85fa5414e3b3"],
+    ["-Dlinter.redundantVisibility=true", "efa5802e82048856"]]],
+  ["isModule: true", "760fcc16989f4b9b"],
+  ["Module.name: Init.Prelude", "8f5c7f8bffb2ea60"],
+  ["Package.id?: none", "760fcc16989f4b9b"],
+  ["Module.leanArgs: #[-Dinterpreter.prefer_native=false, -Dpp.rawOnError=true]",
+   "85f538a1e4f4170e"]],
+ "depHash": "8fff686cb998269b"}

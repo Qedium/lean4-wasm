@@ -1,0 +1,43 @@
+{
+	"sources" : 
+	[
+		{
+			"file" : "/workspace/build-native/stage1/CMakeFiles/con-ron"
+		},
+		{
+			"file" : "/workspace/build-native/stage1/CMakeFiles/con-ron.rule"
+		},
+		{
+			"file" : "/workspace/build-native/stage1/CMakeFiles/con-ron-complete.rule"
+		},
+		{
+			"file" : "/workspace/build-native/stage1/con-ron/src/con-ron-stamp/con-ron-build.rule"
+		},
+		{
+			"file" : "/workspace/build-native/stage1/con-ron/src/con-ron-stamp/con-ron-configure.rule"
+		},
+		{
+			"file" : "/workspace/build-native/stage1/con-ron/src/con-ron-stamp/con-ron-download.rule"
+		},
+		{
+			"file" : "/workspace/build-native/stage1/con-ron/src/con-ron-stamp/con-ron-install.rule"
+		},
+		{
+			"file" : "/workspace/build-native/stage1/con-ron/src/con-ron-stamp/con-ron-mkdir.rule"
+		},
+		{
+			"file" : "/workspace/build-native/stage1/con-ron/src/con-ron-stamp/con-ron-patch.rule"
+		},
+		{
+			"file" : "/workspace/build-native/stage1/con-ron/src/con-ron-stamp/con-ron-update.rule"
+		}
+	],
+	"target" : 
+	{
+		"labels" : 
+		[
+			"con-ron"
+		],
+		"name" : "con-ron"
+	}
+}

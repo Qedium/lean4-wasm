@@ -1,0 +1,13 @@
+# Target labels
+ nanoda
+# Source files and their labels
+/workspace/build-native/stage1/CMakeFiles/nanoda
+/workspace/build-native/stage1/CMakeFiles/nanoda.rule
+/workspace/build-native/stage1/CMakeFiles/nanoda-complete.rule
+/workspace/build-native/stage1/nanoda/src/nanoda-stamp/nanoda-build.rule
+/workspace/build-native/stage1/nanoda/src/nanoda-stamp/nanoda-configure.rule
+/workspace/build-native/stage1/nanoda/src/nanoda-stamp/nanoda-download.rule
+/workspace/build-native/stage1/nanoda/src/nanoda-stamp/nanoda-install.rule
+/workspace/build-native/stage1/nanoda/src/nanoda-stamp/nanoda-mkdir.rule
+/workspace/build-native/stage1/nanoda/src/nanoda-stamp/nanoda-patch.rule
+/workspace/build-native/stage1/nanoda/src/nanoda-stamp/nanoda-update.rule

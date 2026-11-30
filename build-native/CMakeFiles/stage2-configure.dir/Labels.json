@@ -1,0 +1,34 @@
+{
+	"sources" : 
+	[
+		{
+			"file" : "/workspace/build-native/CMakeFiles/stage2-configure"
+		},
+		{
+			"file" : "/workspace/build-native/CMakeFiles/stage2-configure.rule"
+		},
+		{
+			"file" : "/workspace/build-native/stage2-prefix/src/stage2-stamp/stage2-configure.rule"
+		},
+		{
+			"file" : "/workspace/build-native/stage2-prefix/src/stage2-stamp/stage2-patch.rule"
+		},
+		{
+			"file" : "/workspace/build-native/stage2-prefix/src/stage2-stamp/stage2-update.rule"
+		},
+		{
+			"file" : "/workspace/build-native/stage2-prefix/src/stage2-stamp/stage2-download.rule"
+		},
+		{
+			"file" : "/workspace/build-native/stage2-prefix/src/stage2-stamp/stage2-mkdir.rule"
+		}
+	],
+	"target" : 
+	{
+		"labels" : 
+		[
+			"stage2"
+		],
+		"name" : "stage2-configure"
+	}
+}

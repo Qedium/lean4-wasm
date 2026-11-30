@@ -1,0 +1,6 @@
+{"plugins": [],
+ "options": {"linter.redundantVisibility": true, "linter.coreInternal": true},
+ "name": "Init.Grind.ToInt",
+ "isModule": true,
+ "importArts": {},
+ "dynlibs": []}

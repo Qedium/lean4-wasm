@@ -1,0 +1,43 @@
+{
+	"sources" : 
+	[
+		{
+			"file" : "/workspace/build-native/stage1/CMakeFiles/con-leche"
+		},
+		{
+			"file" : "/workspace/build-native/stage1/CMakeFiles/con-leche.rule"
+		},
+		{
+			"file" : "/workspace/build-native/stage1/CMakeFiles/con-leche-complete.rule"
+		},
+		{
+			"file" : "/workspace/build-native/stage1/con-leche/src/con-leche-stamp/con-leche-build.rule"
+		},
+		{
+			"file" : "/workspace/build-native/stage1/con-leche/src/con-leche-stamp/con-leche-configure.rule"
+		},
+		{
+			"file" : "/workspace/build-native/stage1/con-leche/src/con-leche-stamp/con-leche-download.rule"
+		},
+		{
+			"file" : "/workspace/build-native/stage1/con-leche/src/con-leche-stamp/con-leche-install.rule"
+		},
+		{
+			"file" : "/workspace/build-native/stage1/con-leche/src/con-leche-stamp/con-leche-mkdir.rule"
+		},
+		{
+			"file" : "/workspace/build-native/stage1/con-leche/src/con-leche-stamp/con-leche-patch.rule"
+		},
+		{
+			"file" : "/workspace/build-native/stage1/con-leche/src/con-leche-stamp/con-leche-update.rule"
+		}
+	],
+	"target" : 
+	{
+		"labels" : 
+		[
+			"con-leche"
+		],
+		"name" : "con-leche"
+	}
+}

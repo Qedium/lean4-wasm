@@ -1,0 +1,13 @@
+# Target labels
+ lean4lean
+# Source files and their labels
+/workspace/build-native/stage1/CMakeFiles/lean4lean
+/workspace/build-native/stage1/CMakeFiles/lean4lean.rule
+/workspace/build-native/stage1/CMakeFiles/lean4lean-complete.rule
+/workspace/build-native/stage1/lean4lean/src/lean4lean-stamp/lean4lean-build.rule
+/workspace/build-native/stage1/lean4lean/src/lean4lean-stamp/lean4lean-configure.rule
+/workspace/build-native/stage1/lean4lean/src/lean4lean-stamp/lean4lean-download.rule
+/workspace/build-native/stage1/lean4lean/src/lean4lean-stamp/lean4lean-install.rule
+/workspace/build-native/stage1/lean4lean/src/lean4lean-stamp/lean4lean-mkdir.rule
+/workspace/build-native/stage1/lean4lean/src/lean4lean-stamp/lean4lean-patch.rule
+/workspace/build-native/stage1/lean4lean/src/lean4lean-stamp/lean4lean-update.rule

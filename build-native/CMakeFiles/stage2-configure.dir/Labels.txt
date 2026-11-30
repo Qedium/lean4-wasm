@@ -1,0 +1,10 @@
+# Target labels
+ stage2
+# Source files and their labels
+/workspace/build-native/CMakeFiles/stage2-configure
+/workspace/build-native/CMakeFiles/stage2-configure.rule
+/workspace/build-native/stage2-prefix/src/stage2-stamp/stage2-configure.rule
+/workspace/build-native/stage2-prefix/src/stage2-stamp/stage2-patch.rule
+/workspace/build-native/stage2-prefix/src/stage2-stamp/stage2-update.rule
+/workspace/build-native/stage2-prefix/src/stage2-stamp/stage2-download.rule
+/workspace/build-native/stage2-prefix/src/stage2-stamp/stage2-mkdir.rule

@@ -1,0 +1,43 @@
+{
+	"sources" : 
+	[
+		{
+			"file" : "/workspace/build-native/CMakeFiles/cadical"
+		},
+		{
+			"file" : "/workspace/build-native/CMakeFiles/cadical.rule"
+		},
+		{
+			"file" : "/workspace/build-native/CMakeFiles/cadical-complete.rule"
+		},
+		{
+			"file" : "/workspace/build-native/cadical/src/cadical-stamp/cadical-build.rule"
+		},
+		{
+			"file" : "/workspace/build-native/cadical/src/cadical-stamp/cadical-configure.rule"
+		},
+		{
+			"file" : "/workspace/build-native/cadical/src/cadical-stamp/cadical-download.rule"
+		},
+		{
+			"file" : "/workspace/build-native/cadical/src/cadical-stamp/cadical-install.rule"
+		},
+		{
+			"file" : "/workspace/build-native/cadical/src/cadical-stamp/cadical-mkdir.rule"
+		},
+		{
+			"file" : "/workspace/build-native/cadical/src/cadical-stamp/cadical-patch.rule"
+		},
+		{
+			"file" : "/workspace/build-native/cadical/src/cadical-stamp/cadical-update.rule"
+		}
+	],
+	"target" : 
+	{
+		"labels" : 
+		[
+			"cadical"
+		],
+		"name" : "cadical"
+	}
+}

@@ -1,0 +1,43 @@
+{
+	"sources" : 
+	[
+		{
+			"file" : "/workspace/build-native/CMakeFiles/stage3"
+		},
+		{
+			"file" : "/workspace/build-native/CMakeFiles/stage3.rule"
+		},
+		{
+			"file" : "/workspace/build-native/CMakeFiles/stage3-complete.rule"
+		},
+		{
+			"file" : "/workspace/build-native/stage3-prefix/src/stage3-stamp/stage3-build.rule"
+		},
+		{
+			"file" : "/workspace/build-native/stage3-prefix/src/stage3-stamp/stage3-configure.rule"
+		},
+		{
+			"file" : "/workspace/build-native/stage3-prefix/src/stage3-stamp/stage3-download.rule"
+		},
+		{
+			"file" : "/workspace/build-native/stage3-prefix/src/stage3-stamp/stage3-install.rule"
+		},
+		{
+			"file" : "/workspace/build-native/stage3-prefix/src/stage3-stamp/stage3-mkdir.rule"
+		},
+		{
+			"file" : "/workspace/build-native/stage3-prefix/src/stage3-stamp/stage3-patch.rule"
+		},
+		{
+			"file" : "/workspace/build-native/stage3-prefix/src/stage3-stamp/stage3-update.rule"
+		}
+	],
+	"target" : 
+	{
+		"labels" : 
+		[
+			"stage3"
+		],
+		"name" : "stage3"
+	}
+}

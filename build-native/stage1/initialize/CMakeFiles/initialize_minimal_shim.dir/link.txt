@@ -1,0 +1,2 @@
+/usr/bin/ar qc ../lib/lean/libinitialize_minimal_shim.a CMakeFiles/initialize_minimal_shim.dir/init_minimal_shim.c.o
+/usr/bin/ranlib ../lib/lean/libinitialize_minimal_shim.a
