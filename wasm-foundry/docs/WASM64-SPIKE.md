@@ -45,6 +45,26 @@ pnpm run test:coverage
 
 Actions 中的行为硬基准为 [scripts/wasm64-patch-equivalence.ts](../scripts/wasm64-patch-equivalence.ts) 与 [native-consistency-gate.yml](../../.github/workflows/native-consistency-gate.yml) 组成的 **5 层一致性门禁 + 双独立检验器**（官方 `tests/elab` + `tests/elab_fail` 全量回归、固定种子 `Expr`/WHNF Fuzzing、反向报错拒绝集、`leanchecker` + `leanexport` / Rust `nanoda_bin` 双核交叉审计、C 导出符号表 ABI Diff 与 [DIVERGENCES.md](DIVERGENCES.md) 显式登记簿；详见 [DECISIONS.md](DECISIONS.md#adr-03)）。
 
+### 增量验证分层（Issue #83 续）
+
+[scripts/ci/plan-verification.ts](../scripts/ci/plan-verification.ts) 把本次改动路径映射成验证档位，工作流据此跳过无关重跑：
+
+| 最高层 | 典型路径 | 原生全量回归 | wasm64 冒烟 | deep Mathlib | 跨端差分 suite |
+| --- | --- | --- | --- | --- | --- |
+| `docs` | `*.md`、`.claude/**` | 跳过 | 跳过 | 跳过 | 跳过 |
+| `tooling` | `wasm-foundry/scripts/**`、workflow | 跳过 | 运行 | 跳过 | 仅等价脚本改动时 `init` / `extended` |
+| `engine` | `src/CMakeLists.txt`、CMakePresets | 跳过 | 运行 | 跳过 | `init` |
+| `runtime` | `src/{runtime,kernel,util,include}/**`、`tests/**` | 运行 | 运行 | 跳过 | `init` |
+| `lean-core` | `src/{Init,Std,Lean,compiler}/**`、`stage0/**` | 运行 | 运行 | 运行 | `all` |
+
+`--assume-all` 用于 nightly / 手动 dispatch，等价于最高档。计划本身只决定 job 与 suite，不改变任何门禁的判定标准。
+
+### 跨端差分的等价判据
+
+- **运行时身份**：`init_runtime_identity` 同时输出 `Lean.githash` 与版本三元组，要求双端逐行一致，确保 `-DLEAN_GITHASH_OVERRIDE` 锁定的官方 ABI 基线没有漂移。
+- **逐行 stdout**：`expectExactStdout` 的样本（Int 除法、UInt 回绕、BitVec、Unicode、互递归、排序、菱形多文件等）要求双端归一化 stdout 完全一致，而不是只做子串包含。
+- **单例预算**：`--timeout` 现在会传进浏览器页面，成为单例硬上限与无进展看门狗的共同上界；只有 Worker 启动 / 页面断连等基础设施抖动才重试一次，确定性语义失败立即报告。
+
 - **容忍边界**：仅允许「退出期已知 trap」（stderr 命中 `emscripten_builtin_free` / `lean_dec_ref_cold` 且 stdout/产物逐字节一致，重跑复现才降级告警）、`IO.Process.exit` 退出码差异（worker `DataCloneError` 已知限制）以及 [DIVERGENCES.md](DIVERGENCES.md) 中显式登记并验证边界的有意差异（如 `DIV-001`）。
 - **红线**：任意未登记行为差异、反向用例误放行（`status=0`）、C 公开/跨模块符号 ABI 破坏、双独立检验器拒绝或栈溢出（`Maximum call stack size exceeded`）必须直接失败。
 

@@ -5,6 +5,7 @@
  * 否则 tsx/esbuild 注入的 __name helper 在页面里不存在。
  * 只调用 Emscripten 公开 API（callMain），不直接读写 wasm 指针。
  */
+import { isRetryableCrossDiffFailure } from './lib/cross-diff-retry.ts';
 import { FrameDecoder, RING_CONTROL_BYTES, RingWriter, encodeFrame } from './lib/frames.ts';
 
 // compile 模式在页面主线程跑 wasm；V8 默认只保留 10 帧，看不到爆栈的完整调用环。
@@ -133,6 +134,7 @@ interface QueryConfig {
   readonly glueUrl: string;
   readonly moduleName?: string;
   readonly goodCode?: string;
+  readonly timeoutMs?: number;
 }
 
 const readQueryConfig = (): QueryConfig => {
@@ -142,12 +144,17 @@ const readQueryConfig = (): QueryConfig => {
   const glueUrl = params.get('glue') ?? '/lean-adapted-proxy.mjs';
   const moduleName = params.get('module') ?? undefined;
   const goodCode = params.get('good') ?? undefined;
+  const timeoutRaw = params.get('timeout');
+  const timeoutMs = timeoutRaw === null ? undefined : Number(timeoutRaw);
   return {
     mode,
     manifestUrl,
     glueUrl,
     ...(moduleName ? { moduleName } : {}),
     ...(goodCode ? { goodCode } : {}),
+    ...(timeoutMs !== undefined && Number.isFinite(timeoutMs) && timeoutMs > 0
+      ? { timeoutMs }
+      : {}),
   };
 };
 
@@ -269,7 +276,8 @@ const runLspDoc = async (
 
   // 无进展看门狗：任何消息或输出都算进展并重新计时。Mathlib 加载 import 时
   // 可能长时间没有 publishDiagnostics，但 stderr / progress 通知会持续出现。
-  const idleMs = config.moduleName ? 180_000 : 120_000;
+  // CLI 的 --timeout 现在会一路传进页面，成为单例硬上限与看门狗的共同上界。
+  const idleMs = config.timeoutMs ?? (config.moduleName ? 180_000 : 120_000);
 
   const waitMessage = <T extends LspMessage>(
     match: (msg: LspMessage) => boolean,
@@ -383,8 +391,8 @@ const runLspDoc = async (
     files: { [`/workspace/${name}`]: text },
     args: ['-j4', '--worker', uri],
     env: {
-      LEAN_STACK_SIZE_KB: '16384',
-      LEAN_MAIN_USE_THREAD: '0',
+      LEAN_STACK_SIZE_KB: '1024',
+      LEAN_MAIN_USE_THREAD: '1',
     },
     timezone: FALLBACK_TZIF,
   });
@@ -419,7 +427,7 @@ const runLspDoc = async (
     try {
       // 总预算只是兜底，真正决定失败时机的是无进展看门狗：正常推进的请求不会
       // 因为“总耗时超过 N 秒”被杀掉，卡死的进程也不会拖满整段预算。
-      const hardCapMs = config.moduleName ? 900_000 : 300_000;
+      const hardCapMs = config.timeoutMs ?? (config.moduleName ? 900_000 : 300_000);
       const deadline = performance.now() + hardCapMs;
       for (;;) {
         if (performance.now() > deadline) {
@@ -604,6 +612,8 @@ const runCrossDiffMode = async (
 
   for (const item of cases) {
     const started = performance.now();
+    // 页面级崩溃会丢掉末尾的 `log`，逐条打到 console 才能定位到具体用例。
+    console.log(`[cross-diff] start ${item.id}`);
     // 浏览器 Worker 偶发启动卡死/超时与运行时不变量无关；单次重试可避免把抖动计入门禁结果。
     for (let attempt = 1; ; attempt += 1) {
       try {
@@ -614,12 +624,18 @@ const runCrossDiffMode = async (
           elapsedMs: out.elapsedMs,
           peakMemoryBytes: out.peakMemoryBytes,
         });
+        console.log(`[cross-diff] done ${item.id} in ${Math.round(performance.now() - started)}ms`);
         break;
       } catch (error: unknown) {
         const message = error instanceof Error ? error.message : String(error);
-        if (attempt < 2) {
-          log.push(`[cross-diff] ${item.id} 第 ${attempt} 次失败，重试一次: ${message}`);
+        if (attempt < 2 && isRetryableCrossDiffFailure(message)) {
+          log.push(
+            `[cross-diff] ${item.id} 第 ${attempt} 次失败（基础设施抖动），重试一次: ${message}`,
+          );
           continue;
+        }
+        if (attempt < 2) {
+          log.push(`[cross-diff] ${item.id} 确定性失败，不重试: ${message}`);
         }
         results.push({
           id: item.id,
