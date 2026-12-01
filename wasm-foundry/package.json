@@ -20,6 +20,8 @@
     "verify:docs": "node scripts/verify-docs.mjs",
     "verify:narrative": "node scripts/verify-narrative.mjs",
     "plan:verification": "node scripts/ci/plan-verification.ts",
+    "check:anti-tamper": "node scripts/ci/check-anti-tamper.ts",
+    "verify:cpp-sanitizer": "node scripts/ci/run-cpp-sanitizer-gate.ts",
     "check:abi": "node scripts/ci/check-abi-diff.ts",
     "verify:dual-checkers": "node scripts/ci/verify-dual-checkers.ts",
     "fetch:assets": "node scripts/fetch-assets.mjs",

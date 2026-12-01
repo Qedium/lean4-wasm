@@ -1,0 +1,26 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node wasm-foundry/scripts/ci/trae-hook-guard.mjs --event PreToolUse"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node wasm-foundry/scripts/ci/trae-hook-guard.mjs --event Stop",
+            "loop_limit": 20
+          }
+        ]
+      }
+    ]
+  }
+}
