@@ -22,7 +22,7 @@ Upgrade order (must not be reversed):
 3. **Build `.olean` from the same sources** (see [DECISIONS.en.md](DECISIONS.en.md) ADR-02): when `.lean` changes alter public or internal signatures, never mix them with unmodified official upstream `.olean`; builds pin the official `githash` via `-DLEAN_GITHASH_OVERRIDE="$LEAN_COMMIT"`.
 4. After the full build and differential gates pass in Actions, sync the produced manifests to the main repository `Qedium/lean-init-ide`.
 
-## Three current stack changes (promoted to native commits at the repository root)
+## Four current stack changes (promoted to native commits at the repository root)
 
 The native call stack limit of a Chrome Dedicated Worker is about 1 MB; the following native commits turn hot recursion into explicit heap work stacks:
 
@@ -31,6 +31,7 @@ The native call stack limit of a Chrome Dedicated Worker is about 1 MB; the foll
 | `../src/kernel/replace_fn.cpp` | Post-order iteration of `Expr.replace` (`wants_cache`); counted into the `runtime` cache key |
 | `../src/Lean/Meta/WHNF.lean` | `whnfCoreStep` explicit work stack; counted into `cgen`/`objects` |
 | `../src/Lean/Meta/Tactic/Simp/Main.lean` | `simpLoopStep` turns three non-tail calls into an explicit continuation stack; counted into `cgen`/`objects` |
+| `../src/library/ir_interpreter.cpp` | The `#eval` bytecode/IR interpreter now uses an explicit heap `eval_frame` stack plus an iterative trampoline: ordinary Lean-to-Lean calls only push a frame and never grow the C++ stack; tail calls and `jmp` reuse the frame in place. C++ only, zero `.lean` changes, shared by `wasm32`/`wasm64`; counted into the `runtime` cache key |
 
 ## Differential and static gates
 
@@ -47,6 +48,7 @@ The hard behavioral baseline in Actions is the **5-layer consistency gate + dual
 
 - **Tolerance boundary**: only the "known exit-time trap" (stderr matches `emscripten_builtin_free` / `lean_dec_ref_cold` and stdout/artifacts are byte-for-byte identical; only a reproducible rerun downgrades to a warning), the `IO.Process.exit` exit-code difference (known worker `DataCloneError` limitation), and intentional divergences explicitly registered with verified boundaries in [DIVERGENCES.en.md](DIVERGENCES.en.md) (such as `DIV-001`) are allowed.
 - **Red line**: any unregistered behavioral difference, false acceptance of a negative case (`status=0`), ABI breakage of C public/cross-module symbols, rejection by the dual independent checkers, or stack overflow (`Maximum call stack size exceeded`) must fail immediately.
+- **Deep non-tail recursion guard**: `rec_non_tail_12k`, `rec_non_tail_spine_12k`, and `rec_mutual_5k` cover 12,000-level non-tail recursion / structural folding and 5,000-level mutual tail calls (12,000 exceeds the old ~7,974-frame Worker overflow boundary); they require zero stack overflow in a Chromium Worker and line-by-line identical output with the official native CLI.
 
 ## Current browser-side key mechanisms and open items
 

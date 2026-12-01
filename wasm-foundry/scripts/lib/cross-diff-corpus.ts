@@ -1,11 +1,12 @@
 /**
  * 官方原生 `lean` vs Chrome `wasm64` 跨端差分一致性语料与规范化比较器（Issue #83 第二项）：
  *
- * 覆盖 34 组代表性样本：
+ * 覆盖 37 组代表性样本：
  * - `core-proof`（10）：运行时身份（githash/version）、GMP 大整数、64 位平台字长、归纳证明、
  *   omega/decide、宇宙多态 Fin、Int 欧几里得除法、UInt 回绕、BitVec、Unicode 字符串；
- * - `recursion-stack`（7）：5 万层尾调用（-mtail-call）、simp 显式续延栈、WHNF let 链、
- *   DAG 共享 replace、超限拒绝、互递归、非尾结构递归；
+ * - `recursion-stack`（10）：5 万层尾调用（-mtail-call）、simp 显式续延栈、WHNF let 链、
+ *   DAG 共享 replace、超限拒绝、互递归、非尾结构递归，以及 12,000 层非尾递归 /
+ *   结构折叠与 5,000 层互递归尾调用（验证解释器堆帧 trampoline）；
  * - `memory-alloc`（5）：20 万元素数组、Std.HashMap、512KB 倍增字符串、3.2 万节点二叉树、排序；
  * - `multi-file`（4）：辅助模块 import、Std+Lean JSON 解析、缺失模块拒绝、菱形依赖；
  * - `error-diagnostic`（5）：类型不匹配、rfl 失败、未知标识符、未闭合目标、宇宙层级冲突；
@@ -421,6 +422,82 @@ export const CROSS_DIFF_CORPUS: readonly CrossDiffCase[] = [
     expectOk: true,
     expectExactStdout: true,
     expectOutputs: ['500500'],
+  },
+
+  {
+    id: 'rec_non_tail_12k',
+    suite: 'init',
+    category: 'recursion-stack',
+    description:
+      '12,000 层非尾递归 #eval（调用后仍需累加；深度超过旧 Worker ~7,974 帧边界，验证堆帧 trampoline）',
+    fileName: 'CdNonTail12k.lean',
+    code: [
+      'import Init',
+      '',
+      'def cdSumDown12k : Nat → Nat',
+      '  | 0 => 0',
+      '  | n + 1 => (n + 1) + cdSumDown12k n',
+      '',
+      '#eval cdSumDown12k 12000',
+      '',
+    ].join('\n'),
+    expectOk: true,
+    expectExactStdout: true,
+    expectOutputs: ['72006000'],
+  },
+  {
+    id: 'rec_non_tail_spine_12k',
+    suite: 'init',
+    category: 'recursion-stack',
+    description: '12,000 层非尾结构递归：构造右倾树并做调用后求和的节点折叠',
+    fileName: 'CdNonTailSpine12k.lean',
+    code: [
+      'import Init',
+      '',
+      'inductive CdSpine where',
+      '  | leaf : CdSpine',
+      '  | node : Nat → CdSpine → CdSpine',
+      '',
+      'def cdMkSpine : Nat → CdSpine',
+      '  | 0 => .leaf',
+      '  | n + 1 => .node (n + 1) (cdMkSpine n)',
+      '',
+      'def cdSpineSum : CdSpine → Nat',
+      '  | .leaf => 0',
+      '  | .node k t => k + cdSpineSum t',
+      '',
+      '#eval cdSpineSum (cdMkSpine 12000)',
+      '',
+    ].join('\n'),
+    expectOk: true,
+    expectExactStdout: true,
+    expectOutputs: ['72006000'],
+  },
+  {
+    id: 'rec_mutual_5k',
+    suite: 'init',
+    category: 'recursion-stack',
+    description: '5,000 层互递归尾调用（调用与 ret 之间夹 dec；验证尾调用帧复用与延迟引用计数）',
+    fileName: 'CdMutual5k.lean',
+    code: [
+      'import Init',
+      '',
+      'mutual',
+      '  def cdEven5k : Nat → Bool',
+      '    | 0 => true',
+      '    | n + 1 => cdOdd5k n',
+      '  def cdOdd5k : Nat → Bool',
+      '    | 0 => false',
+      '    | n + 1 => cdEven5k n',
+      'end',
+      '',
+      '#eval cdEven5k 5000',
+      '#eval cdOdd5k 5000',
+      '',
+    ].join('\n'),
+    expectOk: true,
+    expectExactStdout: true,
+    expectOutputs: ['true', 'false'],
   },
 
   // === memory-alloc (5) ===

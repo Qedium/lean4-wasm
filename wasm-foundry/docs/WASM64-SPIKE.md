@@ -22,7 +22,7 @@
 3. **同一份源码构建 `.olean`**（见 [DECISIONS.md](DECISIONS.md) ADR-02）：当 `.lean` 改动改变了公开或内部签名时，绝不能与上游未改动官方 `.olean` 混用；构建通过 `-DLEAN_GITHASH_OVERRIDE="$LEAN_COMMIT"` 锁定官方 `githash`。
 4. 在 Actions 运行完整构建与差分门禁通过后，再将产出的清单同步更新至主仓 `Qedium/lean-init-ide`。
 
-## 三处现行堆栈改造（已转正为仓根原生 Commit）
+## 四处现行堆栈改造（已转正为仓根原生 Commit）
 
 Chrome Dedicated Worker 原生调用栈上限约 1 MB，下列原生提交将热点递归转化为堆上显式工作栈：
 
@@ -31,6 +31,7 @@ Chrome Dedicated Worker 原生调用栈上限约 1 MB，下列原生提交将热
 | `../src/kernel/replace_fn.cpp` | `Expr.replace` 后序迭代化（`wants_cache`）；计入 `runtime` 缓存键 |
 | `../src/Lean/Meta/WHNF.lean` | `whnfCoreStep` 显式工作栈；计入 `cgen`/`objects` |
 | `../src/Lean/Meta/Tactic/Simp/Main.lean` | `simpLoopStep` 三处非尾调用改为显式续延栈；计入 `cgen`/`objects` |
+| `../src/library/ir_interpreter.cpp` | `#eval` 字节码/IR 解释器改为堆上显式 `eval_frame` 帧栈 + 迭代 trampoline；普通 Lean-to-Lean 调用只 push 帧，不增长 C++ 栈；尾调用与 `jmp` 原地复用帧。仅改 C++、零 `.lean` 改动，`wasm32`/`wasm64` 共用；计入 `runtime` 缓存键 |
 
 ## 差分与静态门禁
 
@@ -64,6 +65,7 @@ Actions 中的行为硬基准为 [scripts/wasm64-patch-equivalence.ts](../script
 - **运行时身份**：`init_runtime_identity` 同时输出 `Lean.githash` 与版本三元组，要求双端逐行一致，确保 `-DLEAN_GITHASH_OVERRIDE` 锁定的官方 ABI 基线没有漂移。
 - **逐行 stdout**：`expectExactStdout` 的样本（Int 除法、UInt 回绕、BitVec、Unicode、互递归、排序、菱形多文件等）要求双端归一化 stdout 完全一致，而不是只做子串包含。
 - **单例预算**：`--timeout` 现在会传进浏览器页面，成为单例硬上限与无进展看门狗的共同上界；只有 Worker 启动 / 页面断连等基础设施抖动才重试一次，确定性语义失败立即报告。
+- **深度非尾递归护栏**：`rec_non_tail_12k`、`rec_non_tail_spine_12k` 与 `rec_mutual_5k` 覆盖 12,000 层非尾递归 / 结构折叠与 5,000 层互递归尾调用（12,000 已超过旧 Worker ~7,974 帧的爆栈边界），要求 Chromium Worker 下零爆栈，且与官方原生 CLI 输出逐行一致。
 
 - **容忍边界**：仅允许「退出期已知 trap」（stderr 命中 `emscripten_builtin_free` / `lean_dec_ref_cold` 且 stdout/产物逐字节一致，重跑复现才降级告警）、`IO.Process.exit` 退出码差异（worker `DataCloneError` 已知限制）以及 [DIVERGENCES.md](DIVERGENCES.md) 中显式登记并验证边界的有意差异（如 `DIV-001`）。
 - **红线**：任意未登记行为差异、反向用例误放行（`status=0`）、C 公开/跨模块符号 ABI 破坏、双独立检验器拒绝或栈溢出（`Maximum call stack size exceeded`）必须直接失败。
