@@ -620,6 +620,10 @@ private:
                 }
             }
             case expr_kind::Ap: { // (saturated or unsatured) application of closure; mostly handled by runtime
+                // Runtime boundary: `apply_n`/`lean_apply_*` may call a native function that re-enters
+                // the interpreter through a stub closure. Each such activation crosses a C++ frame and
+                // starts its own `run` segment via `stub_m`; this is intentional and distinct from the
+                // fully iterative direct `FAp` path above.
                 object ** args = static_cast<object **>(LEAN_ALLOCA(expr_ap_args(e).size() * sizeof(object *))); // NOLINT
                 for (size_t i = 0; i < expr_ap_args(e).size(); i++) {
                     args[i] = eval_arg(expr_ap_args(e)[i]).m_obj;
@@ -1274,7 +1278,9 @@ private:
         return r;
     }
 
-    // closure stub
+    // Closure stub invoked through `apply_n`/`lean_apply_*`. This is the C++ re-entry boundary:
+    // the new frame segment starts at the current stack depth, so it can coexist with an enclosing
+    // interpreted `run` without sharing its frames or pending ref ops.
     object * stub_m(object ** args) {
         decl d(args[2]);
         size_t old_size = m_arg_stack.size();
