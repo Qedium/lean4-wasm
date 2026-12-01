@@ -15,7 +15,7 @@ export interface CollectLakeResult {
   readonly copiedFiles: number;
 }
 
-const findLakeLibDirs = (lakeRoot: string): string[] => {
+export const findLakeLibDirs = (lakeRoot: string): string[] => {
   const dirs: string[] = [];
   const mainLib = join(lakeRoot, '.lake', 'build', 'lib', 'lean');
   if (existsSync(mainLib)) dirs.push(mainLib);
