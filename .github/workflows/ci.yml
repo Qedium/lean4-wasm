@@ -75,3 +75,39 @@ jobs:
       - run: pnpm install --frozen-lockfile --prefer-offline
       - name: Vitest 覆盖率
         run: pnpm run test:coverage
+
+  # 临时执行入口：GitHub 要求 workflow_dispatch 的工作流先出现在默认分支，
+  # 实验分支的 spike-mathlib-tactic-sizing.yml 无法直接注册，故由本 job 复用同一脚本。
+  mathlib-tactic-sizing:
+    name: Mathlib 战术体积摸底（实验分支手动）
+    if: github.event_name == 'workflow_dispatch' && github.ref_name == 'exp/mathlib-tactic-sizing'
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    defaults:
+      run:
+        working-directory: wasm-foundry
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+      - name: 安装 zstd 并释放磁盘
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zstd
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h
+      - name: 缓存官方 Lean 引导包
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: wasm-foundry/work/lean-4.36.0-linux
+          key: mathlib-tactic-sizing-boot-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts') }}
+      - name: 拉取 Mathlib 缓存并摸底
+        run: bash scripts/ci/run-mathlib-tactic-sizing.sh
+      - name: 上传详细 JSON
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: mathlib-tactic-sizing
+          path: wasm-foundry/work/tactic-sizing/**
+          retention-days: 7
+          if-no-files-found: error
