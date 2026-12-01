@@ -48,6 +48,7 @@ jobs:
       native_elab: ${{ steps.plan.outputs.native_elab }}
       native_diff: ${{ steps.plan.outputs.native_diff }}
       abi_diff: ${{ steps.plan.outputs.abi_diff }}
+      cpp_sanitizer: ${{ steps.plan.outputs.cpp_sanitizer }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -268,3 +269,115 @@ jobs:
               -R "^(${DIV_REGEX})$" || true
             echo "::endgroup::"
           fi
+
+  cpp-sanitizer:
+    name: C++ 显式栈内存安全门禁（Clang ASan + UBSan + LSan）
+    needs: plan
+    if: needs.plan.outputs.cpp_sanitizer == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      CCACHE_DIR: /home/runner/.cache/ccache-asan
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+
+      - name: 安装 Clang 与 Sanitizer 构建依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake make ccache pkg-config clang lld \
+            libgmp-dev libuv1-dev libssl-dev \
+            zstd python3 curl
+
+      - name: 缓存官方 Lean 引导包
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: wasm-foundry/work/lean-*-linux
+          key: wasm64-boot-v1-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts') }}
+
+      - name: 准备官方引导包与 lean4-commit
+        id: boot
+        working-directory: wasm-foundry
+        run: |
+          BOOT="$(bash scripts/ci/ensure-boot.sh "$GITHUB_WORKSPACE/wasm-foundry")"
+          LEAN_COMMIT="$(node -e 'import("./scripts/pin-lean.ts").then((m) => process.stdout.write(m.resolveLeanPin().commit))')"
+          echo "dir=$BOOT" >> "$GITHUB_OUTPUT"
+          echo "commit=$LEAN_COMMIT" >> "$GITHUB_OUTPUT"
+
+      - name: 恢复 ASan 构建 ccache
+        id: asan_ccache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: /home/runner/.cache/ccache-asan
+          key: asan-ccache-v1-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'CMakeLists.txt', 'src/CMakeLists.txt', 'src/kernel/**', 'src/runtime/**', 'src/library/**') }}
+          restore-keys: |
+            asan-ccache-v1-
+
+      - name: 恢复 Clang ASan+UBSan Stage 1 缓存
+        id: asan_stage1_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: build-asan
+          key: asan-stage1-v1-${{ hashFiles('CMakeLists.txt', 'src/**', 'tests/CMakeLists.txt', 'wasm-foundry/scripts/pin-lean.ts') }}
+
+      - name: 构建 Clang ASan + UBSan + LSan Stage 1
+        id: asan_build
+        env:
+          CACHE_HIT: ${{ steps.asan_stage1_cache.outputs.cache-hit }}
+          BOOT_DIR: ${{ steps.boot.outputs.dir }}
+          BOOT_COMMIT: ${{ steps.boot.outputs.commit }}
+        run: |
+          set -euo pipefail
+          if [ "$CACHE_HIT" = "true" ] && [ -x "$GITHUB_WORKSPACE/build-asan/stage1/bin/lean" ]; then
+            echo "命中 Clang ASan+UBSan Stage 1 缓存，跳过重编。"
+          else
+            ccache -M 4G
+            cmake -S "$GITHUB_WORKSPACE" -B "$GITHUB_WORKSPACE/build-asan" \
+              -G "Unix Makefiles" \
+              -DCMAKE_C_COMPILER=clang \
+              -DCMAKE_CXX_COMPILER=clang++ \
+              -DSTAGE1_PREV_STAGE="$BOOT_DIR" \
+              -DLEAN_GITHASH_OVERRIDE="$BOOT_COMMIT" \
+              -DWFAIL=OFF \
+              -DSTRIP_BINARIES=OFF \
+              -DUSE_GMP=ON \
+              -DUSE_MIMALLOC=OFF \
+              -DBSYMBOLIC=OFF \
+              -DCUSTOM_ALLOCATORS=OFF \
+              -DLLVM=OFF \
+              -DLEAN_EXTRA_CXX_FLAGS="-g3 -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined -DLEAN_DEFAULT_THREAD_STACK_SIZE=16*1024*1024" \
+              -DLEANC_EXTRA_CC_FLAGS="-g3 -fsanitize=address,undefined" \
+              -DLEAN_EXTRA_LINKER_FLAGS="-fsanitize=address,undefined -fsanitize-link-c++-runtime -fuse-ld=lld"
+            cmake --build "$GITHUB_WORKSPACE/build-asan" --target stage1 -j"$(nproc)"
+            ccache -s || true
+          fi
+          "$GITHUB_WORKSPACE/build-asan/stage1/bin/lean" --version
+
+      - name: 立即保存 ASan 构建 ccache
+        if: always() && steps.asan_ccache.outputs.cache-hit != 'true' && steps.asan_stage1_cache.outputs.cache-hit != 'true' && steps.asan_build.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: /home/runner/.cache/ccache-asan
+          key: asan-ccache-v1-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'CMakeLists.txt', 'src/CMakeLists.txt', 'src/kernel/**', 'src/runtime/**', 'src/library/**') }}
+
+      - name: 立即保存 Clang ASan+UBSan Stage 1 缓存
+        if: always() && steps.asan_stage1_cache.outputs.cache-hit != 'true' && steps.asan_build.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: build-asan
+          key: asan-stage1-v1-${{ hashFiles('CMakeLists.txt', 'src/**', 'tests/CMakeLists.txt', 'wasm-foundry/scripts/pin-lean.ts') }}
+
+      - name: 运行 C++ 显式栈内存安全语料库（RC / Unwind / Kernel / Loop）
+        working-directory: wasm-foundry
+        run: |
+          node scripts/ci/run-cpp-sanitizer-gate.ts \
+            --lean "$GITHUB_WORKSPACE/build-asan/stage1/bin/lean" \
+            --lib "$GITHUB_WORKSPACE/build-asan/stage1/lib/lean" \
+            --summary "$GITHUB_STEP_SUMMARY" \
+            --report "$RUNNER_TEMP/cpp-sanitizer-report.json"

@@ -3,6 +3,7 @@ run-name: CI · ${{ github.ref_name }} · ${{ github.event_name }}
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   push:
     branches: [wasm64-v4.36.0]
   workflow_dispatch:
@@ -24,6 +25,8 @@ jobs:
         working-directory: wasm-foundry
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
       - name: Actions 工作流静态检查
         working-directory: .
         run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9
@@ -36,6 +39,12 @@ jobs:
           cache: pnpm
           cache-dependency-path: wasm-foundry/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile --prefer-offline
+      - name: 防篡改门禁（Anti-Tamper）
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          PR_LABELS_JSON: ${{ toJSON(github.event.pull_request.labels) }}
+        run: node scripts/ci/check-anti-tamper.ts --base "$BASE" --repo "$GITHUB_WORKSPACE"
       - name: 代码格式
         run: pnpm run format:check
       - name: ESLint

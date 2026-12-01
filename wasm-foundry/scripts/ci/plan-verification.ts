@@ -23,6 +23,7 @@ export interface VerificationPlan {
   readonly static: boolean;
   readonly unitTests: boolean;
   readonly cppGate: boolean;
+  readonly cppSanitizer: boolean;
   readonly abiDiff: boolean;
   readonly nativeElab: boolean;
   readonly nativeDiff: boolean;
@@ -42,6 +43,7 @@ const LAYER_RANK: Record<VerificationLayer, number> = {
 
 const DOC_PREFIXES = ['doc/', 'wasm-foundry/docs/', '.github/ISSUE_TEMPLATE/', '.claude/'] as const;
 const DOC_EXACT = new Set([
+  'AGENTS.md',
   'README.md',
   'CONTRIBUTING.md',
   'CODEOWNERS',
@@ -62,6 +64,7 @@ const TOOLING_PREFIXES = [
   'script/',
 ] as const;
 const TOOLING_EXACT = new Set([
+  '.trae/hooks.json',
   '.gitattributes',
   '.gitignore',
   '.ignore',
@@ -107,6 +110,8 @@ const LEAN_CORE_PREFIXES = [
 /** 这些脚本自身就是原生差分 / 双检验器的实现，改动后要重跑原生门禁。 */
 const NATIVE_DIFF_TOOLING =
   /(differential-fuzz|divergences|wasm64-patch-equivalence|verify-dual-checkers)/;
+/** C++ ASan/UBSan 门禁脚本或语料改动后，重新跑一次 sanitizer 审计。 */
+const CPP_SANITIZER_TOOLING = /(run-cpp-sanitizer-gate|cpp-memory-corpus)/;
 /** 跨端差分语料 / 探针改动只需重跑 Chrome 侧 suite，不需要重建原生 Stage 1。 */
 const CROSS_DIFF_TOOLING = /cross-diff/;
 
@@ -151,6 +156,7 @@ export const computeVerificationPlan = (
       static: true,
       unitTests: true,
       cppGate: true,
+      cppSanitizer: true,
       abiDiff: true,
       nativeElab: true,
       nativeDiff: true,
@@ -169,6 +175,7 @@ export const computeVerificationPlan = (
       static: true,
       unitTests: false,
       cppGate: false,
+      cppSanitizer: false,
       abiDiff: false,
       nativeElab: false,
       nativeDiff: false,
@@ -189,6 +196,7 @@ export const computeVerificationPlan = (
   const hasLeanCore = layer === 'lean-core';
   const toolingPaths = paths.filter((path) => classifyVerificationPath(path) === 'tooling');
   const nativeDiffTooling = toolingPaths.some((path) => NATIVE_DIFF_TOOLING.test(path));
+  const cppSanitizerTooling = toolingPaths.some((path) => CPP_SANITIZER_TOOLING.test(path));
   const crossDiffTooling = toolingPaths.some((path) => CROSS_DIFF_TOOLING.test(path));
   const abiTooling = toolingPaths.some((path) => /check-abi-diff/.test(path));
 
@@ -207,6 +215,9 @@ export const computeVerificationPlan = (
   }
   if (nativeDiffTooling) {
     reasons.push('原生差分 / 双检验器脚本自身有改动：保留原生差分审计');
+  }
+  if (cppSanitizerTooling) {
+    reasons.push('C++ Sanitizer 门禁脚本或语料有改动：触发 Clang ASan/UBSan 复测');
   }
   if (crossDiffTooling) {
     reasons.push('跨端差分语料 / 探针有改动：重跑 Chrome 侧 init + extended suite');
@@ -230,6 +241,7 @@ export const computeVerificationPlan = (
     static: true,
     unitTests: layer !== 'docs',
     cppGate: paths.some((path) => isCppSource(path) && path.startsWith('wasm-foundry/scripts/')),
+    cppSanitizer: hasRuntime || cppSanitizerTooling,
     abiDiff: hasRuntime || abiTooling,
     nativeElab: hasRuntime,
     nativeDiff: hasRuntime || nativeDiffTooling,
@@ -262,6 +274,7 @@ export const renderVerificationPlan = (plan: VerificationPlan): string => {
   lines.push(`| 静态检查 | ${yesNo(plan.static)} |`);
   lines.push(`| 单元测试 | ${yesNo(plan.unitTests)} |`);
   lines.push(`| C/C++ 门禁 | ${yesNo(plan.cppGate)} |`);
+  lines.push(`| C++ ASan/UBSan 门禁 | ${yesNo(plan.cppSanitizer)} |`);
   lines.push(`| C ABI Diff | ${yesNo(plan.abiDiff)} |`);
   lines.push(`| 原生全量回归 | ${yesNo(plan.nativeElab)} |`);
   lines.push(`| 原生差分 / 双检验器 | ${yesNo(plan.nativeDiff)} |`);
@@ -280,6 +293,7 @@ export const renderPlanOutputs = (plan: VerificationPlan): string =>
     `static=${String(plan.static)}`,
     `unit_tests=${String(plan.unitTests)}`,
     `cpp_gate=${String(plan.cppGate)}`,
+    `cpp_sanitizer=${String(plan.cppSanitizer)}`,
     `abi_diff=${String(plan.abiDiff)}`,
     `native_elab=${String(plan.nativeElab)}`,
     `native_diff=${String(plan.nativeDiff)}`,

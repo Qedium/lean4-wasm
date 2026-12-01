@@ -140,6 +140,12 @@ describe('computeVerificationPlan', () => {
     expect(
       computeVerificationPlan(['wasm-foundry/scripts/depth-probe/yield-rec.cpp']).cppGate,
     ).toBe(true);
+    expect(computeVerificationPlan(['src/runtime/io.cpp']).cppSanitizer).toBe(true);
+    expect(
+      computeVerificationPlan(['wasm-foundry/scripts/ci/run-cpp-sanitizer-gate.ts']).cppSanitizer,
+    ).toBe(true);
+    expect(computeVerificationPlan(['AGENTS.md']).layer).toBe('docs');
+    expect(computeVerificationPlan(['.trae/hooks.json']).layer).toBe('tooling');
   });
 
   it('空改动与 --assume-all 走两个明确端点', () => {
@@ -168,6 +174,7 @@ describe('renderVerificationPlan / renderPlanOutputs', () => {
   it('GITHUB_OUTPUT 键值稳定且布尔为 true/false', () => {
     const out = renderPlanOutputs(computeVerificationPlan(['src/Lean/Meta/WHNF.lean']));
     expect(out).toContain('layer=lean-core\n');
+    expect(out).toContain('cpp_sanitizer=true\n');
     expect(out).toContain('native_elab=true\n');
     expect(out).toContain('wasm64_deep=true\n');
     expect(out).toContain('cross_diff_suites=init,extended,mathlib\n');

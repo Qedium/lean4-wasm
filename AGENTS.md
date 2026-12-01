@@ -25,6 +25,11 @@
 3. **完整保留 6 类编译器产物（严禁剔除 `.olean.private`）**：打包与索引统计必须完整保留 `.olean`、`.olean.server`、`.olean.private`、`.ilean`、`.ir`、`.ir.sig`；缺失 `.olean.private` 或 `.ir` 会导致 `initFn` / `unknown declaration` 与编译加载失败。
 4. **跨仓契约最小耦合**：两仓只通过版本化清单（`config/lean4-runtime.json`、`config/lean4-wasm64-runtime.json`）集成，见 [CONTRACT-SYNC](wasm-foundry/docs/CONTRACT-SYNC.md)；严禁在构建/发布脚本中硬编码绕过契约的跨仓胶水。
 5. **双语文档同步**：`wasm-foundry/docs/` 下任何中文 `.md` 必须配对 `.en.md` 且首行互链同步（由 `verify:docs` 强制拦截），严禁残留旧组织名或过时声明（由 `verify:narrative` 强制拦截）。
+6. **C++ 显式栈（Heap-Stack）内存安全红线**：改造 `src/` 中递归为堆上显式工作栈时必须遵守：
+   - **禁止帧内裸持 `lean_object*`**：显式栈 `Frame` 与帧内状态严禁裸持 `lean_object*` 并散落手写 `lean_inc`/`lean_dec`，必须使用 RAII 封装或明确的所有权/异常展开守卫（如 `unwind_guard`）。
+   - **强制索引访问帧**：所有帧访问一律按 `size_t` 索引进行，严禁跨 `push_back` / `emplace_back` / 容器扩容持有 `Frame*` 或 `Frame&`。
+   - **硬深度与容量上限**：所有显式栈与延迟引用计数队列必须设置硬深度/容量上限（如 `c_max_eval_frames`、`c_max_pending_ref_ops`），越界时受控报错，防止线性内存无界增长。
+7. **门禁防篡改红线（Anti-Tamper）**：普通 PR 严禁擅自修改 `.github/workflows/**`、`AGENTS.md`、`.trae/hooks.json`、`wasm-foundry/vitest.config.ts`、`wasm-foundry/eslint.config.*`、原生/C++/文档校验脚本；确需升级门禁时，PR 必须由维护者打上 `allow-gate-edit` 标签。
 
 ---
 
