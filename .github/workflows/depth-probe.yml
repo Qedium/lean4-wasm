@@ -41,8 +41,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: depth-probe-${{ github.ref }}
-  cancel-in-progress: true
+  group: depth-probe-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' }}
 
 jobs:
   # 便宜的门禁先跑：类型、lint、格式、workflow 语法。

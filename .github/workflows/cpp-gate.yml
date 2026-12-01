@@ -31,8 +31,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: cpp-gate-${{ github.ref }}
-  cancel-in-progress: true
+  group: cpp-gate-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' }}
 
 jobs:
   gate:

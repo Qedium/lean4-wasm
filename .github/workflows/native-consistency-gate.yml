@@ -34,8 +34,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: consistency-v2-${{ github.event_name }}-${{ github.ref_name }}
-  cancel-in-progress: true
+  group: consistency-v2-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' }}
 
 jobs:
   # 先算本次增量的验证档位：纯脚本改动不再无条件重建原生 Stage 1，
