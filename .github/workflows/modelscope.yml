@@ -16,6 +16,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: modelscope-upload
+  cancel-in-progress: false
+
 jobs:
   upload:
     name: 上传运行时资产

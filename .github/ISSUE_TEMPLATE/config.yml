@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 前端 IDE、课程与 i18n 问题 / IDE, Lessons & i18n
+    url: https://github.com/Qedium/lean-init-ide/issues
+    about: Monaco 编辑器、交互式课程、Proof Arcade 挑战与多语言翻译请前往主应用仓提交
+  - name: 组织路线图与协作入口 / Qedium Roadmap & Overview
+    url: https://github.com/Qedium
+    about: 查看 Qedium 组织整体规划、Help Wanted 任务与赞助信息
+  - name: 上游 Lean 4 编译器本身问题 / Upstream Lean 4
+    url: https://github.com/leanprover/lean4/issues
+    about: 与 WebAssembly 无关、可在官方原生 Lean 4 稳定复现的编译器 Bug 请反馈至上游

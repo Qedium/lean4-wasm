@@ -68,11 +68,10 @@ permissions:
   contents: read
   pull-requests: read
 
-# 同一触发源的新一轮直接取消上一轮：push 不再排在旧构建后面干等。
-# 用 event_name 分组，nightly/manual 的长任务不会被随手一推杀掉。
+# PR / 普通手动验证允许新跑次取消旧跑次；publish 发布与夜间定时 deep 禁止中途强杀。
 concurrency:
-  group: spike-wasm64-${{ github.event_name }}-${{ github.ref_name }}
-  cancel-in-progress: true
+  group: spike-wasm64-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'publish' && 'publish' || github.ref_name }}
+  cancel-in-progress: ${{ !(github.event_name == 'workflow_dispatch' && inputs.mode == 'publish') && github.event_name != 'schedule' && !(github.event_name == 'push' && github.ref == 'refs/heads/wasm64-v4.36.0') }}
 
 jobs:
   # 便宜的门禁先跑：类型、lint、格式、单测、workflow 语法。
