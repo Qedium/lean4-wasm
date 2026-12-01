@@ -10,12 +10,12 @@ import {
 } from './cross-diff-corpus.ts';
 
 describe('CROSS_DIFF_CORPUS 不变量与筛选', () => {
-  it('包含 34 组样本且覆盖 6 大类，id 与 fileName 全局唯一', () => {
-    expect(CROSS_DIFF_CORPUS.length).toBe(34);
+  it('包含 37 组样本且覆盖 6 大类，id 与 fileName 全局唯一', () => {
+    expect(CROSS_DIFF_CORPUS.length).toBe(37);
     const ids = new Set(CROSS_DIFF_CORPUS.map((c) => c.id));
     const files = new Set(CROSS_DIFF_CORPUS.map((c) => c.fileName));
-    expect(ids.size).toBe(34);
-    expect(files.size).toBe(34);
+    expect(ids.size).toBe(37);
+    expect(files.size).toBe(37);
 
     const categories = new Set(CROSS_DIFF_CORPUS.map((c) => c.category));
     expect(categories).toEqual(
@@ -31,9 +31,9 @@ describe('CROSS_DIFF_CORPUS 不变量与筛选', () => {
   });
 
   it('selectCrossDiffCases 支持 init / extended / all 与按 id 过滤并在缺失时报错', () => {
-    expect(selectCrossDiffCases('init')).toHaveLength(28);
-    expect(selectCrossDiffCases('extended')).toHaveLength(31);
-    expect(selectCrossDiffCases('all')).toHaveLength(34);
+    expect(selectCrossDiffCases('init')).toHaveLength(31);
+    expect(selectCrossDiffCases('extended')).toHaveLength(34);
+    expect(selectCrossDiffCases('all')).toHaveLength(37);
     expect(selectCrossDiffCases('init', ['init_gmp_pow2_100']).map((c) => c.id)).toEqual([
       'init_gmp_pow2_100',
     ]);
@@ -48,7 +48,10 @@ describe('CROSS_DIFF_CORPUS 不变量与筛选', () => {
       'init_bitvec_ops',
       'init_unicode_string',
       'rec_mutual_1k',
+      'rec_mutual_5k',
       'rec_non_tail_1k',
+      'rec_non_tail_5k',
+      'rec_non_tail_spine_5k',
       'mem_sort_200',
       'multifile_diamond',
     ]) {

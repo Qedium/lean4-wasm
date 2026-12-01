@@ -2,11 +2,11 @@
 
 # 解释器互递归尾调用：显式栈改造方案
 
-- 状态：方案（未实施）
+- 状态：已实施（`exp/ir-interpreter-heapstack`）
 - 关联失败：跨端差分语料 `rec_mutual_10k`
-- 当前处理：该语料已按实测边界降为 `rec_mutual_1k`（1000 层，wasm64 可稳定通过）；下文 trampoline 方案尚未启用，保留为后续工作。
+- 当前处理：`src/library/ir_interpreter.cpp` 已改为堆上显式 `eval_frame` 帧栈 + 迭代 trampoline，并把第 4 节的尾调用帧复用（含延迟 `Inc`/`Dec`）落地；跨端差分新增 `rec_mutual_5k` 作为长期护栏，原 `rec_mutual_1k` 保留为小样本回归。
 - 主改文件：`src/library/ir_interpreter.cpp`
-- 目标平台：wasm64（Emscripten，worker 线程栈约 32 MB）
+- 目标平台：wasm64（Emscripten，worker 线程栈约 32 MB）与 wasm32（共用同一实现）
 
 ## 1. 问题与证据
 

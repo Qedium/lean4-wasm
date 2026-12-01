@@ -385,20 +385,59 @@ struct native_symbol_cache_entry {
 name_hash_map<native_symbol_cache_entry> * g_native_symbol_cache;
 std::shared_mutex * g_native_symbol_cache_mutex;
 
+// Upper bound on the heap-allocated interpreter frame stack. Non-tail recursion grows this
+// stack instead of the C++ stack, so we cap it to turn runaway recursion into a clear error
+// instead of exhausting linear memory.
+static constexpr size_t c_max_eval_frames = 1u << 20;
+// Tail-call frame reuse defers ref-count ops until the whole tail chain unwinds; cap their
+// number so an unbounded mutual-tail-recursion loop fails with a clear error instead of
+// growing linear memory forever.
+static constexpr size_t c_max_pending_ref_ops = 1u << 20;
+
 class interpreter {
     // stack of IR variable slots
     std::vector<value> m_arg_stack;
     // stack of join points
     std::vector<fn_body const *> m_jp_stack;
-    struct frame {
+
+    /** \brief A reference-count operation deferred by tail-call frame reuse. */
+    struct pending_ref_op {
+        object * m_obj;
+        size_t   m_count;
+        bool     m_inc;
+    };
+
+    /** \brief Explicit heap frame replacing one C++ recursion level of the old evaluator.
+        `m_b` is the execution cursor *inside* the body, so a Lean-to-Lean call only pushes
+        another `eval_frame` and resumes from `m_b` after the callee returns. */
+    struct eval_frame {
         name m_fn;
-        // base pointers into the stack above
+        // base pointers into the stacks above
         size_t m_arg_bp;
         size_t m_jp_bp;
-
-        frame(name const & mFn, size_t mArgBp, size_t mJpBp) : m_fn(mFn), m_arg_bp(mArgBp), m_jp_bp(mJpBp) {}
+        // current instruction node
+        fn_body const * m_b;
+        // entry node of `m_fn`, used to restart self tail recursion
+        fn_body const * m_entry;
+        // where the frame result is delivered; `false` for interpreter entry frames
+        bool m_has_result_slot;
+        size_t m_result_slot;
+        // IR type of the result, only used for debug tracing on `Ret`
+        type m_result_type;
+        // `load` of a nullary constant: cache the result under the original (unchanged) name
+        bool m_cache_result;
+        bool m_cache_is_scalar;
+        // tail-call ref ops owned by this frame (see `m_pending_ops`/`m_pending_segments`)
+        size_t m_pending_ops_bp;
+        size_t m_pending_segments_bp;
     };
-    std::vector<frame> m_call_stack;
+
+    std::vector<eval_frame> m_call_stack;
+    // Reference-count ops produced by tail-call frame reuse, executed when the frame returns.
+    std::vector<pending_ref_op> m_pending_ops;
+    // Segment boundaries into `m_pending_ops`; one per reused tail call, so segments can be
+    // replayed innermost-first while preserving the original order inside each segment.
+    std::vector<size_t> m_pending_segments;
     elab_environment const & m_env;
     options const & m_opts;
     // if `false`, use IR code where possible
@@ -419,16 +458,20 @@ class interpreter {
     name_hash_map<symbol_cache_entry> m_symbol_cache;
 
     /** \brief Get current stack frame */
-    inline frame & get_frame() {
+    inline eval_frame & get_frame() {
         return m_call_stack.back();
+    }
+
+    /** \brief Get reference to stack slot of IR variable (variables are 1-indexed) */
+    static inline value & var_slot(eval_frame & f, size_t v, std::vector<value> & stack) {
+        size_t i = f.m_arg_bp + v - 1;
+        lean_assert(i < stack.size());
+        return stack[i];
     }
 
     /** \brief Get reference to stack slot of IR variable */
     inline value & var(var_id const & v) {
-        // variables are 1-indexed
-        size_t i = get_frame().m_arg_bp + v.get_small_value() - 1;
-        lean_assert(i < m_arg_stack.size());
-        return m_arg_stack[i];
+        return var_slot(get_frame(), v.get_small_value(), m_arg_stack);
     }
 
     /** \brief Get reference to stack slot of a join point */
@@ -495,7 +538,8 @@ private:
         return cls;
     }
 
-    value eval_expr(expr const & e, type t) {
+    /** \brief Evaluate a non-`FAp` expression to a value. Calls are handled by `eval_expr`. */
+    value eval_expr_value(expr const & e, type t) {
         switch (expr_tag(e)) {
             case expr_kind::Ctor:
                 return value { alloc_ctor(expr_ctor_info(e), expr_ctor_args(e)) };
@@ -555,14 +599,8 @@ private:
                 }
                 throw exception("invalid instruction");
             }
-            case expr_kind::FAp: { // satured ("full") application of top-level function
-                if (expr_fap_args(e).size()) {
-                    return call(expr_fap_fun(e), expr_fap_args(e));
-                } else {
-                    // nullary function ("constant")
-                    return load(expr_fap_fun(e), t);
-                }
-            }
+            case expr_kind::FAp: // handled by `eval_expr` before dispatching here
+                break;
             case expr_kind::PAp: { // unsatured (partial) application of top-level function
                 const symbol_cache_entry& sym = lookup_symbol(expr_pap_fun(e));
                 if (sym.m_native.m_addr) {
@@ -637,6 +675,140 @@ private:
         throw exception(sstream() << "unexpected instruction kind " << static_cast<unsigned>(expr_tag(e)));
     }
 
+    /** \brief Evaluate `e` in the current (top) frame.
+        Returns `true` and sets `out` when the value is immediately available. Returns `false`
+        when evaluating a call/constant had to push a new frame; the value is then delivered
+        into variable slot `dest_var` of the current frame when that frame returns, and the
+        caller must let the trampoline (`run`) take over. */
+    bool eval_expr(expr const & e, type t, size_t dest_var, value & out) {
+        if (expr_tag(e) == expr_kind::FAp) {
+            if (expr_fap_args(e).size()) {
+                return begin_call(expr_fap_fun(e), expr_fap_args(e), dest_var, out);
+            } else {
+                // nullary function ("constant")
+                return begin_load(expr_fap_fun(e), t, dest_var, out);
+            }
+        }
+        out = eval_expr_value(e, t);
+        return true;
+    }
+
+    /** \brief Call `fn` with `args`, either synchronously (native code) or by pushing a frame.
+        Returns `true` with `out` for the native path and `false` after pushing a frame. */
+    bool begin_call(name const & fn, array_ref<arg> const & args, size_t dest_var, value & out) {
+        const symbol_cache_entry& e = lookup_symbol(fn);
+        type t = decl_type(e.m_decl);
+        if (e.m_native.m_addr) {
+            object ** args2 = static_cast<object **>(LEAN_ALLOCA(args.size() * sizeof(object *))); // NOLINT
+            for (size_t i = 0; i < args.size(); i++) {
+                type pt = param_type(decl_params(e.m_decl)[i]);
+                args2[i] = box_t(eval_arg(args[i]), pt);
+                if (e.m_native.m_boxed && param_borrow(decl_params(e.m_decl)[i])) {
+                    // A boxed wrapper would decrement borrowed parameters, so we compensate for
+                    // the ownership the IR would have kept.
+                    lean_assert(!type_is_scalar(pt));
+                    inc(args2[i]);
+                }
+            }
+            push_meta_frame(e.m_decl, m_arg_stack.size());
+            lean_assert(!type_is_scalar(t) || e.m_native.m_boxed);
+            object * o = curry(e.m_native.m_addr, args.size(), args2);
+            if (type_is_scalar(t)) {
+                // NOTE: this unboxing does not exist in the IR, so we should manually consume `o`
+                out = unbox_t(o, t);
+                lean_dec(o);
+            } else {
+                out = o;
+            }
+            pop_meta_frame(out, t);
+            return true;
+        }
+
+        if (decl_tag(e.m_decl) == decl_kind::Extern) {
+            throw_extern_without_native(fn);
+        }
+        // evaluate args in the caller frame, then push a callee frame
+        size_t old_size = m_arg_stack.size();
+        for (const auto & arg : args) {
+            m_arg_stack.push_back(eval_arg(arg));
+        }
+        push_eval_frame(e.m_decl, old_size, true, dest_var, t, false, false);
+        return false;
+    }
+
+    /** \brief Evaluate nullary function `fn`; see `load` for the synchronous variant. */
+    bool begin_load(name const & fn, type t, size_t dest_var, value & out) {
+        auto cached_entry = m_constant_cache.find(fn);
+        if (cached_entry != m_constant_cache.end()) {
+            out = cached_entry->second.m_val;
+            return true;
+        }
+        auto o_entry = g_init_globals->find(fn);
+        if (o_entry != g_init_globals->end()) {
+            // persistent, so no `inc` needed
+            auto o = o_entry->second;
+            out = type_is_scalar(t) ? unbox_t(o, t) : value(o);
+            return true;
+        }
+
+        const symbol_cache_entry& e = lookup_symbol(fn);
+        if (e.m_native.m_addr) {
+            out = load_native_constant(e, t);
+            return true;
+        }
+        check_loadable_body(fn, e);
+        push_eval_frame(e.m_decl, m_arg_stack.size(), true, dest_var, t, true, type_is_scalar(t));
+        return false;
+    }
+
+    void throw_extern_without_native(name const & fn) {
+        string_ref mangled = get_symbol_stem(m_env, fn);
+        string_ref boxed_mangled = mk_mangled_boxed_name(mangled);
+        throw exception(sstream() << "Could not find native implementation of external declaration '" << fn
+                                  << "' (symbols '" << boxed_mangled.data() << "' or '" << mangled.data() << "').\n"
+                                  << "For declarations from `Init`, `Std`, or `Lean`, you need to set `supportInterpreter := true` "
+                                  << "in the relevant `lean_exe` statement in your `lakefile.lean`.");
+    }
+
+    value load_native_constant(symbol_cache_entry const & e, type t) {
+        // we can assume that all native code has been initialized (see e.g. `evalConst`)
+        // constants do not have boxed wrappers, but we'll survive
+        switch (t) {
+            case type::Float: return value::from_float(*static_cast<double *>(e.m_native.m_addr));
+            case type::Float32: return value::from_float32(*static_cast<float *>(e.m_native.m_addr));
+            case type::UInt8: return *static_cast<uint8 *>(e.m_native.m_addr);
+            case type::UInt16: return *static_cast<uint16 *>(e.m_native.m_addr);
+            case type::UInt32: return *static_cast<uint32 *>(e.m_native.m_addr);
+            case type::UInt64: return *static_cast<uint64 *>(e.m_native.m_addr);
+            case type::USize: return *static_cast<size_t *>(e.m_native.m_addr);
+            case type::Object:
+            case type::Tagged:
+            case type::TObject:
+            case type::Irrelevant:
+            case type::Void:
+                return *static_cast<object **>(e.m_native.m_addr);
+            case type::Struct:
+            case type::Union:
+                throw exception("not implemented yet");
+        }
+        lean_unreachable();
+    }
+
+    void check_loadable_body(name const & fn, symbol_cache_entry const & e) {
+        // no native code, so might be part of the current module
+        if (get_regular_init_fn_name_for(m_env, fn)) {
+            // We don't know whether `[init]` decls can be re-executed, so let's not.
+            throw exception(sstream() << "cannot evaluate `[init]` declaration '" << fn << "' in the same module");
+        }
+        // `Unreachable` can be from `mkDummyExternDecl`, which may mean that we failed to run the
+        // initializer, suggesting some incorrect `meta` phase setup. Let's make sure we give a
+        // better signal than a segfault in that case.
+        if (fn_body_tag(decl_fun_body(e.m_decl)) == fn_body_kind::Unreachable) {
+            throw exception(sstream() << "interpreter: cannot evaluate '" << fn
+                << "', its IR body is unreachable (likely a dummy extern from incorrect `meta` phase setup)");
+        }
+    }
+
     void check_system() {
         try {
             lean::check_system("interpreter");
@@ -651,23 +823,26 @@ private:
         }
     }
 
-    value eval_body(fn_body const & b0) {
-        check_system();
-
-        // make reference reassignable...
-        std::reference_wrapper<fn_body const> b(b0);
-        while (true) {
+    /** \brief Drive the explicit frame stack until the frame at `base` returns.
+        Frames above `base` were pushed by this invocation; frames below it belong to an
+        enclosing interpreter entry (e.g. a native C++ function calling back into `#eval`). */
+    value run(size_t base) {
+        value result { box(0) };
+        while (m_call_stack.size() > base) {
+            size_t fi = m_call_stack.size() - 1;
+            eval_frame & f = m_call_stack[fi];
+            fn_body const & b = *f.m_b;
             DEBUG_CODE(lean_trace(*g_interpreter_step,
                                   tout() << std::string(m_call_stack.size(), ' ') << format_fn_body_head(b) << "\n";);)
             switch (fn_body_tag(b)) {
                 case fn_body_kind::VDecl: { // variable declaration
                     expr const & e = fn_body_vdecl_expr(b);
                     fn_body const & cont = fn_body_vdecl_cont(b);
-                    // tail recursion?
-                    if (expr_tag(e) == expr_kind::FAp && expr_fap_fun(e) == get_frame().m_fn &&
+                    var_id const & vdecl_var = fn_body_vdecl_var(b);
+                    // self tail recursion: copy argument values to parameter slots and restart
+                    if (expr_tag(e) == expr_kind::FAp && expr_fap_fun(e) == f.m_fn &&
                         fn_body_tag(cont) == fn_body_kind::Ret && !arg_is_irrelevant(fn_body_ret_arg(cont)) &&
-                        arg_var_id(fn_body_ret_arg(cont)) == fn_body_vdecl_var(b)) {
-                        // tail recursion! copy argument values to parameter slots and reset `b`
+                        arg_var_id(fn_body_ret_arg(cont)) == vdecl_var) {
                         array_ref<arg> const & args = expr_fap_args(e);
                         // argument and parameter slots may overlap, so first copy arguments to end of stack
                         size_t old_size = m_arg_stack.size();
@@ -676,49 +851,57 @@ private:
                         }
                         // now copy to parameter slots
                         for (size_t i = 0; i < args.size(); i++) {
-                            m_arg_stack[get_frame().m_arg_bp + i] = m_arg_stack[old_size + i];
+                            m_arg_stack[f.m_arg_bp + i] = m_arg_stack[old_size + i];
                         }
                         m_arg_stack.resize(old_size);
-                        b = b0;
+                        f.m_b = f.m_entry;
                         check_system();
                         break;
                     }
-                    value v = eval_expr(fn_body_vdecl_expr(b), fn_body_vdecl_type(b));
-                    // NOTE: `var` must be called *after* `eval_expr` because the stack may get resized and invalidate
-                    // the pointer
-                    var(fn_body_vdecl_var(b)) = v;
-                    DEBUG_CODE(lean_trace(*g_interpreter_step,
-                                          tout() << std::string(m_call_stack.size(), ' ') << "=> x_";
-                                          tout() << fn_body_vdecl_var(b).get_small_value() << " = ";
-                                          print_value(tout(), var(fn_body_vdecl_var(b)), fn_body_vdecl_type(b));
-                                          tout() << "\n";);)
-                    b = fn_body_vdecl_cont(b);
+                    // general tail call: reuse this frame in place and defer any ref-count ops
+                    if (try_tail_reuse(e, cont, vdecl_var.get_small_value(), f)) {
+                        break;
+                    }
+                    // ordinary evaluation; may push a callee frame
+                    f.m_b = &cont;
+                    value v;
+                    bool have_value = eval_expr(e, fn_body_vdecl_type(b), vdecl_var.get_small_value(), v);
+                    if (have_value) {
+                        // NOTE: `var` must be called *after* `eval_expr` because the stack may get resized
+                        // and invalidate the pointer
+                        var(vdecl_var) = v;
+                        DEBUG_CODE(lean_trace(*g_interpreter_step,
+                                              tout() << std::string(m_call_stack.size(), ' ') << "=> x_";
+                                              tout() << vdecl_var.get_small_value() << " = ";
+                                              print_value(tout(), var(vdecl_var), fn_body_vdecl_type(b));
+                                              tout() << "\n";);)
+                    }
                     break;
                 }
                 case fn_body_kind::JDecl: { // join-point declaration; store in stack slot just like variables
-                    get_jp(fn_body_jdecl_id(b)) = &b.get();
-                    b = fn_body_jdecl_cont(b);
+                    get_jp(fn_body_jdecl_id(b)) = f.m_b;
+                    f.m_b = &fn_body_jdecl_cont(b);
                     break;
                 }
                 case fn_body_kind::Set: { // set boxed field of unique reference
                     object * o = var(fn_body_set_var(b)).m_obj;
                     lean_assert(is_exclusive(o));
                     cnstr_set(o, fn_body_set_idx(b).get_small_value(), eval_arg(fn_body_set_arg(b)).m_obj);
-                    b = fn_body_set_cont(b);
+                    f.m_b = &fn_body_set_cont(b);
                     break;
                 }
                 case fn_body_kind::SetTag: { // set constructor tag of unique reference
                     object * o = var(fn_body_set_tag_var(b)).m_obj;
                     lean_assert(is_exclusive(o));
                     cnstr_set_tag(o, fn_body_set_tag_cidx(b).get_small_value());
-                    b = fn_body_set_tag_cont(b);
+                    f.m_b = &fn_body_set_tag_cont(b);
                     break;
                 }
                 case fn_body_kind::USet: { // set USize field of unique reference
                     object * o = var(fn_body_uset_target(b)).m_obj;
                     lean_assert(is_exclusive(o));
                     cnstr_set_usize(o, fn_body_uset_idx(b).get_small_value(), var(fn_body_uset_source(b)).m_num);
-                    b = fn_body_uset_cont(b);
+                    f.m_b = &fn_body_uset_cont(b);
                     break;
                 }
                 case fn_body_kind::SSet: { // set other unboxed field of unique reference
@@ -744,24 +927,24 @@ private:
                         case type::Union:
                             throw exception(sstream() << "invalid instruction");
                     }
-                    b = fn_body_sset_cont(b);
+                    f.m_b = &fn_body_sset_cont(b);
                     break;
                 }
                 case fn_body_kind::Inc: // increment reference counter
                     inc(var(fn_body_inc_var(b)).m_obj, fn_body_inc_val(b).get_small_value());
-                    b = fn_body_inc_cont(b);
+                    f.m_b = &fn_body_inc_cont(b);
                     break;
                 case fn_body_kind::Dec: { // decrement reference counter
                     size_t n = fn_body_dec_val(b).get_small_value();
                     for (size_t i = 0; i < n; i++) {
                         dec(var(fn_body_dec_var(b)).m_obj);
                     }
-                    b = fn_body_dec_cont(b);
+                    f.m_b = &fn_body_dec_cont(b);
                     break;
                 }
                 case fn_body_kind::Del: // delete object of unique reference
                     lean_del_object(var(fn_body_del_var(b)).m_obj);
-                    b = fn_body_del_cont(b);
+                    f.m_b = &fn_body_del_cont(b);
                     break;
                 case fn_body_kind::Case: { // branch according to constructor tag
                     array_ref<alt_core> const & alts = fn_body_case_alts(b);
@@ -776,45 +959,171 @@ private:
                         switch (alt_core_tag(a)) {
                             case alt_core_kind::Ctor:
                                 if (tag == ctor_info_tag(alt_core_ctor_info(a)).get_small_value()) {
-                                    b = alt_core_ctor_cont(a);
+                                    f.m_b = &alt_core_ctor_cont(a);
                                     goto done;
                                 }
                                 break;
                             case alt_core_kind::Default:
-                                b = alt_core_default_cont(a);
+                                f.m_b = &alt_core_default_cont(a);
                                 goto done;
                         }
                     }
                     throw exception("incomplete case");
                     done: break;
                 }
-                case fn_body_kind::Ret:
-                    return eval_arg(fn_body_ret_arg(b));
+                case fn_body_kind::Ret: {
+                    value r = eval_arg(fn_body_ret_arg(b));
+                    // Deferred tail-call ref ops run before the result is delivered, replaying
+                    // the original nested call order: innermost segment first, each in order.
+                    for (size_t s = m_pending_segments.size(); s > f.m_pending_segments_bp; ) {
+                        --s;
+                        size_t start = m_pending_segments[s];
+                        size_t end = (s + 1 < m_pending_segments.size()) ? m_pending_segments[s + 1]
+                                                                        : m_pending_ops.size();
+                        for (size_t i = start; i < end; i++) {
+                            pending_ref_op const & op = m_pending_ops[i];
+                            if (op.m_inc) {
+                                inc(op.m_obj, op.m_count);
+                            } else {
+                                for (size_t k = 0; k < op.m_count; k++) {
+                                    dec(op.m_obj);
+                                }
+                            }
+                        }
+                    }
+                    m_pending_ops.resize(f.m_pending_ops_bp);
+                    m_pending_segments.resize(f.m_pending_segments_bp);
+                    if (f.m_cache_result) {
+                        m_constant_cache.insert({ f.m_fn, constant_cache_entry { f.m_cache_is_scalar, r } });
+                    }
+                    bool is_root = fi == base;
+                    bool has_result_slot = f.m_has_result_slot;
+                    size_t result_slot = f.m_result_slot;
+                    type result_type = f.m_result_type;
+                    m_arg_stack.resize(f.m_arg_bp);
+                    m_jp_stack.resize(f.m_jp_bp);
+                    m_call_stack.pop_back();
+                    DEBUG_CODE({
+                        lean_trace(*g_interpreter_call,
+                                   tout() << std::string(m_call_stack.size(), ' ')
+                                          << "=> ";
+                                   print_value(tout(), r, result_type);
+                                   tout() << "\n";);
+                    });
+                    if (is_root) {
+                        result = r;
+                    } else {
+                        lean_assert(has_result_slot);
+                        var_slot(get_frame(), result_slot, m_arg_stack) = r;
+                    }
+                    break;
+                }
                 case fn_body_kind::Jmp: { // jump to join-point
                     fn_body const & jp = *get_jp(fn_body_jmp_jp(b));
                     lean_assert(fn_body_jdecl_params(jp).size() == fn_body_jmp_args(b).size());
                     for (size_t i = 0; i < fn_body_jdecl_params(jp).size(); i++) {
                         var(param_var(fn_body_jdecl_params(jp)[i])) = eval_arg(fn_body_jmp_args(b)[i]);
                     }
-                    b = fn_body_jdecl_body(jp);
+                    f.m_b = &fn_body_jdecl_body(jp);
                     break;
                 }
                 case fn_body_kind::Unreachable:
                     throw exception("unreachable code");
             }
         }
+        return result;
     }
 
-    /** \brief Call the body of `d`, assuming that its arguments have already been pushed */
-    value eval_decl_body(decl const & d) {
-        fn_body const & b = decl_fun_body(d);
-        m_arg_stack.resize(get_frame().m_arg_bp + decl_max_var(d).get_small_value());
-        m_jp_stack.resize(get_frame().m_jp_bp + decl_max_jp(d).get_small_value());
-        return eval_body(b);
+    /** \brief Try to reuse `f` in place for a tail call `e`.
+        Matches a saturated `FAp` to interpreted code whose continuation is a linear chain of
+        pure `Inc`/`Dec` nodes ending in `ret <result_var>`. The ref-count ops are deferred into
+        a pending segment so the caller's argument slots can be overwritten safely. */
+    bool try_tail_reuse(expr const & e, fn_body const & cont, size_t result_var, eval_frame & f) {
+        // Cached constants must keep `m_fn` for their cache key; do not reuse their entry frame.
+        if (f.m_cache_result) return false;
+        if (expr_tag(e) != expr_kind::FAp) return false;
+        array_ref<arg> const & args = expr_fap_args(e);
+        if (args.size() == 0) return false;
+
+        // Validate the continuation first so the common non-tail call skips the symbol lookup.
+        size_t ops_mark = m_pending_ops.size();
+        fn_body const * cur = &cont;
+        bool matched = false;
+        while (true) {
+            fn_body_kind tag = fn_body_tag(*cur);
+            if (tag == fn_body_kind::Ret) {
+                arg const & r = fn_body_ret_arg(*cur);
+                matched = !arg_is_irrelevant(r) && arg_var_id(r).get_small_value() == result_var;
+                break;
+            }
+            if (tag != fn_body_kind::Inc && tag != fn_body_kind::Dec) {
+                break;
+            }
+            bool is_inc = tag == fn_body_kind::Inc;
+            var_id const & v = is_inc ? fn_body_inc_var(*cur) : fn_body_dec_var(*cur);
+            if (v.get_small_value() == result_var) {
+                // releasing the value we are about to return is not a safe tail call
+                break;
+            }
+            nat const & n = is_inc ? fn_body_inc_val(*cur) : fn_body_dec_val(*cur);
+            m_pending_ops.push_back(pending_ref_op { var(v).m_obj, n.get_small_value(), is_inc });
+            cur = is_inc ? &fn_body_inc_cont(*cur) : &fn_body_dec_cont(*cur);
+        }
+        if (!matched) {
+            m_pending_ops.resize(ops_mark);
+            return false;
+        }
+
+        name const & fn = expr_fap_fun(e);
+        const symbol_cache_entry & sym = lookup_symbol(fn);
+        if (sym.m_native.m_addr || decl_tag(sym.m_decl) == decl_kind::Extern) {
+            m_pending_ops.resize(ops_mark);
+            return false;
+        }
+        decl const & d = sym.m_decl;
+        if (decl_params(d).size() != args.size()) {
+            m_pending_ops.resize(ops_mark);
+            return false;
+        }
+        if (m_pending_ops.size() >= c_max_pending_ref_ops) {
+            m_pending_ops.resize(ops_mark);
+            throw exception(sstream() << "interpreter: deferred tail-call reference-count ops limit ("
+                                      << c_max_pending_ref_ops << ") exceeded; tail recursion is too long");
+        }
+
+        bool has_ops = m_pending_ops.size() > ops_mark;
+        // Arguments and pending objects are captured from the caller's still-live slots, so the
+        // parameter slots may be overwritten afterwards.
+        size_t old_size = m_arg_stack.size();
+        for (arg const & a : args) {
+            m_arg_stack.push_back(eval_arg(a));
+        }
+        for (size_t i = 0; i < args.size(); i++) {
+            m_arg_stack[f.m_arg_bp + i] = m_arg_stack[old_size + i];
+        }
+        m_arg_stack.resize(f.m_arg_bp + decl_max_var(d).get_small_value());
+        m_jp_stack.resize(f.m_jp_bp + decl_max_jp(d).get_small_value());
+        if (has_ops) {
+            m_pending_segments.push_back(ops_mark);
+        }
+        f.m_fn = decl_fun_id(d);
+        f.m_entry = &decl_fun_body(d);
+        f.m_b = f.m_entry;
+        check_system();
+        return true;
     }
 
-    // specify argument base pointer explicitly because we've usually already pushed some function arguments
-    void push_frame(decl const & d, size_t arg_bp) {
+    /** \brief Push a frame and run it to completion (interpreter entry point).
+        `arg_bp` is the base of the arguments, which have usually already been pushed. */
+    value eval_decl_body(decl const & d, size_t arg_bp, type result_type) {
+        size_t base = m_call_stack.size();
+        push_eval_frame(d, arg_bp, false, 0, result_type, false, false);
+        return run(base);
+    }
+
+    /** \brief Push a metadata-only frame; used while calling native code so stack traces and
+        debug output still see the native callee, without an IR execution cursor. */
+    void push_meta_frame(decl const & d, size_t arg_bp) {
         DEBUG_CODE({
             lean_trace(*g_interpreter_call,
                        tout() << std::string(m_call_stack.size(), ' ')
@@ -824,12 +1133,26 @@ private:
                        }
                        tout() << "\n";);
         });
-        m_call_stack.emplace_back(decl_fun_id(d), arg_bp, m_jp_stack.size());
+        m_call_stack.emplace_back();
+        eval_frame & f = m_call_stack.back();
+        f.m_fn = decl_fun_id(d);
+        f.m_arg_bp = arg_bp;
+        f.m_jp_bp = m_jp_stack.size();
+        f.m_b = nullptr;
+        f.m_entry = nullptr;
+        f.m_has_result_slot = false;
+        f.m_result_slot = 0;
+        f.m_result_type = type::TObject;
+        f.m_cache_result = false;
+        f.m_cache_is_scalar = false;
+        f.m_pending_ops_bp = m_pending_ops.size();
+        f.m_pending_segments_bp = m_pending_segments.size();
     }
 
-    void pop_frame(value DEBUG_CODE(r), type DEBUG_CODE(t)) {
-        m_arg_stack.resize(get_frame().m_arg_bp);
-        m_jp_stack.resize(get_frame().m_jp_bp);
+    void pop_meta_frame(value DEBUG_CODE(r), type DEBUG_CODE(t)) {
+        eval_frame & f = get_frame();
+        m_arg_stack.resize(f.m_arg_bp);
+        m_jp_stack.resize(f.m_jp_bp);
         m_call_stack.pop_back();
         DEBUG_CODE({
             lean_trace(*g_interpreter_call,
@@ -838,6 +1161,43 @@ private:
                        print_value(tout(), r, t);
                        tout() << "\n";);
        });
+    }
+
+    /** \brief Push an interpreted frame. Arguments (if any) must already occupy
+        `[arg_bp, m_arg_stack.size())`. If `has_result_slot`, the frame result is written into
+        variable slot `result_slot` of the caller when the frame returns. */
+    void push_eval_frame(decl const & d, size_t arg_bp, bool has_result_slot, size_t result_slot,
+                         type result_type, bool cache_result, bool cache_is_scalar) {
+        if (m_call_stack.size() >= c_max_eval_frames) {
+            throw exception(sstream() << "interpreter: evaluation frame stack limit (" << c_max_eval_frames
+                                      << ") exceeded; non-tail recursion is too deep");
+        }
+        DEBUG_CODE({
+            lean_trace(*g_interpreter_call,
+                       tout() << std::string(m_call_stack.size(), ' ')
+                              << decl_fun_id(d);
+                       for (size_t i = arg_bp; i < m_arg_stack.size(); i++) {
+                           tout() << " "; print_value(tout(), m_arg_stack[i], param_type(decl_params(d)[i - arg_bp]));
+                       }
+                       tout() << "\n";);
+        });
+        m_call_stack.emplace_back();
+        eval_frame & f = m_call_stack.back();
+        f.m_fn = decl_fun_id(d);
+        f.m_arg_bp = arg_bp;
+        f.m_jp_bp = m_jp_stack.size();
+        f.m_b = &decl_fun_body(d);
+        f.m_entry = f.m_b;
+        f.m_has_result_slot = has_result_slot;
+        f.m_result_slot = result_slot;
+        f.m_result_type = result_type;
+        f.m_cache_result = cache_result;
+        f.m_cache_is_scalar = cache_is_scalar;
+        f.m_pending_ops_bp = m_pending_ops.size();
+        f.m_pending_segments_bp = m_pending_segments.size();
+        m_arg_stack.resize(arg_bp + decl_max_var(d).get_small_value());
+        m_jp_stack.resize(f.m_jp_bp + decl_max_jp(d).get_small_value());
+        check_system();
     }
 
     /** \brief Return cached lookup result for given unmangled function name in the current binary. */
@@ -891,111 +1251,26 @@ private:
         return d.get().value();
     }
 
-    /** \brief Evaluate nullary function ("constant"). */
+    /** \brief Evaluate nullary function ("constant") synchronously (interpreter entry point). */
     value load(name const & fn, type t) {
         auto cached_entry = m_constant_cache.find(fn);
         if (cached_entry != m_constant_cache.end()) {
-            auto cached = cached_entry->second;
-            return cached.m_val;
+            return cached_entry->second.m_val;
         }
         auto o_entry = g_init_globals->find(fn);
         if (o_entry != g_init_globals->end()) {
             // persistent, so no `inc` needed
             auto o = o_entry->second;
-            return type_is_scalar(t) ? unbox_t(o, t) : o;
+            return type_is_scalar(t) ? unbox_t(o, t) : value(o);
         }
 
         const symbol_cache_entry& e = lookup_symbol(fn);
         if (e.m_native.m_addr) {
-            // we can assume that all native code has been initialized (see e.g. `evalConst`)
-
-            // constants do not have boxed wrappers, but we'll survive
-            switch (t) {
-                case type::Float: return value::from_float(*static_cast<double *>(e.m_native.m_addr));
-                case type::Float32: return value::from_float32(*static_cast<float *>(e.m_native.m_addr));
-                case type::UInt8: return *static_cast<uint8 *>(e.m_native.m_addr);
-                case type::UInt16: return *static_cast<uint16 *>(e.m_native.m_addr);
-                case type::UInt32: return *static_cast<uint32 *>(e.m_native.m_addr);
-                case type::UInt64: return *static_cast<uint64 *>(e.m_native.m_addr);
-                case type::USize: return *static_cast<size_t *>(e.m_native.m_addr);
-                case type::Object:
-                case type::Tagged:
-                case type::TObject:
-                case type::Irrelevant:
-                case type::Void:
-                    return *static_cast<object **>(e.m_native.m_addr);
-                case type::Struct:
-                case type::Union:
-                    throw exception("not implemented yet");
-            }
+            return load_native_constant(e, t);
         }
-
-        // no native code, so might be part of the current module
-        if (get_regular_init_fn_name_for(m_env, fn)) {
-            // We don't know whether `[init]` decls can be re-executed, so let's not.
-            throw exception(sstream() << "cannot evaluate `[init]` declaration '" << fn << "' in the same module");
-        }
-        // `Unreachable` can be from `mkDummyExternDecl`, which may mean that we failed to run the
-        // initializer, suggesting some incorrect `meta` phase setup. Let's make sure we give a
-        // better signal than a segfault in that case.
-        if (fn_body_tag(decl_fun_body(e.m_decl)) == fn_body_kind::Unreachable)
-            throw exception(sstream() << "interpreter: cannot evaluate '" << fn
-                << "', its IR body is unreachable (likely a dummy extern from incorrect `meta` phase setup)");
-        push_frame(e.m_decl, m_arg_stack.size());
-        value r = eval_decl_body(e.m_decl);
-        pop_frame(r, t);
+        check_loadable_body(fn, e);
+        value r = eval_decl_body(e.m_decl, m_arg_stack.size(), t);
         m_constant_cache.insert({ fn, constant_cache_entry { type_is_scalar(t), r } });
-        return r;
-    }
-
-    value call(name const & fn, array_ref<arg> const & args) {
-        size_t old_size = m_arg_stack.size();
-        value r;
-        const symbol_cache_entry& e = lookup_symbol(fn);
-        type t = decl_type(e.m_decl);
-        if (e.m_native.m_addr) {
-            object ** args2 = static_cast<object **>(LEAN_ALLOCA(args.size() * sizeof(object *))); // NOLINT
-            for (size_t i = 0; i < args.size(); i++) {
-                type t = param_type(decl_params(e.m_decl)[i]);
-                args2[i] = box_t(eval_arg(args[i]), t);
-                if (e.m_native.m_boxed && param_borrow(decl_params(e.m_decl)[i])) {
-                    // NOTE: If we chose the boxed version where the IR chose the unboxed one, we need to manually increment
-                    // originally borrowed parameters because the wrapper will decrement these after the call.
-                    // Basically the wrapper is more homogeneous (removing both unboxed and borrowed parameters) than we
-                    // would need in this instance.
-                    // A scalar parameter would break this: `box_t` allocates a box that this call alone owns and the
-                    // wrapper's decrement frees. `Lean.IR.ToIR.lowerParam` establishes that such a parameter is owned.
-                    lean_assert(!type_is_scalar(t));
-                    inc(args2[i]);
-                }
-            }
-            push_frame(e.m_decl, old_size);
-            lean_assert(!type_is_scalar(t) || e.m_native.m_boxed);
-            object * o = curry(e.m_native.m_addr, args.size(), args2);
-            if (type_is_scalar(t)) {
-                // NOTE: this unboxing does not exist in the IR, so we should manually consume `o`
-                r = unbox_t(o, t);
-                lean_dec(o);
-            } else {
-                r = o;
-            }
-        } else {
-            if (decl_tag(e.m_decl) == decl_kind::Extern) {
-                string_ref mangled = get_symbol_stem(m_env, fn);
-                string_ref boxed_mangled = mk_mangled_boxed_name(mangled);
-                throw exception(sstream() << "Could not find native implementation of external declaration '" << fn
-                                          << "' (symbols '" << boxed_mangled.data() << "' or '" << mangled.data() << "').\n"
-                                          << "For declarations from `Init`, `Std`, or `Lean`, you need to set `supportInterpreter := true` "
-                                          << "in the relevant `lean_exe` statement in your `lakefile.lean`.");
-            }
-            // evaluate args in old stack frame
-            for (const auto & arg : args) {
-                m_arg_stack.push_back(eval_arg(arg));
-            }
-            push_frame(e.m_decl, old_size);
-            r = eval_decl_body(e.m_decl);
-        }
-        pop_frame(r, t);
         return r;
     }
 
@@ -1006,10 +1281,7 @@ private:
         for (size_t i = 0; i < decl_params(d).size(); i++) {
             m_arg_stack.push_back(args[3 + i]);
         }
-        push_frame(d, old_size);
-        object * r = eval_decl_body(d).m_obj;
-        pop_frame(r, type::TObject);
-        return r;
+        return eval_decl_body(d, old_size, type::TObject).m_obj;
     }
 
     // static closure stub
@@ -1064,6 +1336,13 @@ private:
 public:
     explicit interpreter(elab_environment const & env, options const & opts) : m_env(env), m_opts(opts) {
         m_prefer_native = opts.get_bool(*g_interpreter_prefer_native, LEAN_DEFAULT_INTERPRETER_PREFER_NATIVE);
+        // The interpreter object is reused for the whole `#eval`, so keeping capacity here avoids
+        // reallocating on every ordinary (shallow) nested call.
+        m_arg_stack.reserve(64);
+        m_jp_stack.reserve(16);
+        m_call_stack.reserve(64);
+        m_pending_ops.reserve(16);
+        m_pending_segments.reserve(8);
     }
 
     interpreter(interpreter const &) = delete;

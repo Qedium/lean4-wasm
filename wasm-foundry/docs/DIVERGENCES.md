@@ -25,3 +25,4 @@
 
 1. **退出期偶发堆破坏 Trap**：`wasm64` CLI 进程完成全部计算后，退出期偶发出现 `emscripten_builtin_free` / `lean_dec_ref_cold`（仅允许在 `stdout` 与官方逐字节完全一致时重试/告警，绝不掩盖计算阶段差异）。
 2. **`IO.Process.exit` 退出码**：`wasm64` Worker 内通过不可克隆异常退出导致宿主返回 `1`（由运行时进程模型决定，不影响类型检查与语义）。
+3. **解释器堆帧上限**：`#eval` 解释器把非尾递归帧放在堆上，单次求值的显式帧栈上限为 1,048,576 帧；超限时抛出 `interpreter: evaluation frame stack limit ... exceeded`，而不是继续增长线性内存直至 OOM。该上限远高于官方原生在同一 C++ 栈上的可达深度，属于资源边界而非有意语义差异；本次改动仅涉及 `src/library/ir_interpreter.cpp`，不触碰任何 `.lean` 源码或 `.olean` 哈希。

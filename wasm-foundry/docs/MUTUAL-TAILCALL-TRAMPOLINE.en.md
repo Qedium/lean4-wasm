@@ -2,11 +2,11 @@
 
 # Interpreter mutual-tail-call: explicit-stack redesign
 
-- Status: proposal (not implemented)
+- Status: implemented (`exp/ir-interpreter-heapstack`)
 - Related failure: cross-diff corpus case `rec_mutual_10k`
-- Current handling: the case is capped at `rec_mutual_1k` (1000 levels, stable on wasm64) based on measured limits; the trampoline below is not enabled and remains future work.
+- Current handling: `src/library/ir_interpreter.cpp` now uses an explicit heap `eval_frame` stack plus an iterative trampoline and implements the tail-call frame reuse from section 4 (including deferred `Inc`/`Dec`); the cross-diff corpus adds `rec_mutual_5k` as a long-term guard and keeps `rec_mutual_1k` as a small regression sample.
 - Main file: `src/library/ir_interpreter.cpp`
-- Target: wasm64 (Emscripten, ~32 MB worker thread stack)
+- Target: wasm64 (Emscripten, ~32 MB worker thread stack) and wasm32 (shared implementation)
 
 ## 1. Problem and evidence
 
