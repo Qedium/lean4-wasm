@@ -23,7 +23,7 @@ on:
       - 'src/kernel/replace_fn.cpp'
       - 'src/Lean/Meta/WHNF.lean'
       - 'src/Lean/Meta/Tactic/Simp/Main.lean'
-      - 'src/library/ir_interpreter.cpp'
+      - 'src/library/**'
       - 'src/library/module.cpp'
       - 'src/runtime/**'
       - 'src/util/**'
@@ -40,7 +40,7 @@ on:
       - 'src/kernel/replace_fn.cpp'
       - 'src/Lean/Meta/WHNF.lean'
       - 'src/Lean/Meta/Tactic/Simp/Main.lean'
-      - 'src/library/ir_interpreter.cpp'
+      - 'src/library/**'
       - 'src/library/module.cpp'
       - 'src/runtime/**'
       - 'src/util/**'
@@ -313,7 +313,8 @@ jobs:
           path: |
             wasm-foundry/work/build-wasm
             wasm-foundry/work/emcache
-          key: wasm64-runtime-v17-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'src/CMakeLists.txt', 'src/include/lean/lean.h', 'src/kernel/replace_fn.cpp', 'src/runtime/thread.cpp', 'src/runtime/io.cpp', 'src/util/shell.cpp') }}
+          # `library/ir_interpreter.cpp` 会编进 libleancpp.a：漏进缓存键会让后续 job 复用旧解释器。
+          key: wasm64-runtime-v18-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'src/CMakeLists.txt', 'src/include/lean/lean.h', 'src/kernel/replace_fn.cpp', 'src/library/**', 'src/runtime/thread.cpp', 'src/runtime/io.cpp', 'src/util/shell.cpp') }}
 
       - name: runtime
         run: |
@@ -433,7 +434,7 @@ jobs:
           path: |
             wasm-foundry/work/build-wasm
             wasm-foundry/work/emcache
-          key: wasm64-runtime-v17-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'src/CMakeLists.txt', 'src/include/lean/lean.h', 'src/kernel/replace_fn.cpp', 'src/runtime/thread.cpp', 'src/runtime/io.cpp', 'src/util/shell.cpp') }}
+          key: wasm64-runtime-v18-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'src/CMakeLists.txt', 'src/include/lean/lean.h', 'src/kernel/replace_fn.cpp', 'src/library/**', 'src/runtime/thread.cpp', 'src/runtime/io.cpp', 'src/util/shell.cpp') }}
 
       - name: 恢复 cgen
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -772,7 +773,7 @@ jobs:
           path: |
             wasm-foundry/work/build-wasm
             wasm-foundry/work/emcache
-          key: wasm64-runtime-v17-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'src/CMakeLists.txt', 'src/include/lean/lean.h', 'src/kernel/replace_fn.cpp', 'src/runtime/thread.cpp', 'src/runtime/io.cpp', 'src/util/shell.cpp') }}
+          key: wasm64-runtime-v18-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'src/CMakeLists.txt', 'src/include/lean/lean.h', 'src/kernel/replace_fn.cpp', 'src/library/**', 'src/runtime/thread.cpp', 'src/runtime/io.cpp', 'src/util/shell.cpp') }}
 
       # deep 会重新生成 symtab.c 并重链：若不恢复 work/cgen，gen-symtab.py 只能扫到 0 个 C 文件，
       # 导致 symtab 丢失所有 Init/Std/Lean 符号，线上 #eval 触发 Init.Data.Random 初始化器报错。
