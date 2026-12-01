@@ -50,8 +50,8 @@ describe('CROSS_DIFF_CORPUS 不变量与筛选', () => {
       'rec_mutual_1k',
       'rec_mutual_5k',
       'rec_non_tail_1k',
-      'rec_non_tail_5k',
-      'rec_non_tail_spine_5k',
+      'rec_non_tail_12k',
+      'rec_non_tail_spine_12k',
       'mem_sort_200',
       'multifile_diamond',
     ]) {

@@ -65,7 +65,7 @@ Actions 中的行为硬基准为 [scripts/wasm64-patch-equivalence.ts](../script
 - **运行时身份**：`init_runtime_identity` 同时输出 `Lean.githash` 与版本三元组，要求双端逐行一致，确保 `-DLEAN_GITHASH_OVERRIDE` 锁定的官方 ABI 基线没有漂移。
 - **逐行 stdout**：`expectExactStdout` 的样本（Int 除法、UInt 回绕、BitVec、Unicode、互递归、排序、菱形多文件等）要求双端归一化 stdout 完全一致，而不是只做子串包含。
 - **单例预算**：`--timeout` 现在会传进浏览器页面，成为单例硬上限与无进展看门狗的共同上界；只有 Worker 启动 / 页面断连等基础设施抖动才重试一次，确定性语义失败立即报告。
-- **深度非尾递归护栏**：`rec_non_tail_5k`、`rec_non_tail_spine_5k` 与 `rec_mutual_5k` 覆盖 5,000 层非尾递归 / 结构折叠 / 互递归尾调用，要求 Chromium Worker 下零爆栈，且与官方原生 CLI 输出逐行一致。
+- **深度非尾递归护栏**：`rec_non_tail_12k`、`rec_non_tail_spine_12k` 与 `rec_mutual_5k` 覆盖 12,000 层非尾递归 / 结构折叠与 5,000 层互递归尾调用（12,000 已超过旧 Worker ~7,974 帧的爆栈边界），要求 Chromium Worker 下零爆栈，且与官方原生 CLI 输出逐行一致。
 
 - **容忍边界**：仅允许「退出期已知 trap」（stderr 命中 `emscripten_builtin_free` / `lean_dec_ref_cold` 且 stdout/产物逐字节一致，重跑复现才降级告警）、`IO.Process.exit` 退出码差异（worker `DataCloneError` 已知限制）以及 [DIVERGENCES.md](DIVERGENCES.md) 中显式登记并验证边界的有意差异（如 `DIV-001`）。
 - **红线**：任意未登记行为差异、反向用例误放行（`status=0`）、C 公开/跨模块符号 ABI 破坏、双独立检验器拒绝或栈溢出（`Maximum call stack size exceeded`）必须直接失败。

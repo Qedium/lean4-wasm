@@ -48,7 +48,7 @@ The hard behavioral baseline in Actions is the **5-layer consistency gate + dual
 
 - **Tolerance boundary**: only the "known exit-time trap" (stderr matches `emscripten_builtin_free` / `lean_dec_ref_cold` and stdout/artifacts are byte-for-byte identical; only a reproducible rerun downgrades to a warning), the `IO.Process.exit` exit-code difference (known worker `DataCloneError` limitation), and intentional divergences explicitly registered with verified boundaries in [DIVERGENCES.en.md](DIVERGENCES.en.md) (such as `DIV-001`) are allowed.
 - **Red line**: any unregistered behavioral difference, false acceptance of a negative case (`status=0`), ABI breakage of C public/cross-module symbols, rejection by the dual independent checkers, or stack overflow (`Maximum call stack size exceeded`) must fail immediately.
-- **Deep non-tail recursion guard**: `rec_non_tail_5k`, `rec_non_tail_spine_5k`, and `rec_mutual_5k` cover 5,000-level non-tail recursion, structural folding, and mutual tail calls; they require zero stack overflow in a Chromium Worker and line-by-line identical output with the official native CLI.
+- **Deep non-tail recursion guard**: `rec_non_tail_12k`, `rec_non_tail_spine_12k`, and `rec_mutual_5k` cover 12,000-level non-tail recursion / structural folding and 5,000-level mutual tail calls (12,000 exceeds the old ~7,974-frame Worker overflow boundary); they require zero stack overflow in a Chromium Worker and line-by-line identical output with the official native CLI.
 
 ## Current browser-side key mechanisms and open items
 
