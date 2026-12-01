@@ -1001,9 +1001,9 @@ private:
                         m_constant_cache.insert({ f.m_fn, constant_cache_entry { f.m_cache_is_scalar, r } });
                     }
                     bool is_root = fi == base;
-                    bool has_result_slot = f.m_has_result_slot;
+                    lean_assert(is_root || f.m_has_result_slot);
                     size_t result_slot = f.m_result_slot;
-                    type result_type = f.m_result_type;
+                    DEBUG_CODE(type result_type = f.m_result_type;)
                     m_arg_stack.resize(f.m_arg_bp);
                     m_jp_stack.resize(f.m_jp_bp);
                     m_call_stack.pop_back();
@@ -1017,7 +1017,6 @@ private:
                     if (is_root) {
                         result = r;
                     } else {
-                        lean_assert(has_result_slot);
                         var_slot(get_frame(), result_slot, m_arg_stack) = r;
                     }
                     break;
