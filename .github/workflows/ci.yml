@@ -4,7 +4,7 @@ run-name: CI · ${{ github.ref_name }} · ${{ github.event_name }}
 on:
   pull_request:
   push:
-    branches: [wasm64-v4.36.0]
+    branches: [wasm64-v4.36.0, exp/mathlib-tactic-sizing]
   workflow_dispatch:
 
 permissions:
@@ -80,7 +80,7 @@ jobs:
   # 实验分支的 spike-mathlib-tactic-sizing.yml 无法直接注册，故由本 job 复用同一脚本。
   mathlib-tactic-sizing:
     name: Mathlib 战术体积摸底（实验分支手动）
-    if: github.event_name == 'workflow_dispatch' && github.ref_name == 'exp/mathlib-tactic-sizing'
+    if: github.ref_name == 'exp/mathlib-tactic-sizing' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push')
     runs-on: ubuntu-latest
     timeout-minutes: 360
     defaults:
