@@ -831,7 +831,37 @@ private:
         Frames above `base` were pushed by this invocation; frames below it belong to an
         enclosing interpreter entry (e.g. a native C++ function calling back into `#eval`). */
     value run(size_t base) {
+        struct unwind_guard {
+            interpreter & m_interp;
+            size_t m_base;
+            size_t m_arg_bp;
+            size_t m_jp_bp;
+            size_t m_pending_ops_bp;
+            size_t m_pending_segments_bp;
+            bool m_active;
+            ~unwind_guard() {
+                if (!m_active) return;
+                // Restore interpreter stacks on exception unwind without replaying deferred
+                // `Dec` ops (matches original `eval_body` exception unwind semantics).
+                m_interp.m_pending_ops.resize(m_pending_ops_bp);
+                m_interp.m_pending_segments.resize(m_pending_segments_bp);
+                m_interp.m_arg_stack.resize(m_arg_bp);
+                m_interp.m_jp_stack.resize(m_jp_bp);
+                m_interp.m_call_stack.resize(m_base);
+            }
+        };
         value result { box(0) };
+        if (m_call_stack.size() <= base) return result;
+        eval_frame const & root = m_call_stack[base];
+        unwind_guard guard {
+            *this,
+            base,
+            root.m_arg_bp,
+            root.m_jp_bp,
+            root.m_pending_ops_bp,
+            root.m_pending_segments_bp,
+            true
+        };
         while (m_call_stack.size() > base) {
             size_t fi = m_call_stack.size() - 1;
             eval_frame & f = m_call_stack[fi];
@@ -1034,6 +1064,7 @@ private:
                     throw exception("unreachable code");
             }
         }
+        guard.m_active = false;
         return result;
     }
 
@@ -1069,7 +1100,12 @@ private:
                 break;
             }
             nat const & n = is_inc ? fn_body_inc_val(*cur) : fn_body_dec_val(*cur);
-            m_pending_ops.push_back(pending_ref_op { var(v).m_obj, n.get_small_value(), is_inc });
+            object * obj = var(v).m_obj;
+            // Tagged scalars (`is_scalar`) make `inc`/`dec` a no-op; skipping them keeps
+            // mutual tail recursion on small `Nat`/`Bool` strictly O(1) in heap frames/ops.
+            if (!is_scalar(obj)) {
+                m_pending_ops.push_back(pending_ref_op { obj, n.get_small_value(), is_inc });
+            }
             cur = is_inc ? &fn_body_inc_cont(*cur) : &fn_body_dec_cont(*cur);
         }
         if (!matched) {
