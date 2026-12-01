@@ -142,7 +142,9 @@ describe('measureMathlibTactics', () => {
     >;
     expect(deps['Mathlib.Tactic.Ring']?.imports).toEqual(['Mathlib.Data.Real.Basic']);
     expect(deps['Mathlib.Tactic.Ring']?.bytes).toBe(165);
-    expect(readFileSync(join(out, 'summary.md'), 'utf8')).toContain('6 大核心战术并集');
+    const summary = readFileSync(join(out, 'summary.md'), 'utf8');
+    expect(summary).toContain('6 大核心战术并集');
+    expect(summary).toContain('| Mathlib.Data.Real.Basic（对照） |');
   });
 
   it('基线索引 SHA 与配置不一致时失败', () => {

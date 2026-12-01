@@ -72,7 +72,7 @@ export const CORE_TARGETS: readonly TargetDefinition[] = [
 
 export const REFERENCE_TARGET: TargetDefinition = {
   id: 'real-basic',
-  label: 'Mathlib.Data.Real.Basic（对照）',
+  label: 'Mathlib.Data.Real.Basic',
   roots: ['Mathlib.Data.Real.Basic'],
   reference: true,
 };
