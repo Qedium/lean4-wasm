@@ -515,6 +515,8 @@ jobs:
         run: |
           source emsdk/emsdk_env.sh
           bash scripts/link-wasm64-lsp.sh "$GITHUB_WORKSPACE/wasm-foundry"
+          # Issue #12 / B6：线程池必须与 wasm32 线上一致降到 16，避免每个 Lean 进程预占 48 个 Worker。
+          grep -q 'pthreadPoolSize = 16' work/dist/lean-lsp.mjs
 
       - name: 适配 glue（lspStdin / fd0 环形缓冲 / 线程回收 / 内存扩容通知）
         run: |
@@ -815,6 +817,8 @@ jobs:
         run: |
           source emsdk/emsdk_env.sh
           bash scripts/link-wasm64-lsp.sh "$GITHUB_WORKSPACE/wasm-foundry"
+          # Issue #12 / B6：线程池必须与 wasm32 线上一致降到 16，避免每个 Lean 进程预占 48 个 Worker。
+          grep -q 'pthreadPoolSize = 16' work/dist/lean-lsp.mjs
 
       - name: 适配 glue（lspStdin / fd0 环形缓冲 / 线程回收 / 内存扩容通知）
         run: |
