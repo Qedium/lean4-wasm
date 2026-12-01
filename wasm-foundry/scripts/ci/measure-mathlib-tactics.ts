@@ -4,7 +4,7 @@
 // 仅用于手动 workflow（spike-mathlib-tactic-sizing.yml）；不打包、不上传任何发布资产。
 // 统计保留 .olean / .olean.server / .olean.private / .ir / .ir.sig / .ilean，不做 private 剔除。
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, relative, sep } from 'node:path';
 import { constants as zlibConstants, gzipSync, zstdCompressSync } from 'node:zlib';
 import {
@@ -51,6 +51,8 @@ export interface TargetDefinition {
   readonly id: string;
   readonly label: string;
   readonly roots: readonly string[];
+  /** 存在才纳入；缺失时只记警告，不阻断测量。 */
+  readonly optionalRoots?: readonly string[];
   readonly reference?: boolean;
 }
 
@@ -63,7 +65,8 @@ export const CORE_TARGETS: readonly TargetDefinition[] = [
   {
     id: 'aesop',
     label: 'Aesop + Mathlib.Tactic.Aesop',
-    roots: ['Aesop', 'Mathlib.Tactic.Aesop'],
+    roots: ['Aesop'],
+    optionalRoots: ['Mathlib.Tactic.Aesop'],
   },
 ];
 
@@ -180,7 +183,7 @@ export const indexArtifacts = (mathlibProject: string): Map<string, ArtifactFile
       const rel = relative(libDir, file).split(sep).join('/');
       const parsed = artifactModuleName(rel);
       if (!parsed) return;
-      const bytes = readFileSync(file).byteLength;
+      const bytes = statSync(file).size;
       const list = byModule.get(parsed.module) ?? [];
       list.push({ suffix: parsed.suffix, path: file, bytes });
       byModule.set(parsed.module, list);
@@ -414,6 +417,20 @@ const measureTarget = (
   };
 };
 
+const resolveTarget = (
+  definition: TargetDefinition,
+  modules: ReadonlyMap<string, ModuleRecord>,
+): TargetDefinition => {
+  const required = definition.roots.filter(
+    (root) => modules.has(root) || CORE_ROOTS.has(root.split('.')[0] ?? root),
+  );
+  if (required.length === 0) {
+    throw new CliError(`目标 ${definition.id} 的模块不存在: ${definition.roots.join(', ')}`);
+  }
+  const optional = (definition.optionalRoots ?? []).filter((root) => modules.has(root));
+  return { ...definition, roots: [...required, ...optional] };
+};
+
 const buildTargets = (modules: ReadonlyMap<string, ModuleRecord>): TargetDefinition[] => {
   const targets: TargetDefinition[] = [...CORE_TARGETS];
   const nlinarith = NLINARITH_CANDIDATES.find((name) => modules.has(name));
@@ -522,8 +539,9 @@ export const measureMathlibTactics = (options: MeasureOptions): MeasureResult =>
   const baseline = loadBaseline(options.baselineIndexPath, options.baselineConfigPath);
   const modules = buildModuleRecords(mathlibRoot, mathlibProject);
   if (modules.size === 0) throw new CliError(`没有索引到任何 Mathlib 源文件: ${mathlibRoot}`);
-  const targets =
+  const rawTargets =
     options.targets && options.targets.length > 0 ? options.targets : buildTargets(modules);
+  const targets = rawTargets.map((target) => resolveTarget(target, modules));
   const measured = targets.map((target) =>
     measureTarget(target, modules, baseline, level, chunkBytes),
   );
@@ -563,6 +581,12 @@ export const measureMathlibTactics = (options: MeasureOptions): MeasureResult =>
       ? 'nlinarith 没有独立模块，包含在 Mathlib.Tactic.Linarith 中。'
       : `nlinarith 独立模块：${nlinarith}。`,
   );
+  const missingOptional = CORE_TARGETS.flatMap((target) =>
+    (target.optionalRoots ?? []).filter((root) => !modules.has(root)),
+  );
+  if (missingOptional.length > 0) {
+    notes.push(`可选模块不存在，已跳过：${[...new Set(missingOptional)].join(', ')}。`);
+  }
   notes.push('基线模块取自已发布 lean-mathlib-64.index.json，不包含 Init/Std/Lean/Lake。');
   notes.push(`zstd 实测：level=${level}，${MiB(chunkBytes)} MiB 分片。`);
 

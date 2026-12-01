@@ -157,6 +157,25 @@ describe('measureMathlibTactics', () => {
     expect(() => loadBaseline(index, bad)).toThrow(/SHA-256/);
   });
 
+  it('可选目标模块缺失时跳过并记录说明', () => {
+    const { root, index, config } = buildFixture();
+    rmSync(join(root, 'mathlib4/Mathlib/Tactic/Aesop.lean'));
+    rmSync(join(root, 'mathlib4/.lake/build/lib/lean/Mathlib/Tactic/Aesop.olean'));
+    const result = measureMathlibTactics({
+      mathlibRoot: root,
+      mathlibProject: join(root, 'mathlib4'),
+      baselineIndexPath: index,
+      baselineConfigPath: config,
+      outDir: join(root, 'out'),
+      zstdLevel: 1,
+      chunkBytes: 64,
+    });
+    const aesop = result.targets.find((target) => target.id === 'aesop');
+    expect(aesop?.roots).toEqual(['Aesop']);
+    expect(aesop?.totalModules).toBe(2);
+    expect(result.notes.some((note) => note.includes('Mathlib.Tactic.Aesop'))).toBe(true);
+  });
+
   it('新增模块缺少编译产物时失败并指出模块名', () => {
     const { root, index, config } = buildFixture();
     rmSync(join(root, 'mathlib4/.lake/build/lib/lean/Mathlib/Tactic/NormNum.olean'));
