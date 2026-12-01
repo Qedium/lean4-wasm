@@ -393,6 +393,11 @@ static constexpr size_t c_max_eval_frames = 1u << 20;
 // number so an unbounded mutual-tail-recursion loop fails with a clear error instead of
 // growing linear memory forever.
 static constexpr size_t c_max_pending_ref_ops = 1u << 20;
+// Frame metadata is capped above, but a single declaration may reserve many variable / join
+// point slots. Cap their totals as well so one oversized frame cannot grow linear memory
+// without bound.
+static constexpr size_t c_max_arg_stack_slots = 1u << 24;
+static constexpr size_t c_max_jp_stack_slots = 1u << 20;
 
 class interpreter {
     // stack of IR variable slots
@@ -400,11 +405,15 @@ class interpreter {
     // stack of join points
     std::vector<fn_body const *> m_jp_stack;
 
-    /** \brief A reference-count operation deferred by tail-call frame reuse. */
+    /** \brief A reference-count operation deferred by tail-call frame reuse.
+        The queue owns a reference to `m_obj` (via `object_ref`) so the object stays alive until
+        the op is replayed, even though the caller's slots have been reused by the tail callee;
+        the net ref-count effect at replay time is unchanged: the hold is released when the
+        entry is destroyed. */
     struct pending_ref_op {
-        object * m_obj;
-        size_t   m_count;
-        bool     m_inc;
+        object_ref m_obj;
+        size_t     m_count = 0;
+        bool       m_inc = false;
     };
 
     /** \brief Explicit heap frame replacing one C++ recursion level of the old evaluator.
@@ -863,9 +872,10 @@ private:
             true
         };
         while (m_call_stack.size() > base) {
+            // Only ever address frames by index: `eval_expr`/`try_tail_reuse` may grow
+            // `m_call_stack`, which would dangle any `eval_frame&` held across them.
             size_t fi = m_call_stack.size() - 1;
-            eval_frame & f = m_call_stack[fi];
-            fn_body const & b = *f.m_b;
+            fn_body const & b = *m_call_stack[fi].m_b;
             DEBUG_CODE(lean_trace(*g_interpreter_step,
                                   tout() << std::string(m_call_stack.size(), ' ') << format_fn_body_head(b) << "\n";);)
             switch (fn_body_tag(b)) {
@@ -874,9 +884,10 @@ private:
                     fn_body const & cont = fn_body_vdecl_cont(b);
                     var_id const & vdecl_var = fn_body_vdecl_var(b);
                     // self tail recursion: copy argument values to parameter slots and restart
-                    if (expr_tag(e) == expr_kind::FAp && expr_fap_fun(e) == f.m_fn &&
+                    if (expr_tag(e) == expr_kind::FAp && expr_fap_fun(e) == m_call_stack[fi].m_fn &&
                         fn_body_tag(cont) == fn_body_kind::Ret && !arg_is_irrelevant(fn_body_ret_arg(cont)) &&
                         arg_var_id(fn_body_ret_arg(cont)) == vdecl_var) {
+                        eval_frame & f = m_call_stack[fi];
                         array_ref<arg> const & args = expr_fap_args(e);
                         // argument and parameter slots may overlap, so first copy arguments to end of stack
                         size_t old_size = m_arg_stack.size();
@@ -893,11 +904,11 @@ private:
                         break;
                     }
                     // general tail call: reuse this frame in place and defer any ref-count ops
-                    if (try_tail_reuse(e, cont, vdecl_var.get_small_value(), f)) {
+                    if (try_tail_reuse(e, cont, vdecl_var.get_small_value(), fi)) {
                         break;
                     }
                     // ordinary evaluation; may push a callee frame
-                    f.m_b = &cont;
+                    m_call_stack[fi].m_b = &cont;
                     value v;
                     bool have_value = eval_expr(e, fn_body_vdecl_type(b), vdecl_var.get_small_value(), v);
                     if (have_value) {
@@ -913,29 +924,29 @@ private:
                     break;
                 }
                 case fn_body_kind::JDecl: { // join-point declaration; store in stack slot just like variables
-                    get_jp(fn_body_jdecl_id(b)) = f.m_b;
-                    f.m_b = &fn_body_jdecl_cont(b);
+                    get_jp(fn_body_jdecl_id(b)) = m_call_stack[fi].m_b;
+                    m_call_stack[fi].m_b = &fn_body_jdecl_cont(b);
                     break;
                 }
                 case fn_body_kind::Set: { // set boxed field of unique reference
                     object * o = var(fn_body_set_var(b)).m_obj;
                     lean_assert(is_exclusive(o));
                     cnstr_set(o, fn_body_set_idx(b).get_small_value(), eval_arg(fn_body_set_arg(b)).m_obj);
-                    f.m_b = &fn_body_set_cont(b);
+                    m_call_stack[fi].m_b = &fn_body_set_cont(b);
                     break;
                 }
                 case fn_body_kind::SetTag: { // set constructor tag of unique reference
                     object * o = var(fn_body_set_tag_var(b)).m_obj;
                     lean_assert(is_exclusive(o));
                     cnstr_set_tag(o, fn_body_set_tag_cidx(b).get_small_value());
-                    f.m_b = &fn_body_set_tag_cont(b);
+                    m_call_stack[fi].m_b = &fn_body_set_tag_cont(b);
                     break;
                 }
                 case fn_body_kind::USet: { // set USize field of unique reference
                     object * o = var(fn_body_uset_target(b)).m_obj;
                     lean_assert(is_exclusive(o));
                     cnstr_set_usize(o, fn_body_uset_idx(b).get_small_value(), var(fn_body_uset_source(b)).m_num);
-                    f.m_b = &fn_body_uset_cont(b);
+                    m_call_stack[fi].m_b = &fn_body_uset_cont(b);
                     break;
                 }
                 case fn_body_kind::SSet: { // set other unboxed field of unique reference
@@ -961,24 +972,24 @@ private:
                         case type::Union:
                             throw exception(sstream() << "invalid instruction");
                     }
-                    f.m_b = &fn_body_sset_cont(b);
+                    m_call_stack[fi].m_b = &fn_body_sset_cont(b);
                     break;
                 }
                 case fn_body_kind::Inc: // increment reference counter
                     inc(var(fn_body_inc_var(b)).m_obj, fn_body_inc_val(b).get_small_value());
-                    f.m_b = &fn_body_inc_cont(b);
+                    m_call_stack[fi].m_b = &fn_body_inc_cont(b);
                     break;
                 case fn_body_kind::Dec: { // decrement reference counter
                     size_t n = fn_body_dec_val(b).get_small_value();
                     for (size_t i = 0; i < n; i++) {
                         dec(var(fn_body_dec_var(b)).m_obj);
                     }
-                    f.m_b = &fn_body_dec_cont(b);
+                    m_call_stack[fi].m_b = &fn_body_dec_cont(b);
                     break;
                 }
                 case fn_body_kind::Del: // delete object of unique reference
                     lean_del_object(var(fn_body_del_var(b)).m_obj);
-                    f.m_b = &fn_body_del_cont(b);
+                    m_call_stack[fi].m_b = &fn_body_del_cont(b);
                     break;
                 case fn_body_kind::Case: { // branch according to constructor tag
                     array_ref<alt_core> const & alts = fn_body_case_alts(b);
@@ -993,12 +1004,12 @@ private:
                         switch (alt_core_tag(a)) {
                             case alt_core_kind::Ctor:
                                 if (tag == ctor_info_tag(alt_core_ctor_info(a)).get_small_value()) {
-                                    f.m_b = &alt_core_ctor_cont(a);
+                                    m_call_stack[fi].m_b = &alt_core_ctor_cont(a);
                                     goto done;
                                 }
                                 break;
                             case alt_core_kind::Default:
-                                f.m_b = &alt_core_default_cont(a);
+                                m_call_stack[fi].m_b = &alt_core_default_cont(a);
                                 goto done;
                         }
                     }
@@ -1007,9 +1018,21 @@ private:
                 }
                 case fn_body_kind::Ret: {
                     value r = eval_arg(fn_body_ret_arg(b));
+                    // Capture frame bookkeeping before replaying ref ops: `inc`/`dec` run
+                    // arbitrary object destructors and must not observe a live frame reference.
+                    size_t segments_bp = m_call_stack[fi].m_pending_segments_bp;
+                    size_t ops_bp = m_call_stack[fi].m_pending_ops_bp;
+                    bool cache_result = m_call_stack[fi].m_cache_result;
+                    bool cache_is_scalar = m_call_stack[fi].m_cache_is_scalar;
+                    name cached_fn = cache_result ? m_call_stack[fi].m_fn : name();
+                    bool has_result_slot = m_call_stack[fi].m_has_result_slot;
+                    size_t result_slot = m_call_stack[fi].m_result_slot;
+                    size_t arg_bp = m_call_stack[fi].m_arg_bp;
+                    size_t jp_bp = m_call_stack[fi].m_jp_bp;
+                    DEBUG_CODE(type result_type = m_call_stack[fi].m_result_type;)
                     // Deferred tail-call ref ops run before the result is delivered, replaying
                     // the original nested call order: innermost segment first, each in order.
-                    for (size_t s = m_pending_segments.size(); s > f.m_pending_segments_bp; ) {
+                    for (size_t s = m_pending_segments.size(); s > segments_bp; ) {
                         --s;
                         size_t start = m_pending_segments[s];
                         size_t end = (s + 1 < m_pending_segments.size()) ? m_pending_segments[s + 1]
@@ -1017,25 +1040,24 @@ private:
                         for (size_t i = start; i < end; i++) {
                             pending_ref_op const & op = m_pending_ops[i];
                             if (op.m_inc) {
-                                inc(op.m_obj, op.m_count);
+                                inc(op.m_obj.raw(), op.m_count);
                             } else {
                                 for (size_t k = 0; k < op.m_count; k++) {
-                                    dec(op.m_obj);
+                                    dec(op.m_obj.raw());
                                 }
                             }
                         }
                     }
-                    m_pending_ops.resize(f.m_pending_ops_bp);
-                    m_pending_segments.resize(f.m_pending_segments_bp);
-                    if (f.m_cache_result) {
-                        m_constant_cache.insert({ f.m_fn, constant_cache_entry { f.m_cache_is_scalar, r } });
+                    // Shrinking destroys the pending entries, releasing their ownership holds.
+                    m_pending_ops.resize(ops_bp);
+                    m_pending_segments.resize(segments_bp);
+                    if (cache_result) {
+                        m_constant_cache.insert({ cached_fn, constant_cache_entry { cache_is_scalar, r } });
                     }
                     bool is_root = fi == base;
-                    lean_assert(is_root || f.m_has_result_slot);
-                    size_t result_slot = f.m_result_slot;
-                    DEBUG_CODE(type result_type = f.m_result_type;)
-                    m_arg_stack.resize(f.m_arg_bp);
-                    m_jp_stack.resize(f.m_jp_bp);
+                    lean_assert(is_root || has_result_slot);
+                    m_arg_stack.resize(arg_bp);
+                    m_jp_stack.resize(jp_bp);
                     m_call_stack.pop_back();
                     DEBUG_CODE({
                         lean_trace(*g_interpreter_call,
@@ -1057,7 +1079,7 @@ private:
                     for (size_t i = 0; i < fn_body_jdecl_params(jp).size(); i++) {
                         var(param_var(fn_body_jdecl_params(jp)[i])) = eval_arg(fn_body_jmp_args(b)[i]);
                     }
-                    f.m_b = &fn_body_jdecl_body(jp);
+                    m_call_stack[fi].m_b = &fn_body_jdecl_body(jp);
                     break;
                 }
                 case fn_body_kind::Unreachable:
@@ -1068,13 +1090,13 @@ private:
         return result;
     }
 
-    /** \brief Try to reuse `f` in place for a tail call `e`.
+    /** \brief Try to reuse the frame at index `fi` in place for a tail call `e`.
         Matches a saturated `FAp` to interpreted code whose continuation is a linear chain of
         pure `Inc`/`Dec` nodes ending in `ret <result_var>`. The ref-count ops are deferred into
         a pending segment so the caller's argument slots can be overwritten safely. */
-    bool try_tail_reuse(expr const & e, fn_body const & cont, size_t result_var, eval_frame & f) {
+    bool try_tail_reuse(expr const & e, fn_body const & cont, size_t result_var, size_t fi) {
         // Cached constants must keep `m_fn` for their cache key; do not reuse their entry frame.
-        if (f.m_cache_result) return false;
+        if (m_call_stack[fi].m_cache_result) return false;
         if (expr_tag(e) != expr_kind::FAp) return false;
         array_ref<arg> const & args = expr_fap_args(e);
         if (args.size() == 0) return false;
@@ -1104,7 +1126,8 @@ private:
             // Tagged scalars (`is_scalar`) make `inc`/`dec` a no-op; skipping them keeps
             // mutual tail recursion on small `Nat`/`Bool` strictly O(1) in heap frames/ops.
             if (!is_scalar(obj)) {
-                m_pending_ops.push_back(pending_ref_op { obj, n.get_small_value(), is_inc });
+                // Take an owning reference until the deferred op is replayed.
+                m_pending_ops.push_back(pending_ref_op { object_ref(obj, true), n.get_small_value(), is_inc });
             }
             cur = is_inc ? &fn_body_inc_cont(*cur) : &fn_body_dec_cont(*cur);
         }
@@ -1130,6 +1153,18 @@ private:
                                       << c_max_pending_ref_ops << ") exceeded; tail recursion is too long");
         }
 
+        // The frame may be overwritten by the tail callee, so capture its bases by value.
+        size_t arg_bp = m_call_stack[fi].m_arg_bp;
+        size_t jp_bp = m_call_stack[fi].m_jp_bp;
+        size_t new_arg_size = arg_bp + decl_max_var(d).get_small_value();
+        size_t new_jp_size = jp_bp + decl_max_jp(d).get_small_value();
+        if (new_arg_size > c_max_arg_stack_slots || new_jp_size > c_max_jp_stack_slots) {
+            m_pending_ops.resize(ops_mark);
+            throw exception(sstream() << "interpreter: explicit stack slot limit exceeded (variables "
+                                      << new_arg_size << "/" << c_max_arg_stack_slots << ", join points "
+                                      << new_jp_size << "/" << c_max_jp_stack_slots << ")");
+        }
+
         bool has_ops = m_pending_ops.size() > ops_mark;
         // Arguments and pending objects are captured from the caller's still-live slots, so the
         // parameter slots may be overwritten afterwards.
@@ -1138,13 +1173,14 @@ private:
             m_arg_stack.push_back(eval_arg(a));
         }
         for (size_t i = 0; i < args.size(); i++) {
-            m_arg_stack[f.m_arg_bp + i] = m_arg_stack[old_size + i];
+            m_arg_stack[arg_bp + i] = m_arg_stack[old_size + i];
         }
-        m_arg_stack.resize(f.m_arg_bp + decl_max_var(d).get_small_value());
-        m_jp_stack.resize(f.m_jp_bp + decl_max_jp(d).get_small_value());
+        m_arg_stack.resize(new_arg_size);
+        m_jp_stack.resize(new_jp_size);
         if (has_ops) {
             m_pending_segments.push_back(ops_mark);
         }
+        eval_frame & f = m_call_stack[fi];
         f.m_fn = decl_fun_id(d);
         f.m_entry = &decl_fun_body(d);
         f.m_b = f.m_entry;
@@ -1163,6 +1199,10 @@ private:
     /** \brief Push a metadata-only frame; used while calling native code so stack traces and
         debug output still see the native callee, without an IR execution cursor. */
     void push_meta_frame(decl const & d, size_t arg_bp) {
+        if (m_call_stack.size() >= c_max_eval_frames) {
+            throw exception(sstream() << "interpreter: evaluation frame stack limit (" << c_max_eval_frames
+                                      << ") exceeded; non-tail recursion is too deep");
+        }
         DEBUG_CODE({
             lean_trace(*g_interpreter_call,
                        tout() << std::string(m_call_stack.size(), ' ')
@@ -1211,6 +1251,13 @@ private:
             throw exception(sstream() << "interpreter: evaluation frame stack limit (" << c_max_eval_frames
                                       << ") exceeded; non-tail recursion is too deep");
         }
+        size_t new_arg_size = arg_bp + decl_max_var(d).get_small_value();
+        size_t new_jp_size = m_jp_stack.size() + decl_max_jp(d).get_small_value();
+        if (new_arg_size > c_max_arg_stack_slots || new_jp_size > c_max_jp_stack_slots) {
+            throw exception(sstream() << "interpreter: explicit stack slot limit exceeded (variables "
+                                      << new_arg_size << "/" << c_max_arg_stack_slots << ", join points "
+                                      << new_jp_size << "/" << c_max_jp_stack_slots << ")");
+        }
         DEBUG_CODE({
             lean_trace(*g_interpreter_call,
                        tout() << std::string(m_call_stack.size(), ' ')
@@ -1234,8 +1281,8 @@ private:
         f.m_cache_is_scalar = cache_is_scalar;
         f.m_pending_ops_bp = m_pending_ops.size();
         f.m_pending_segments_bp = m_pending_segments.size();
-        m_arg_stack.resize(arg_bp + decl_max_var(d).get_small_value());
-        m_jp_stack.resize(f.m_jp_bp + decl_max_jp(d).get_small_value());
+        m_arg_stack.resize(new_arg_size);
+        m_jp_stack.resize(new_jp_size);
         check_system();
     }
 
