@@ -29,5 +29,6 @@ pnpm run verify:narrative
 pnpm run test:coverage
 ```
 
+- **云端沙箱内存边界（轻活 vs 重活）**：以上 `pnpm run ...` 均为适合约 **3.8 GB RAM** 云端沙箱的**轻活**。**重活**（对 100+ MiB `lean*.wasm` 执行 `wasm-opt`、全量 Emscripten 编译/链接 `lean*.wasm`、全量重编 `Init`/`Std`/`Batteries`/`Mathlib` `.olean`、全量 Clang ASan/UBSan 构建 Lean 内核）严禁在低内存沙箱本地执行，一律 `git push` 交给 GitHub Actions runner（详见仓根 `AGENTS.md`）。
 - 升级与构建 SOP 见 [docs/WASM64-SPIKE.md](docs/WASM64-SPIKE.md) 与 [docs/DECISIONS.md](docs/DECISIONS.md)。
 - 发布资产所需的 GitHub Actions Secrets：`R2_ENDPOINT`、`R2_BUCKET`、`R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`、`MODELSCOPE_TOKEN`（可选 `NPM_TOKEN`）。

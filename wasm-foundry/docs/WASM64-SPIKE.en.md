@@ -44,6 +44,19 @@ pnpm run typecheck
 pnpm run test:coverage
 ```
 
+### Cloud sandbox memory boundary (light vs. heavy work)
+
+Cloud Trae sandboxes typically have only ~**3.8 GB RAM** (`wasm-opt -O3` on a 119 MiB `lean-lsp.wasm` peaks at 6–10 GB and immediately OOM-kills the container); the `PreToolUse` hook in `.trae/hooks.json` blocks these heavy commands automatically:
+
+- **Heavy work (forbidden locally in cloud sandboxes; push to GitHub Actions runners)**:
+  1. Running `wasm-opt` on 100+ MiB `lean*.wasm` binaries;
+  2. Full Emscripten build/link of `lean.wasm` / `lean-lsp.wasm`;
+  3. Full `.olean` rebuilds of `Init` / `Std` / `Batteries` / `Mathlib`;
+  4. Full Clang ASan/UBSan builds of the entire Lean kernel.
+- **Light work (safe to run locally in cloud sandboxes)**:
+  1. The `wasm-foundry/` static checks, manifest/docs/narrative gates, `actionlint`, `shellcheck`, `bash -n`, and unit tests above;
+  2. Lightweight verification on single files or tiny isolated fixtures.
+
 The hard behavioral baseline in Actions is the **5-layer consistency gate + dual independent checkers** composed of [scripts/wasm64-patch-equivalence.ts](../scripts/wasm64-patch-equivalence.ts) and [native-consistency-gate.yml](../../.github/workflows/native-consistency-gate.yml) (full regression of official `tests/elab` + `tests/elab_fail`, fixed-seed `Expr`/WHNF fuzzing, negative error-rejection set, `leanchecker` + `leanexport` / Rust `nanoda_bin` dual-kernel cross-audit, C exported-symbol ABI diff, and the explicit registry in [DIVERGENCES.en.md](DIVERGENCES.en.md); see [DECISIONS.en.md](DECISIONS.en.md#adr-03)).
 
 - **Tolerance boundary**: only the "known exit-time trap" (stderr matches `emscripten_builtin_free` / `lean_dec_ref_cold` and stdout/artifacts are byte-for-byte identical; only a reproducible rerun downgrades to a warning), the `IO.Process.exit` exit-code difference (known worker `DataCloneError` limitation), and intentional divergences explicitly registered with verified boundaries in [DIVERGENCES.en.md](DIVERGENCES.en.md) (such as `DIV-001`) are allowed.
