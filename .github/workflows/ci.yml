@@ -27,41 +27,33 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
-      - name: Actions 工作流静态检查
+      - name: 'Actions 工作流静态检查'
         working-directory: .
         run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
-        with:
-          version: 12.18.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: wasm-foundry/pnpm-lock.yaml
-      - run: pnpm install --frozen-lockfile --prefer-offline
-      - name: 防篡改门禁（Anti-Tamper）
+      - uses: ./.github/actions/setup-foundry
+      - name: '防篡改门禁（Anti-Tamper）'
         if: github.event_name == 'pull_request'
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           PR_LABELS_JSON: ${{ toJSON(github.event.pull_request.labels) }}
         run: node scripts/ci/check-anti-tamper.ts --base "$BASE" --repo "$GITHUB_WORKSPACE"
-      - name: PR 描述防摆设门禁（PR Body）
+      - name: 'PR 描述防摆设门禁（PR Body）'
         if: github.event_name == 'pull_request'
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
         run: node scripts/ci/check-pr-body.ts
-      - name: 代码格式
+      - name: '代码格式'
         run: pnpm run format:check
       - name: ESLint
         run: pnpm run lint
-      - name: TypeScript 类型检查
+      - name: 'TypeScript 类型检查'
         run: pnpm run typecheck
-      - name: 资产清单校验
+      - name: '资产清单校验'
         run: pnpm run verify:manifest
-      - name: 文档双语与链接校验
+      - name: '文档双语与链接校验'
         run: pnpm run verify:docs
-      - name: 叙事与契约不变量（旧组织名 / Issue 分流 / DIV-ID）
+      - name: '叙事与契约不变量（旧组织名 / Issue 分流 / DIV-ID）'
         run: pnpm run verify:narrative
 
   test:
@@ -73,14 +65,6 @@ jobs:
         working-directory: wasm-foundry
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
-        with:
-          version: 12.18.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: wasm-foundry/pnpm-lock.yaml
-      - run: pnpm install --frozen-lockfile --prefer-offline
-      - name: Vitest 覆盖率
+      - uses: ./.github/actions/setup-foundry
+      - name: 'Vitest 覆盖率'
         run: pnpm run test:coverage

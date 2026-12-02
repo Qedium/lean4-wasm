@@ -1,0 +1,45 @@
+name: 'Setup Emscripten SDK'
+description: 'Install apt build dependencies, restore/install Emscripten, and verify emcc'
+inputs:
+  apt-packages:
+    description: 'Space-separated apt packages to install before emsdk'
+    required: false
+    default: 'cmake zstd'
+  cache-key:
+    description: 'actions/cache key for wasm-foundry/emsdk'
+    required: false
+    default: 'wasm64-emsdk-6.0.0-v1'
+  version:
+    description: 'Emscripten SDK version'
+    required: false
+    default: '6.0.0'
+runs:
+  using: 'composite'
+  steps:
+    - name: 'Install build packages'
+      if: inputs.apt-packages != ''
+      shell: bash
+      env:
+        APT_PACKAGES: ${{ inputs.apt-packages }}
+      run: |
+        # shellcheck disable=SC2086 # apt-packages 是空格分隔的包名列表。
+        sudo apt-get update && sudo apt-get install -y $APT_PACKAGES
+    - name: 'Cache Emscripten'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: wasm-foundry/emsdk
+        key: ${{ inputs.cache-key }}
+    - name: 'Install and activate Emscripten'
+      shell: bash
+      working-directory: wasm-foundry
+      env:
+        EMSDK_VER: ${{ inputs.version }}
+      run: |
+        if [ ! -x emsdk/upstream/emscripten/emcc ]; then
+          rm -rf emsdk
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git
+          (cd emsdk && ./emsdk install "$EMSDK_VER" && ./emsdk activate "$EMSDK_VER")
+        fi
+        # shellcheck disable=SC1091
+        source emsdk/emsdk_env.sh
+        emcc --version | head -n 2
