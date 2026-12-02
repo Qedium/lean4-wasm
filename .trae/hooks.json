@@ -1,4 +1,5 @@
 {
+  "version": 1,
   "hooks": {
     "PreToolUse": [
       {
@@ -13,11 +14,11 @@
     ],
     "Stop": [
       {
+        "loop_limit": 20,
         "hooks": [
           {
             "type": "command",
-            "command": "node wasm-foundry/scripts/ci/trae-hook-guard.mjs --event Stop",
-            "loop_limit": 20
+            "command": "node wasm-foundry/scripts/ci/trae-hook-guard.mjs --event Stop"
           }
         ]
       }

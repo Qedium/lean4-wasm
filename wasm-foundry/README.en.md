@@ -29,5 +29,6 @@ pnpm run verify:narrative
 pnpm run test:coverage
 ```
 
+- **Cloud sandbox memory boundary (light vs. heavy work)**: the `pnpm run ...` checks above are **lightweight checks** safe for ~**3.8 GB RAM** cloud sandboxes. **Heavy tasks** (`wasm-opt` on 100+ MiB `lean*.wasm`, full Emscripten build/link of `lean*.wasm`, full `.olean` rebuilds of `Init`/`Std`/`Batteries`/`Mathlib`, or full Clang ASan/UBSan builds of the Lean kernel) must never run locally in low-memory sandboxes; always push and let GitHub Actions runners execute them (see repository root `AGENTS.md`).
 - Upgrade and build SOPs: [docs/WASM64-SPIKE.en.md](docs/WASM64-SPIKE.en.md) and [docs/DECISIONS.en.md](docs/DECISIONS.en.md).
 - GitHub Actions secrets required for publishing assets: `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `MODELSCOPE_TOKEN` (optional `NPM_TOKEN`).

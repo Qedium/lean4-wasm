@@ -30,10 +30,24 @@
    - **强制索引访问帧**：所有帧访问一律按 `size_t` 索引进行，严禁跨 `push_back` / `emplace_back` / 容器扩容持有 `Frame*` 或 `Frame&`。
    - **硬深度与容量上限**：所有显式栈与延迟引用计数队列必须设置硬深度/容量上限（如 `c_max_eval_frames`、`c_max_pending_ref_ops`），越界时受控报错，防止线性内存无界增长。
 7. **门禁防篡改红线（Anti-Tamper）**：普通 PR 严禁擅自修改 `.github/workflows/**`、`AGENTS.md`、`.trae/hooks.json`、`wasm-foundry/vitest.config.ts`、`wasm-foundry/eslint.config.*`、原生/C++/文档校验脚本；确需升级门禁时，PR 必须由维护者打上 `allow-gate-edit` 标签。
+8. **云端沙箱内存红线（轻活 vs 重活）**：云端 Trae 容器通常仅有约 **3.8 GB RAM**，严禁在沙箱本地执行 `wasm-opt` 处理大型 `lean*.wasm`、全量 Emscripten 编译/链接、全量 `.olean` 重编或全量 Clang ASan/UBSan 内核构建；重活一律 `git push` 交给 GitHub Actions runner 执行（详见第 3 节）。
 
 ---
 
-## 3. 实验流程规范（Experiment SOP）
+## 3. 云端沙箱内存边界（轻活 vs 重活）
+
+云端 Trae 沙箱（~3.8 GB RAM）曾因在本地对 119 MiB `lean-lsp.wasm` 运行 `wasm-opt -O3` 直接触发容器 OOM 失联。为避免容器崩死，严格区分以下两类工作：
+
+| 分类 | 典型操作 | 执行策略 |
+| --- | --- | --- |
+| **重活（严禁沙箱本地执行）** | 1. 对 100+ MiB 的 `lean*.wasm` 执行 `wasm-opt`（峰值内存 6–10 GB，必 OOM；`PreToolUse` Hook 已自动拦截）<br>2. 全量 Emscripten 编译/链接 `lean.wasm` / `lean-lsp.wasm`（如 `emcmake`、`emcc`/`em++` 链接完整产物、直接执行 `link-wasm64-release.sh` / `link-wasm64-lsp.sh`）<br>3. 全量重编 `Init` / `Std` / `Batteries` / `Mathlib` `.olean`<br>4. 全量 Clang ASan/UBSan 构建整个 Lean 内核（如 `stage1` / `stage2` 全量构建） | **严禁在 3.8 GB 云端沙箱本地运行**；一律改完源码/脚本后 `git push` 交给 GitHub Actions runner 执行 |
+| **轻活（可在沙箱本地安全执行）** | 1. `wasm-foundry/` 下的 `format:check`、`lint`、`typecheck`、`verify:manifest`、`verify:docs`、`verify:narrative`、`test:coverage`、`actionlint` 等 TypeScript/JS 工具链与单测<br>2. `shellcheck`、`bash -n` 等脚本静态检查<br>3. 仅涉及单文件或极小隔离夹具（如小型 `.lean` / C++ 隔离夹具）的轻量验证 | 可在云端沙箱本地安全运行 |
+
+> **高内存本地工作站例外**：若本机具备充足内存且确需运行重型构建，必须在启动进程时显式设置环境变量 `TRAE_HOOK_ALLOW_HEAVY_LOCAL=1` 以放行 `.trae/hooks.json` 的 `PreToolUse` 拦截（命令行内联 `VAR=1 cmd` 前缀无法绕过）。
+
+---
+
+## 4. 实验流程规范（Experiment SOP）
 
 开展体积摸底、按需分桶、性能优化等探索性工作时，必须遵守以下轻量规范：
 
@@ -50,7 +64,13 @@
 
 ---
 
-## 4. PR 协作与执行边界
+## 5. PR 协作与执行边界
 
 - 从最新 `origin/wasm64-v4.36.0` 拉出 clean 分支，单一主题提交 PR，统一使用 **Squash and merge**，合并后自动删除源分支；**Agent 不得擅自代用户 merge PR**。
+- **PR 描述防摆设规范**：提 PR 前必须如实填写「变更摘要」（说明改了什么、为什么改、影响范围），并按实际执行情况勾选「验证方式」复选框 `[x]`（未执行项保持 `[ ]`，严禁留空、保留模板占位注释或全空复选框；CI 静态门禁 `check:pr-body` 自动拦截）。
+- **唯一进度真相源（严禁根目录 `TODO.md`）**：不再在仓库根目录创建或提交临时 `TODO.md`（`PreToolUse` Hook 自动拦截）。任务拆解与 `- [ ]` 进度看板一律维护在 **GitHub Issue / Discussion**；每个 PR 必须关联 `Part of #<id>` 或 `Closes #<id>`，阶段性推进时通过 `gh pr edit` / `gh issue edit` 实时同步「已完成 `[x]` / 剩余 `[ ]` / 实测验证项」。
 - 交付前必须在 `wasm-foundry/` 实际运行静态检查与测试门禁（`format:check`、`lint`、`typecheck`、`verify:manifest`、`verify:docs`、`verify:narrative`、`test:coverage`）并如实报告结果。
+- **Windows PowerShell 5.1 编码与转义避坑**：
+  1. 严禁用 PowerShell 重定向（`>` / `Out-File` / `Set-Content`）写入含中文或 UTF-8 的文档/脚本（默认 CP936/BOM 极易乱码），一律使用文件编辑工具或 `node` 显式 `utf8` 写入；
+  2. 输出含中文前先切换 UTF-8：`[Console]::OutputEncoding = [System.Text.Encoding]::UTF8`；
+  3. 复杂引号、多行字符串或 JSON 解析（如 `gh api --jq`、JSON 传参）避免硬拼 Bash 风格引号，改用 `ConvertFrom-Json`、单引号 here-string（`@'...'@`）或独立 `.mjs` 脚本执行。

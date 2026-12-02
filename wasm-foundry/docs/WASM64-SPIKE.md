@@ -44,6 +44,19 @@ pnpm run typecheck
 pnpm run test:coverage
 ```
 
+### 云端沙箱内存边界（轻活 vs 重活）
+
+云端 Trae 容器通常仅有约 **3.8 GB RAM**（`wasm-opt -O3` 优化 119 MiB `lean-lsp.wasm` 峰值需要 6–10 GB 内存，会直接触发容器 OOM 失联）；`.trae/hooks.json` 中的 `PreToolUse` Hook 已对高危重型命令做自动拦截：
+
+- **重活（严禁沙箱本地执行，一律 `git push` 交给 GitHub Actions runner）**：
+  1. 对 100+ MiB 的 `lean*.wasm` 执行 `wasm-opt`；
+  2. 全量 Emscripten 编译/链接 `lean.wasm` / `lean-lsp.wasm`；
+  3. 全量重编 `Init` / `Std` / `Batteries` / `Mathlib` `.olean`；
+  4. 全量 Clang ASan/UBSan 构建整个 Lean 内核。
+- **轻活（可在云端沙箱本地安全执行）**：
+  1. 上述 `wasm-foundry/` 静态检查、文档/清单/叙事门禁、`actionlint`、`shellcheck`、`bash -n` 与单元测试；
+  2. 仅涉及单文件或极小隔离夹具的轻量验证。
+
 Actions 中的行为硬基准为 [scripts/wasm64-patch-equivalence.ts](../scripts/wasm64-patch-equivalence.ts) 与 [native-consistency-gate.yml](../../.github/workflows/native-consistency-gate.yml) 组成的 **5 层一致性门禁 + 双独立检验器**（官方 `tests/elab` + `tests/elab_fail` 全量回归、固定种子 `Expr`/WHNF Fuzzing、反向报错拒绝集、`leanchecker` + `leanexport` / Rust `nanoda_bin` 双核交叉审计、C 导出符号表 ABI Diff 与 [DIVERGENCES.md](DIVERGENCES.md) 显式登记簿；详见 [DECISIONS.md](DECISIONS.md#adr-03)）。
 
 ### 增量验证分层（Issue #83 续）
