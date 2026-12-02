@@ -6,7 +6,7 @@
  *   全量 Emscripten 链接、全量 `stage1`/`stage2` 内核构建）；
  * - Stop：按 Trae 官方闲时/忙时规则（UTC+8 北京时间）控制：
  *   1. 忙时（周一至周五 09:00–12:00、14:00–18:00）：直接放行不续跑；
- *   2. 收工暂存窗口（周一至周五 08:30–09:00、13:30–14:00）：不再开新任务；若本地有未提交或未推送改动，阻断并要求提交 + Draft PR + `gh pr edit`/`gh issue edit` 同步进度；
+ *   2. 收工暂存窗口（周一至周五 08:30–09:00、13:30–14:00）：不再开新任务；若本地有未提交或未推送改动，阻断并要求 commit 带 `Check: #<Issue号> <关键词>` 并 push / 挂 Draft PR（无需依赖 `gh` CLI）；
  *   3. 闲时 5 折（工作日 18:00–次日 08:30、12:00–13:30，以及周六、周日全天）：若关联 GitHub PR/Issue 仍有待办 `- [ ]` 或本地门禁未通过则阻断续跑。
  */
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -489,7 +489,7 @@ export const evaluatePreToolUse = (payload, options = {}) => {
       return {
         decision: 'block',
         reason:
-          '[Trae Hook] 禁止在仓库根目录创建或修改临时 TODO.md 污染 Git 历史；请以 GitHub Issue / PR 描述作为唯一进度看板（用 gh pr edit / gh issue edit 更新勾选状态）。',
+          '[Trae Hook] 禁止在仓库根目录创建或修改临时 TODO.md 污染 Git 历史；请以 GitHub Issue / PR 描述作为唯一进度看板（在 commit message 写 `Check: #<Issue号> <关键词>` 自动打勾，`gh` CLI 仅作可选工具）。',
       };
     }
     if (isProtectedPath(target)) {
@@ -593,7 +593,7 @@ export const evaluateStopHook = (trackerBody, options = {}) => {
     if (gitState.dirty || gitState.unpushed) {
       return {
         decision: 'block',
-        reason: `即将进入 ${window.nextPeak} 高峰时段（${window.label}），请立刻执行 \`git commit\`、\`git push\`，创建/更新 Draft PR，并用 \`gh pr edit\` / \`gh issue edit\` 在 GitHub 同步当前已完成 \`[x]\` 与剩余 \`[ ]\` 进度（禁止提交本地 TODO.md），然后结束。`,
+        reason: `即将进入 ${window.nextPeak} 高峰时段（${window.label}），请立刻在 commit message 中附带 \`Check: #<Issue号> <关键词>\` 执行 \`git commit\`、\`git push\`（如方便可挂 Draft PR；无需强制依赖 \`gh\` CLI，Actions 会自动勾选 Issue 进度），禁止提交本地 TODO.md，然后结束。`,
       };
     }
     return { decision: 'allow' };
@@ -603,7 +603,7 @@ export const evaluateStopHook = (trackerBody, options = {}) => {
   if (pending.length > 0) {
     return {
       decision: 'block',
-      reason: `${options.source || '关联 GitHub Issue/PR'} 仍有 ${pending.length} 项待办未完成（下一项：「${pending[0]}」），请继续完成、跑通验证并用 \`gh pr edit\` / \`gh issue edit\` 更新勾选 \`[x]\` 后再结束。`,
+      reason: `${options.source || '关联 GitHub Issue/PR'} 仍有 ${pending.length} 项待办未完成（下一项：「${pending[0]}」），请继续完成、跑通验证，并在 commit message 写入 \`Check: #<Issue号> <关键词>\` 后 push（Actions 自动勾选 \`[x]\`，\`gh\` CLI 可选），然后再结束。`,
     };
   }
 

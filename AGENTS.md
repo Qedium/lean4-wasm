@@ -68,7 +68,7 @@
 
 - 从最新 `origin/wasm64-v4.36.0` 拉出 clean 分支，单一主题提交 PR，统一使用 **Squash and merge**，合并后自动删除源分支；**Agent 不得擅自代用户 merge PR**。
 - **PR 描述防摆设规范**：提 PR 前必须如实填写「变更摘要」（说明改了什么、为什么改、影响范围），并按实际执行情况勾选「验证方式」复选框 `[x]`（未执行项保持 `[ ]`，严禁留空、保留模板占位注释或全空复选框；CI 静态门禁 `check:pr-body` 自动拦截）。
-- **唯一进度真相源（严禁根目录 `TODO.md`）**：不再在仓库根目录创建或提交临时 `TODO.md`（`PreToolUse` Hook 自动拦截）。任务拆解与 `- [ ]` 进度看板一律维护在 **GitHub Issue / Discussion**；每个 PR 必须关联 `Part of #<id>` 或 `Closes #<id>`，阶段性推进时通过 `gh pr edit` / `gh issue edit` 实时同步「已完成 `[x]` / 剩余 `[ ]` / 实测验证项」。
+- **唯一进度真相源（严禁根目录 `TODO.md`）**：不再在仓库根目录创建或提交临时 `TODO.md`（`PreToolUse` Hook 自动拦截）。任务拆解与 `- [ ]` 进度看板一律维护在 **GitHub Issue / Discussion**；每个 PR 必须关联 `Part of #<id>` 或 `Closes #<id>`。阶段性推进时，**直接在 commit message 写入 `Check: #<Issue号> <关键词1>, <关键词2>`（或 `Done: <关键词>` 配合 `Refs: #<Issue号>`）**，push 后由 `.github/workflows/sync-issue-checklist.yml` 自动把对应 `- [ ]` 勾选为 `- [x]` 并附 commit 短 SHA（无需依赖 `gh` CLI；PR 描述仍正常勾选 `[x]`）。
 - 交付前必须在 `wasm-foundry/` 实际运行静态检查与测试门禁（`format:check`、`lint`、`typecheck`、`verify:manifest`、`verify:docs`、`verify:narrative`、`test:coverage`）并如实报告结果。
 - **Windows PowerShell 5.1 编码与转义避坑**：
   1. 严禁用 PowerShell 重定向（`>` / `Out-File` / `Set-Content`）写入含中文或 UTF-8 的文档/脚本（默认 CP936/BOM 极易乱码），一律使用文件编辑工具或 `node` 显式 `utf8` 写入；

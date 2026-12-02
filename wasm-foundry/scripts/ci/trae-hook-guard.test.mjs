@@ -146,7 +146,7 @@ describe('lean4-wasm Trae 无人值守监工 Hook', () => {
     expect(getTraeScheduleWindow(new Date('2026-12-06T16:00:00+08:00')).mode).toBe('off_peak'); // 周日全天
   });
 
-  it('忙时直接放行；收工暂存窗口要求 Draft PR + gh sync；闲时监督 Issue/PR 进度与本地门禁', () => {
+  it('忙时直接放行；收工暂存窗口要求 commit Check 指令 + push；闲时监督 Issue/PR 进度与本地门禁', () => {
     // 忙时（即使有未勾待办与未过门禁也不续跑）
     process.env.TRAE_HOOK_NOW = '2026-12-01T10:00:00+08:00';
     expect(
@@ -166,7 +166,7 @@ describe('lean4-wasm Trae 无人值守监工 Hook', () => {
     expect(wrapBlock.decision).toBe('block');
     expect(wrapBlock.reason).toContain('09:00');
     expect(wrapBlock.reason).toContain('Draft PR');
-    expect(wrapBlock.reason).toContain('gh pr edit');
+    expect(wrapBlock.reason).toContain('Check: #');
     expect(
       evaluateStopHook('- [ ] Next task\n', {
         gitState: { dirty: false, unpushed: false },
