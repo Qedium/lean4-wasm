@@ -22,6 +22,7 @@
     "plan:verification": "node scripts/ci/plan-verification.ts",
     "check:anti-tamper": "node scripts/ci/check-anti-tamper.ts",
     "check:pr-body": "node scripts/ci/check-pr-body.ts",
+    "sync:issue-checklist": "node scripts/ci/sync-issue-checklist.ts",
     "verify:cpp-sanitizer": "node scripts/ci/run-cpp-sanitizer-gate.ts",
     "check:abi": "node scripts/ci/check-abi-diff.ts",
     "verify:dual-checkers": "node scripts/ci/verify-dual-checkers.ts",

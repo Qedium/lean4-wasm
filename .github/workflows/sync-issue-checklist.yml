@@ -1,0 +1,31 @@
+name: Sync Issue Checklist
+
+on:
+  push:
+    branches-ignore:
+      - gh-pages
+
+concurrency:
+  group: sync-issue-checklist-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  sync:
+    name: 'Sync Issue Checklist'
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '24'
+      - name: 'Parse Commit Check Directives'
+        working-directory: wasm-foundry
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/ci/sync-issue-checklist.ts
