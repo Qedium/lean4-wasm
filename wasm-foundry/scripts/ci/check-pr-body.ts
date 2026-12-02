@@ -21,7 +21,20 @@ export interface PrBodyVerdict {
   readonly errors: readonly string[];
 }
 
-const stripHtmlComments = (raw: string): string => raw.replace(/<!--[\s\S]*?-->/g, '');
+const stripHtmlComments = (raw: string): string => {
+  let cur = raw;
+  for (;;) {
+    const start = cur.indexOf('<!--');
+    if (start === -1) break;
+    const end = cur.indexOf('-->', start + 4);
+    if (end === -1) {
+      cur = cur.slice(0, start);
+      break;
+    }
+    cur = cur.slice(0, start) + cur.slice(end + 3);
+  }
+  return cur;
+};
 
 const countNonWhitespace = (text: string): number => text.replace(/\s+/g, '').length;
 

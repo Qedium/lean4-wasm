@@ -25,6 +25,7 @@ describe('PR 描述防摆设门禁（check-pr-body）', () => {
 
   it('空描述、模板占位注释未清、空变更摘要或全空复选框均应拦截', () => {
     expect(evaluatePrBody({ body: '', author: 'alice' }).ok).toBe(false);
+    expect(evaluatePrBody({ body: '<!<!-- x -->-- hidden -->', author: 'alice' }).ok).toBe(false);
 
     const untouchedTemplate = [
       '<!-- 一段话说清楚：改了什么、为什么改、用户能感知到什么变化 -->',
