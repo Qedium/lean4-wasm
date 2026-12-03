@@ -1,0 +1,75 @@
+name: mathlib-core-tactics build
+
+# 实际构建本科高频战术扩展包 mathlib-core-tactics（6 大战术 + ℝ）。
+# 只用官方 Lean 4.36.0 引导包与 Mathlib 预编译缓存，产出 zstd 分片 + 索引 + 依赖索引，
+# 并用已发布的 wasm64 运行时编译 7 个战术 fixture 作为闭环门禁。
+# 重活：全量缓存下载与打包都在 GitHub Actions runner 上执行，不在低内存沙箱本地跑。
+on:
+  push:
+    paths:
+      - '.github/workflows/mathlib-core-tactics-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mathlib-core-tactics-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    defaults:
+      run:
+        working-directory: wasm-foundry
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+
+      - name: 安装构建依赖并释放磁盘
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zstd
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
+          df -h
+
+      - name: 缓存官方 Lean 4.36.0 引导包
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: wasm-foundry/work/lean-4.36.0-linux
+          key: core-tactics-boot-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts') }}
+
+      - name: 构建扩展包（拉取 Mathlib 缓存 + 打包）
+        run: bash scripts/ci/run-mathlib-core-tactics.sh
+
+      - name: 战术闭环门禁（wasm64 真实编译 7 个 fixture）
+        env:
+          LEAN_WASM_DIAG_DEBUG: '1'
+          LEAN_WASM_TRACE: '1'
+          LEAN_WASM_DIAG_TIMEOUT_MS: '1800000'
+          LEAN_STACK_SIZE_KB: '16384'
+          LEAN_MAIN_USE_THREAD: '0'
+        run: bash scripts/ci/run-mathlib-core-tactics-gate.sh
+
+      - name: 上传扩展包、索引与摘要
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: mathlib-core-tactics
+          path: |
+            wasm-foundry/work/mathlib-core-tactics/pack/**
+            wasm-foundry/work/mathlib-core-tactics/modules.json
+            wasm-foundry/work/mathlib-core-tactics/mathlib-deps.json
+            wasm-foundry/work/mathlib-core-tactics/mathlib-deps.json.zst
+            wasm-foundry/work/mathlib-core-tactics/summary.json
+            wasm-foundry/work/mathlib-core-tactics/summary.md
+            wasm-foundry/work/mathlib-core-tactics/manifest-summary.json
+            wasm-foundry/work/mathlib-core-tactics/manifest-summary.md
+          retention-days: 7
+          if-no-files-found: warn
