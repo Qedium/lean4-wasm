@@ -69,13 +69,23 @@ Index shape (schema = 1):
 
 ## 3. Measurements (Mathlib v4.36.0 sources)
 
-Unpacking the `v4.36.0` tag of `leanprover-community/mathlib4` and running the planner:
+Running the [`mathlib-ondemand-plan`](../../.github/workflows/mathlib-ondemand-plan.yml) workflow on
+GitHub Actions (run [47124295531](https://github.com/Qedium/lean4-wasm/actions/runs/47124295531)),
+which clones Mathlib v4.36.0 and its Lake dependencies:
 
-- the Mathlib library has **8712** modules, **34103** internal import edges and a longest dependency
-  chain of **178**;
-- `.lean` sources total **95.5 MiB**; the full index JSON is about **2.1 MiB** (about 0.2 MiB with
-  zstd);
-- chunk budget versus chunk count (full library):
+- the full set (Mathlib plus Batteries / Aesop and other dependencies) has **10035** modules,
+  **35677** internal import edges and a longest dependency chain of **184**;
+- `.lean` sources total **101.54 MiB**; the full index JSON is **2.8 MiB** (**239 KiB** with zstd);
+- at a 32 MiB chunk budget the library splits into **4** chunks (29.98 / 32.00 / 31.99 / 5.57 MiB)
+  whose dependencies are strictly ordered;
+- the teaching tactic closure (six tactics plus `Mathlib.Data.Real.Basic` and dependencies) has
+  **1014** modules and **8.92 MiB** of sources; the index is **205 KiB** JSON / **23 KiB** zstd with
+  a longest chain of **58**.
+
+This matches the precompiled-artifact measurement of "189-module baseline + 832 new modules = 1021",
+so source-graph planning can drive artifact packaging directly.
+
+Scanning only the Mathlib library (without Batteries / Aesop dependencies):
 
 | Chunk budget | Chunks | Max depth |
 | ---: | ---: | ---: |
@@ -84,8 +94,7 @@ Unpacking the `v4.36.0` tag of `leanprover-community/mathlib4` and running the p
 | 16 MiB | 6 | 178 |
 | 32 MiB | 3 | 178 |
 
-Source closures of the common teaching tactics (Mathlib modules only; external packages such as
-Batteries and Aesop are counted separately):
+Source closures of individual tactic roots within the Mathlib library:
 
 | Root | Closure modules |
 | --- | ---: |
@@ -95,7 +104,6 @@ Batteries and Aesop are counted separately):
 | `Mathlib.Tactic.Positivity` | 655 |
 | `Mathlib.Tactic.FieldSimp` | 470 |
 | `Mathlib.Data.Real.Basic` | 529 |
-| union of the six plus ℝ | **726** (plus 67 external imports) |
 
 The earlier `mathlib-core-tactics` package, measured against the official precompiled cache, added 832
 modules over the 189-module baseline: 591.90 MiB raw and 122.39 MiB at zstd-19. The difference
@@ -157,6 +165,15 @@ node scripts/mathlib-on-demand.ts \
 
 # In the cloud: run the mathlib-ondemand-plan workflow manually; artifacts live for 7 days.
 ```
+
+Cloud verification on this branch:
+
+- [`wasm-foundry checks`](https://github.com/Qedium/lean4-wasm/actions/runs/47123885750): typecheck,
+  lint, formatting, 242 unit tests with coverage thresholds, doc/manifest consistency and actionlint
+  all pass;
+- [`mathlib-ondemand-plan`](https://github.com/Qedium/lean4-wasm/actions/runs/47124295531): pulls all
+  v4.36.0 sources and emits both the full and the tactic-closure indexes in under eight minutes,
+  including `mathlib-ondemand-index.json(.zst)`.
 
 Next steps:
 

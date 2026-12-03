@@ -62,11 +62,21 @@ Firefox 需要较新版本，Safari 仍在开发；因此本仓把**全量 Mathl
 
 ## 3. 实测数据（Mathlib v4.36.0 源码）
 
-在 `/tmp` 解压 `leanprover-community/mathlib4` 的 `v4.36.0` 标签后，用本规划器实测：
+在 GitHub Actions 上运行 [`mathlib-ondemand-plan`](../../.github/workflows/mathlib-ondemand-plan.yml)
+工作流（run [47124295531](https://github.com/Qedium/lean4-wasm/actions/runs/47124295531)），
+拉取 Mathlib v4.36.0 及其 Lake 依赖后实测：
 
-- Mathlib 库本体 **8712** 个模块，内部 import 边 **34103** 条，最长依赖链 **178**；
-- `.lean` 源码共 **95.5 MiB**，生成的全量索引 JSON 约 **2.1 MiB**（zstd 约 0.2 MiB）；
-- 分块上限与分块数（全量）：
+- 全量（Mathlib + Batteries / Aesop 等依赖）**10035** 个模块，内部 import 边 **35677** 条，
+  最长依赖链 **184**；
+- `.lean` 源码共 **101.54 MiB**；全量索引 JSON **2.8 MiB**，zstd 后 **239 KiB**；
+- 32 MiB 分块上限下切成 **4** 块（29.98 / 32.00 / 31.99 / 5.57 MiB），分块依赖严格有序；
+- 教学高频战术闭包（六大战术 + `Mathlib.Data.Real.Basic` + 依赖包）**1014** 个模块，
+  源码 **8.92 MiB**，索引 JSON **205 KiB** / zstd **23 KiB**，最长依赖链 **58**。
+
+这与官方预编译缓存口径下的「189 模块基线 + 832 增量 = 1021 个产物模块」几乎一致，
+说明源码图规划的闭包可以直接用于产物打包。
+
+仅统计 Mathlib 库本体（不含 Batteries / Aesop 等依赖）时的分块扫描：
 
 | 分块上限 | 分块数 | 最大深度 |
 | ---: | ---: | ---: |
@@ -75,7 +85,7 @@ Firefox 需要较新版本，Safari 仍在开发；因此本仓把**全量 Mathl
 | 16 MiB | 6 | 178 |
 | 32 MiB | 3 | 178 |
 
-教学高频战术的源码闭包（只统计 Mathlib 内模块，Batteries / Aesop 等外部包另计）：
+单个战术根在 Mathlib 库本体内的源码闭包：
 
 | 根模块 | 闭包模块数 |
 | --- | ---: |
@@ -85,7 +95,6 @@ Firefox 需要较新版本，Safari 仍在开发；因此本仓把**全量 Mathl
 | `Mathlib.Tactic.Positivity` | 655 |
 | `Mathlib.Tactic.FieldSimp` | 470 |
 | `Mathlib.Data.Real.Basic` | 529 |
-| 六者 + ℝ 的并集 | **726**（另有 67 个外部 import） |
 
 对照此前用官方预编译缓存实测的 `mathlib-core-tactics` 包：相对 189 模块基线新增 832 个模块，
 原始 591.90 MiB、zstd-19 后 122.39 MiB。源码闭包与产物闭包的口径差异来自 Batteries / Aesop
@@ -142,6 +151,13 @@ node scripts/mathlib-on-demand.ts \
 
 # 云端：手动运行 mathlib-ondemand-plan 工作流，产物保留 7 天
 ```
+
+本分支的云端验证：
+
+- [`wasm-foundry checks`](https://github.com/Qedium/lean4-wasm/actions/runs/47123885750)：类型检查、
+  lint、格式、242 个单测（含覆盖率阈值）、文档/清单一致性与 actionlint 全部通过；
+- [`mathlib-ondemand-plan`](https://github.com/Qedium/lean4-wasm/actions/runs/47124295531)：在 8 分钟内
+  完成 v4.36.0 全量源码拉取与全量 / 战术闭包两份索引，产物含 `mathlib-ondemand-index.json(.zst)`。
 
 后续工作：
 
