@@ -1,0 +1,98 @@
+name: mathlib-ondemand-plan
+
+# 全量 Mathlib 按需加载规划：只读 .lean 源码，不编译、不下载 olean，几分钟内产出
+# 模块级 import 图与依赖有序分块索引。用于回答「全量 Mathlib 在 wasm 下需要多少模块、
+# 切多少块、目标战术闭包只占多少」这类容量问题，并作为运行时 loader 的输入。
+on:
+  workflow_dispatch:
+    inputs:
+      mathlib_ref:
+        description: Mathlib 分支 / tag
+        type: string
+        default: v4.36.0
+      chunk_mib:
+        description: 单个分块上限（MiB，按源码体积）
+        type: number
+        default: 32
+      mode:
+        description: 规划模式
+        type: choice
+        options: [both, full, roots]
+        default: both
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mathlib-ondemand-plan-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: wasm-foundry
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+
+      - name: 释放磁盘并拉取 Mathlib 源码
+        env:
+          MATHLIB_REF: ${{ inputs.mathlib_ref }}
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          mkdir -p work/mathlib
+          git clone --depth 1 --branch "$MATHLIB_REF" \
+            https://github.com/leanprover-community/mathlib4.git work/mathlib/mathlib4
+          node scripts/mathlib-slice.ts deps work/mathlib/mathlib4 > work/mathlib-deps.txt
+          while read -r url rev name; do
+            [ -z "${name:-}" ] && continue
+            git init -q "work/mathlib/$name"
+            git -C "work/mathlib/$name" remote add origin "$url"
+            git -C "work/mathlib/$name" fetch -q --depth 1 origin "$rev"
+            git -C "work/mathlib/$name" checkout -q FETCH_HEAD
+          done < work/mathlib-deps.txt
+          du -sh work/mathlib
+          df -h
+
+      - name: 生成全量 / 战术闭包分块索引
+        env:
+          CHUNK_MIB: ${{ inputs.chunk_mib }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          chunk_bytes="$((CHUNK_MIB * 1024 * 1024))"
+          if [ "$MODE" = "both" ] || [ "$MODE" = "full" ]; then
+            node scripts/mathlib-on-demand.ts \
+              --mathlib-root work/mathlib --mode full \
+              --chunk-bytes "$chunk_bytes" --out work/ondemand/full
+          fi
+          if [ "$MODE" = "both" ] || [ "$MODE" = "roots" ]; then
+            node scripts/mathlib-on-demand.ts \
+              --mathlib-root work/mathlib --mode roots \
+              --chunk-bytes "$chunk_bytes" --out work/ondemand/roots
+          fi
+
+      - name: 汇总到 Job Summary
+        run: |
+          set -euo pipefail
+          for summary in work/ondemand/*/summary.md; do
+            [ -f "$summary" ] || continue
+            { echo "### $(basename "$(dirname "$summary")")"; cat "$summary"; } \
+              >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: 上传索引与摘要
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: mathlib-ondemand-plan
+          path: wasm-foundry/work/ondemand/**
+          retention-days: 7
+          if-no-files-found: warn
