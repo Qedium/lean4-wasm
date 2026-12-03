@@ -34,7 +34,7 @@ export const ARTIFACT_SUFFIXES = [
   '.ir',
   '.ir.sig',
 ] as const;
-type ArtifactSuffix = (typeof ARTIFACT_SUFFIXES)[number];
+export type ArtifactSuffix = (typeof ARTIFACT_SUFFIXES)[number];
 
 const SUFFIX_RANK = new Map<string, number>(ARTIFACT_SUFFIXES.map((suffix, i) => [suffix, i]));
 
