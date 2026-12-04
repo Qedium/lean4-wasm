@@ -129,4 +129,80 @@ describe('packageWasm64Extensions', () => {
       /未声明/,
     );
   });
+
+  it('按显式模块清单打包，并允许 requires 引用 knownExtensions', () => {
+    const root = workspace();
+    const libDir = join(root, 'lib');
+    writeLib(libDir, {
+      'Mathlib/Tactic/Ring.olean': 'ring',
+      'Mathlib/Tactic/Ring.olean.private': 'ring-private',
+      'Mathlib/Tactic/Ring.olean.server': 'ring-server',
+      'Mathlib/Tactic/Ring.ilean': 'ring-ilean',
+      'Mathlib/Tactic/Ring.ir': 'ring-ir',
+      'Mathlib/Tactic/Ring.ir.sig': 'ring-ir-sig',
+      'Mathlib/Tactic/Unlisted.olean': 'unlisted',
+    });
+    const modulesPath = join(root, 'modules.json');
+    writeFileSync(modulesPath, `${JSON.stringify(['Mathlib.Tactic.Ring'])}\n`);
+    const specPath = join(root, 'spec.json');
+    writeFileSync(
+      specPath,
+      JSON.stringify({
+        keyPrefix: 'x',
+        level: 1,
+        knownExtensions: ['std', 'mathlib'],
+        extensions: [
+          {
+            id: 'mathlib-core-tactics',
+            label: 'Mathlib 核心战术',
+            requires: ['std', 'mathlib'],
+            lib: libDir,
+            modules: modulesPath,
+            prefix: 'lean-mathlib-core-tactics-64',
+          },
+        ],
+      }),
+    );
+
+    const [extension] = packageWasm64Extensions({ specPath, outDir: join(root, 'out') });
+    expect(extension?.requires).toEqual(['std', 'mathlib']);
+    const index = JSON.parse(
+      readFileSync(join(root, 'out', 'lean-mathlib-core-tactics-64.index.json'), 'utf8'),
+    ) as { files: Array<{ path: string }> };
+    expect(index.files.map((file) => file.path)).toEqual([
+      'Mathlib/Tactic/Ring.ilean',
+      'Mathlib/Tactic/Ring.ir',
+      'Mathlib/Tactic/Ring.ir.sig',
+      'Mathlib/Tactic/Ring.olean',
+      'Mathlib/Tactic/Ring.olean.private',
+      'Mathlib/Tactic/Ring.olean.server',
+    ]);
+  });
+
+  it('显式模块缺少 .olean.private 时失败', () => {
+    const root = workspace();
+    const libDir = join(root, 'lib');
+    writeLib(libDir, { 'Mathlib/Tactic/Ring.olean': 'ring' });
+    const modulesPath = join(root, 'modules.json');
+    writeFileSync(modulesPath, `${JSON.stringify(['Mathlib.Tactic.Ring'])}\n`);
+    const specPath = join(root, 'spec.json');
+    writeFileSync(
+      specPath,
+      JSON.stringify({
+        keyPrefix: 'x',
+        extensions: [
+          {
+            id: 'mathlib-core-tactics',
+            label: 'x',
+            lib: libDir,
+            modules: modulesPath,
+            prefix: 'lean-mathlib-core-tactics-64',
+          },
+        ],
+      }),
+    );
+    expect(() => packageWasm64Extensions({ specPath, outDir: join(root, 'out') })).toThrow(
+      /缺少 \.olean\.private/,
+    );
+  });
 });

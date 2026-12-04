@@ -75,25 +75,21 @@ export const packLibrary = (options: {
 
   mkdirSync(options.outDir, { recursive: true });
 
-  const buffers: Buffer[] = [];
   const entries: PackFileEntry[] = [];
-  let offset = 0;
-  for (const rel of options.files) {
-    const clean = rel.replaceAll('\\', '/');
-    const data = readFileSync(join(libDir, clean));
-    entries.push({ path: clean, offset, bytes: data.byteLength });
-    buffers.push(data);
-    offset += data.byteLength;
-  }
-
-  const combined = Buffer.concat(buffers, offset);
   const chunks: PackChunk[] = [];
   const receipts: PackAssetReceipt[] = [];
   let compressedBytes = 0;
+  let fileOffset = 0;
 
-  for (let start = 0, index = 0; start < combined.byteLength; start += chunkBytes, index += 1) {
-    const slice = combined.subarray(start, Math.min(start + chunkBytes, combined.byteLength));
-    const logicalName = `${prefix}-${String(index).padStart(2, '0')}.pack`;
+  // 流式切块：不再把整库 Buffer.concat 进内存，4.5 GB 的 Mathlib 也只需一个分片的峰值。
+  let parts: Buffer[] = [];
+  let partBytes = 0;
+  let chunkOffset = 0;
+  let chunkIndex = 0;
+  const flush = (): void => {
+    if (partBytes === 0) return;
+    const slice = Buffer.concat(parts, partBytes);
+    const logicalName = `${prefix}-${String(chunkIndex).padStart(2, '0')}.pack`;
     const zstName = `${logicalName}.zst.bin`;
     const compressed = zstdCompressSync(slice, {
       params: { [zlibConstants.ZSTD_c_compressionLevel]: level },
@@ -102,7 +98,7 @@ export const packLibrary = (options: {
     compressedBytes += compressed.byteLength;
     chunks.push({
       path: `${logicalName}.zst`,
-      offset: start,
+      offset: chunkOffset,
       uncompressedBytes: slice.byteLength,
     });
     receipts.push({
@@ -113,7 +109,27 @@ export const packLibrary = (options: {
       uncompressedBytes: slice.byteLength,
       uncompressedSha256: sha256(slice),
     });
+    chunkOffset += slice.byteLength;
+    chunkIndex += 1;
+    parts = [];
+    partBytes = 0;
+  };
+
+  for (const rel of options.files) {
+    const clean = rel.replaceAll('\\', '/');
+    const data = readFileSync(join(libDir, clean));
+    entries.push({ path: clean, offset: fileOffset, bytes: data.byteLength });
+    fileOffset += data.byteLength;
+    let position = 0;
+    while (position < data.byteLength) {
+      const take = Math.min(chunkBytes - partBytes, data.byteLength - position);
+      parts.push(data.subarray(position, position + take));
+      partBytes += take;
+      position += take;
+      if (partBytes === chunkBytes) flush();
+    }
   }
+  flush();
 
   const indexName = `${prefix}.index.json`;
   const indexBytes = Buffer.from(`${JSON.stringify({ chunks, files: entries })}\n`, 'utf8');
@@ -124,7 +140,7 @@ export const packLibrary = (options: {
       {
         prefix,
         files: entries.length,
-        rawBytes: combined.byteLength,
+        rawBytes: fileOffset,
         compressedBytes,
         index: {
           name: indexName,
@@ -140,7 +156,7 @@ export const packLibrary = (options: {
 
   return {
     files: entries.length,
-    rawBytes: combined.byteLength,
+    rawBytes: fileOffset,
     compressedBytes,
     chunks,
     receipts,

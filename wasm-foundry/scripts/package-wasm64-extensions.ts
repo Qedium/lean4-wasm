@@ -5,7 +5,7 @@
 // 与基础 Init 资产的区别：扩展包按 id 分目录（<keyPrefix>/<id>/），
 // 浏览器加载器按 manifest.extensions[].assets 单独校验与挂载。
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { collectOleanManifest } from './ci/gen-olean-manifest.ts';
 import {
@@ -44,7 +44,10 @@ interface SpecExtension {
   readonly label: string;
   readonly requires?: readonly string[];
   readonly lib: string;
-  readonly roots: readonly string[];
+  /** 按目录根递归收集；与 modules 二选一。 */
+  readonly roots?: readonly string[];
+  /** 显式模块清单 JSON（string[]），用于只打包闭包新增部分。 */
+  readonly modules?: string;
   readonly prefix: string;
 }
 
@@ -52,6 +55,8 @@ interface SpecFile {
   readonly keyPrefix: string;
   readonly level?: number;
   readonly chunkBytes?: number;
+  /** requires 允许引用本次未重新打包、但已发布的外部扩展。 */
+  readonly knownExtensions?: readonly string[];
   readonly extensions: readonly SpecExtension[];
 }
 
@@ -84,17 +89,67 @@ const readSpec = (path: string): SpecFile => {
     if (typeof label !== 'string' || label.trim() === '')
       throw new CliError(`扩展 ${id} 缺少 label`);
     if (typeof lib !== 'string' || lib.trim() === '') throw new CliError(`扩展 ${id} 缺少 lib`);
-    if (!Array.isArray(roots) || roots.length === 0) throw new CliError(`扩展 ${id} 缺少 roots`);
+    const hasRoots = Array.isArray(roots) && roots.length > 0;
+    const hasModules = typeof extension.modules === 'string' && extension.modules.trim() !== '';
+    if (!hasRoots && !hasModules) throw new CliError(`扩展 ${id} 需要 roots 或 modules`);
+    if (hasRoots && hasModules) throw new CliError(`扩展 ${id} 不能同时指定 roots 与 modules`);
     if (typeof prefix !== 'string' || !/^[a-z][a-z0-9-]*$/.test(prefix)) {
       throw new CliError(`扩展 ${id} 的 prefix 非法: ${String(prefix)}`);
     }
+    const known = new Set([
+      ...(raw.extensions ?? []).map((item) => item.id),
+      ...(raw.knownExtensions ?? []),
+    ]);
     for (const dependency of extension.requires ?? []) {
-      if (!raw.extensions.some((item) => item.id === dependency)) {
+      if (!known.has(dependency)) {
         throw new CliError(`扩展 ${id} 依赖了未声明的 ${dependency}`);
       }
     }
   }
   return raw as SpecFile;
+};
+
+const MODULE_ARTIFACT_SUFFIXES = [
+  '.olean',
+  '.olean.server',
+  '.olean.private',
+  '.ilean',
+  '.ir',
+  '.ir.sig',
+] as const;
+
+/**
+ * 按显式模块清单收集编译产物：保留全部 6 类后缀，且要求 .olean 与 .olean.private 必须存在。
+ * 显式清单用于闭包新增部分，避免把整个 Mathlib 目录（上万模块）误打进增量扩展。
+ */
+export const collectModuleArtifacts = (libDir: string, modules: readonly string[]): string[] => {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const module of modules) {
+    if (seen.has(module)) throw new CliError(`模块清单重复: ${module}`);
+    seen.add(module);
+    const rel = module.replaceAll('.', '/');
+    for (const suffix of MODULE_ARTIFACT_SUFFIXES) {
+      const file = join(libDir, `${rel}${suffix}`);
+      if (existsSync(file)) out.push(`${rel}${suffix}`);
+    }
+    if (!existsSync(join(libDir, `${rel}.olean`))) {
+      throw new CliError(`模块缺少 .olean: ${module}`);
+    }
+    if (!existsSync(join(libDir, `${rel}.olean.private`))) {
+      throw new CliError(`模块缺少 .olean.private（私有声明会丢）: ${module}`);
+    }
+  }
+  return out.sort();
+};
+
+const readModuleList = (path: string): string[] => {
+  const parsed = JSON.parse(readFileSync(requireFile(path, 'modules'), 'utf8')) as unknown;
+  if (!Array.isArray(parsed) || parsed.some((item) => typeof item !== 'string')) {
+    throw new CliError(`模块清单必须是字符串数组: ${path}`);
+  }
+  if (parsed.length === 0) throw new CliError(`模块清单为空: ${path}`);
+  return parsed as string[];
 };
 
 export const packageWasm64Extensions = (
@@ -115,10 +170,13 @@ export const packageWasm64Extensions = (
     // includeIr 必须开：initFn 由 IR 解释器执行，没有 .ir / .ir.sig 时会抛
     // `(interpreter) unknown declaration ...`（wasm32 的 package-runtime-extension.mjs
     // 一直带这两个后缀，wasm64 之前漏了）。
-    const files = collectOleanManifest(libDir, { roots: extension.roots, includeIr: true });
+    const files =
+      extension.modules === undefined
+        ? collectOleanManifest(libDir, { roots: extension.roots ?? [], includeIr: true })
+        : collectModuleArtifacts(libDir, readModuleList(extension.modules));
     if (files.length === 0) {
       throw new CliError(
-        `扩展 ${extension.id} 在 ${libDir} 的 roots=${extension.roots.join(',')} 下没有 olean`,
+        `扩展 ${extension.id} 在 ${libDir} 的 roots=${(extension.roots ?? []).join(',')} / modules=${extension.modules ?? ''} 下没有 olean`,
       );
     }
     const packed = packLibrary({

@@ -26,6 +26,9 @@
     "verify:cpp-sanitizer": "node scripts/ci/run-cpp-sanitizer-gate.ts",
     "check:abi": "node scripts/ci/check-abi-diff.ts",
     "verify:dual-checkers": "node scripts/ci/verify-dual-checkers.ts",
+    "plan:ondemand": "node scripts/mathlib-on-demand.ts",
+    "measure:mathlib": "node scripts/ci/measure-mathlib-tactics.ts",
+    "pack:core-tactics": "node scripts/ci/mathlib-core-tactics.ts",
     "fetch:assets": "node scripts/fetch-assets.mjs",
     "upload:assets": "node scripts/upload-assets.mjs",
     "upload:modelscope": "node scripts/upload-modelscope.mjs"
