@@ -1,0 +1,71 @@
+name: 'Setup wasm64 toolchain'
+description: 'Setup Node 24, Emscripten 6.0.0, GMP cache/build, wasm-llvm wasm64 patches, and Lean bootstrap cache'
+inputs:
+  probe-pthreads:
+    description: 'Whether to compile and run the memory64 + pthreads sanity probe'
+    required: false
+    default: 'false'
+runs:
+  using: 'composite'
+  steps:
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      with:
+        node-version: 24
+    - uses: ./.github/actions/setup-emsdk
+      with:
+        apt-packages: cmake zstd
+        cache-key: wasm64-emsdk-6.0.0-v1
+        version: '6.0.0'
+    - name: 'Probe memory64 + pthreads'
+      if: inputs.probe-pthreads == 'true'
+      shell: bash
+      working-directory: wasm-foundry
+      run: |
+        # shellcheck disable=SC1091
+        source emsdk/emsdk_env.sh
+        cat > probe.c <<'EOF'
+        #include <pthread.h>
+        #include <stdio.h>
+        static void *worker(void *arg) { *(int *)arg = 42; return NULL; }
+        int main(void) {
+          printf("sizeof(void*)=%zu\n", sizeof(void *));
+          pthread_t t;
+          int value = 0;
+          if (pthread_create(&t, NULL, worker, &value) != 0) {
+            puts("pthread_create failed");
+            return 2;
+          }
+          pthread_join(t, NULL);
+          printf("value=%d\n", value);
+          return value == 42 ? 0 : 3;
+        }
+        EOF
+        emcc probe.c -sMEMORY64=1 -pthread -O2 -sPTHREAD_POOL_SIZE=2 -sENVIRONMENT=node -o probe.mjs
+        node probe.mjs
+    - name: 'Cache GMP (wasm64)'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: |
+          wasm-foundry/work/gmp-install
+          wasm-foundry/work/gmp-6.3.0.tar.xz
+        key: wasm64-gmp-v1
+    - name: 'Build GMP (USE_GMP=ON)'
+      shell: bash
+      working-directory: wasm-foundry
+      run: |
+        # shellcheck disable=SC1091
+        source emsdk/emsdk_env.sh
+        bash scripts/build-wasm64-gmp.sh "$GITHUB_WORKSPACE/wasm-foundry/work/gmp-install"
+    - name: 'Prepare wasm-llvm for wasm64 + GMP'
+      shell: bash
+      working-directory: wasm-foundry
+      run: |
+        git clone --depth 1 https://github.com/seo-rii/wasm-llvm.git wasm-llvm
+        bash scripts/patch-wasm64.sh "$GITHUB_WORKSPACE/wasm-foundry"
+        node "$GITHUB_WORKSPACE/wasm-foundry/scripts/ci/patch-symtab.ts" wasm-llvm/producer/lean-browser/scripts/gen-symtab.py
+        node "$GITHUB_WORKSPACE/wasm-foundry/scripts/pin-lean.ts" "$GITHUB_WORKSPACE/wasm-foundry"
+    - name: 'Cache official Lean bootstrap'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: wasm-foundry/work/lean-*-linux
+        key: wasm64-boot-v1-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts') }}

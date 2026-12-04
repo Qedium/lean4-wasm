@@ -1,12 +1,9 @@
 name: Consistency · 5-Layer Gate & Dual Checkers
 
 # 5 层行为一致性防线 + 双独立数学检验器（原生 Linux 全量回归与 ABI 静态 Diff）：
-#   Job 1 (abi-diff)         第 4 层：C 导出符号表 ABI 静态 Diff（对比 v4.36.0 基准）
-#   Job 2 (native-consistency)
-#     - 第 1 层：原生 Stage 1 Fork 运行官方全量 tests/elab + tests/elab_fail
-#     - 第 2 层：固定随机种子 Expr DAG + WHNF.Config 差分 Fuzzing（300 组）
-#     - 第 3 层：反向拒绝集 + 双独立检验器（官方 C++ leanchecker + 异构 Rust nanoda_bin）
-#     - 第 5 层：DIVERGENCES (DIV-001) 边界验证与差异清单登记同步
+#   Job 1 (abi-diff)           第 4 层：C 导出符号表 ABI 静态 Diff（对比 v4.36.0 基准）
+#   Job 2 (native-consistency) 第 1/2/3/5 层：tests/elab、差分 Fuzz、双检验器、DIVERGENCES
+#   Job 3 (cpp-sanitizer)      Clang ASan + UBSan + LSan 显式栈内存安全语料库
 on:
   push:
     branches: [wasm64-v4.36.0]
@@ -38,8 +35,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' }}
 
 jobs:
-  # 先算本次增量的验证档位：纯脚本改动不再无条件重建原生 Stage 1，
-  # 真正触及 src/ 时才跑全量回归。计划失败会让整个工作流变红，不会被跳过掩盖。
   plan:
     name: 验证分层
     runs-on: ubuntu-latest
@@ -53,74 +48,47 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
-
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24
-
-      - name: 计算验证分层
+      - name: '计算验证分层'
         id: plan
-        run: |
-          set -euo pipefail
-          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            node wasm-foundry/scripts/ci/plan-verification.ts \
-              --assume-all --output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          BASE_REF=""
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            BASE_REF="${{ github.event.pull_request.base.sha }}"
-          elif [ "${{ github.event_name }}" = "push" ] && [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
-            BASE_REF="${{ github.event.before }}"
-          fi
-          if [ -n "$BASE_REF" ] && git rev-parse --verify -q "${BASE_REF}^{commit}" > /dev/null; then
-            git diff --name-only "${BASE_REF}..HEAD" > "$RUNNER_TEMP/changed-paths.txt"
-            node wasm-foundry/scripts/ci/plan-verification.ts \
-              --paths-file "$RUNNER_TEMP/changed-paths.txt" \
-              --output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
-          else
-            node wasm-foundry/scripts/ci/plan-verification.ts \
-              --assume-all --output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
-          fi
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: bash wasm-foundry/scripts/ci/plan-step.sh
 
   abi-diff:
     needs: plan
     if: needs.plan.outputs.abi_diff == 'true'
-    name: 第 4 层 · C 导出符号表 ABI Diff
+    name: '第 4 层 · C 导出符号表 ABI Diff'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24
-
-      - name: 安装依赖
+      - name: '安装依赖'
         run: sudo apt-get update && sudo apt-get install -y zstd curl
-
-      - name: 缓存官方 Lean 引导包
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: wasm-foundry/work/lean-*-linux
-          key: wasm64-boot-v1-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts') }}
-
-      - name: 校对基准 v4.36.0 改动模块的 C 导出符号表 ABI
+      - id: boot
+        uses: ./.github/actions/setup-lean-boot
+      - name: '校对基准 v4.36.0 改动模块的 C 导出符号表 ABI'
         working-directory: wasm-foundry
         run: |
           if ! git -C "$GITHUB_WORKSPACE" rev-parse --verify -q refs/tags/v4.36.0 > /dev/null; then
             git -C "$GITHUB_WORKSPACE" fetch --no-tags --depth 1 origin refs/tags/v4.36.0:refs/tags/v4.36.0
           fi
-          BOOT="$(bash scripts/ci/ensure-boot.sh "$GITHUB_WORKSPACE/wasm-foundry")"
           node scripts/ci/check-abi-diff.ts \
-            --boot-lean "$BOOT/bin/lean" \
-            --boot-lib "$BOOT/lib/lean" \
+            --boot-lean "${{ steps.boot.outputs.dir }}/bin/lean" \
+            --boot-lib "${{ steps.boot.outputs.dir }}/lib/lean" \
             --repo "$GITHUB_WORKSPACE" \
             --base-ref v4.36.0 \
             --timeout 180000
 
   native-consistency:
-    name: 第 1/2/3/5 层 · 原生全量回归与双检验器
+    name: '第 1/2/3/5 层 · 原生全量回归与双检验器'
     needs: plan
     if: needs.plan.outputs.native_elab == 'true' || needs.plan.outputs.native_diff == 'true'
     runs-on: ubuntu-latest
@@ -129,49 +97,31 @@ jobs:
       CCACHE_DIR: /home/runner/.cache/ccache
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24
-
-      - name: 安装原生构建与测试依赖
+      - name: '安装原生构建与测试依赖'
         run: |
           sudo apt-get update
           sudo apt-get install -y \
             cmake make ccache pkg-config g++ lld \
             libgmp-dev libuv1-dev libssl-dev \
             zstd python3 diffutils curl
-
-      - name: 缓存官方 Lean 引导包
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: wasm-foundry/work/lean-*-linux
-          key: wasm64-boot-v1-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts') }}
-
-      - name: 准备官方引导包与 lean4-commit
-        id: boot
-        working-directory: wasm-foundry
-        run: |
-          BOOT="$(bash scripts/ci/ensure-boot.sh "$GITHUB_WORKSPACE/wasm-foundry")"
-          LEAN_COMMIT="$(node -e 'import("./scripts/pin-lean.ts").then((m) => process.stdout.write(m.resolveLeanPin().commit))')"
-          echo "dir=$BOOT" >> "$GITHUB_OUTPUT"
-          echo "commit=$LEAN_COMMIT" >> "$GITHUB_OUTPUT"
-
-      - name: 缓存异构纯 Rust 独立内核 (nanoda_bin)
+      - id: boot
+        uses: ./.github/actions/setup-lean-boot
+      - name: '缓存异构纯 Rust 独立内核 (nanoda_bin)'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: wasm-foundry/work/nanoda-bin
           key: nanoda-v1-4c544ed4099c
-
-      - name: 准备异构纯 Rust 内核 nanoda_bin
+      - name: '准备异构纯 Rust 内核 nanoda_bin'
         id: nanoda
         working-directory: wasm-foundry
         run: |
           NANODA_BIN="$(bash scripts/ci/ensure-nanoda.sh "$GITHUB_WORKSPACE/wasm-foundry" "${{ steps.boot.outputs.dir }}")"
           echo "bin=$NANODA_BIN" >> "$GITHUB_OUTPUT"
           ls -l "$NANODA_BIN"
-
-      - name: 恢复原生构建 ccache
+      - name: '恢复原生构建 ccache'
         id: ccache_cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
@@ -179,55 +129,34 @@ jobs:
           key: native-ccache-v1-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'src/CMakeLists.txt', 'src/kernel/**', 'src/runtime/**', 'src/Lean/Meta/WHNF.lean', 'src/Lean/Meta/Tactic/Simp/Main.lean') }}
           restore-keys: |
             native-ccache-v1-
-
-      - name: 恢复软 Fork 原生 Stage 1 构建产物缓存
+      - name: '恢复软 Fork 原生 Stage 1 构建产物缓存'
         id: stage1_cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: build-native
           key: native-stage1-v1-${{ hashFiles('CMakeLists.txt', 'src/**', 'tests/CMakeLists.txt', 'wasm-foundry/scripts/pin-lean.ts') }}
-
-      - name: 构建软 Fork 原生 Stage 1（复用官方引导包）
+      - name: '构建软 Fork 原生 Stage 1（复用官方引导包）'
         id: native_build
-        run: |
-          if [ "${{ steps.stage1_cache.outputs.cache-hit }}" = "true" ] \
-            && [ -x "$GITHUB_WORKSPACE/build-native/stage1/bin/lean" ] \
-            && [ -f "$GITHUB_WORKSPACE/build-native/stage1/CTestTestfile.cmake" ]; then
-            echo "命中原生 Stage 1 构建产物缓存，跳过 CMake 编译。"
-          else
-            ccache -M 4G
-            cmake -S "$GITHUB_WORKSPACE" -B "$GITHUB_WORKSPACE/build-native" \
-              -G "Unix Makefiles" \
-              -DSTAGE1_PREV_STAGE="${{ steps.boot.outputs.dir }}" \
-              -DLEAN_GITHASH_OVERRIDE="${{ steps.boot.outputs.commit }}" \
-              -DLEAN_HEADER_SNAPSHOTS=ON \
-              -DWFAIL=OFF \
-              -DSTRIP_BINARIES=OFF \
-              -DUSE_GMP=ON \
-              -DUSE_MIMALLOC=OFF \
-              -DLLVM=OFF
-            cmake --build "$GITHUB_WORKSPACE/build-native" --target stage1 -j"$(nproc)"
-            ccache -s || true
-          fi
-          "$GITHUB_WORKSPACE/build-native/stage1/bin/lean" --version
-
-      - name: 立即保存原生构建 ccache
+        env:
+          CACHE_HIT: ${{ steps.stage1_cache.outputs.cache-hit }}
+          BOOT_DIR: ${{ steps.boot.outputs.dir }}
+          BOOT_COMMIT: ${{ steps.boot.outputs.commit }}
+        run: bash wasm-foundry/scripts/ci/native-build-stage1.sh native
+      - name: '立即保存原生构建 ccache'
         if: always() && steps.ccache_cache.outputs.cache-hit != 'true' && steps.stage1_cache.outputs.cache-hit != 'true' && steps.native_build.outcome == 'success'
         continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/ccache
           key: native-ccache-v1-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'src/CMakeLists.txt', 'src/kernel/**', 'src/runtime/**', 'src/Lean/Meta/WHNF.lean', 'src/Lean/Meta/Tactic/Simp/Main.lean') }}
-
-      - name: 立即保存软 Fork 原生 Stage 1 构建产物缓存
+      - name: '立即保存软 Fork 原生 Stage 1 构建产物缓存'
         if: always() && steps.stage1_cache.outputs.cache-hit != 'true' && steps.native_build.outcome == 'success'
         continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: build-native
           key: native-stage1-v1-${{ hashFiles('CMakeLists.txt', 'src/**', 'tests/CMakeLists.txt', 'wasm-foundry/scripts/pin-lean.ts') }}
-
-      - name: 第 2/3/5 层 · 原生差分 Fuzzing (300 组) + 反向拒绝集 + 双独立检验器
+      - name: '第 2/3/5 层 · 原生差分 Fuzzing (300 组) + 反向拒绝集 + 双独立检验器'
         if: needs.plan.outputs.native_diff == 'true'
         working-directory: wasm-foundry
         run: |
@@ -243,35 +172,15 @@ jobs:
             --nanoda "${{ steps.nanoda.outputs.bin }}" \
             --skip-deep-stress \
             --timeout 180000
-
-      - name: 第 1 层 · 官方全量 tests/elab 与 tests/elab_fail 回归
+      - name: '第 1 层 · 官方全量 tests/elab 与 tests/elab_fail 回归'
         if: >-
           needs.plan.outputs.native_elab == 'true' &&
           (github.event_name != 'workflow_dispatch' || github.event.inputs.run_full_elab)
         working-directory: wasm-foundry
-        run: |
-          set -euo pipefail
-          DIV_REGEX="$(node -e 'import("./scripts/lib/divergences.ts").then((m) => process.stdout.write(m.buildUpstreamTestExcludeRegex()))')"
-          EXCLUDE_REGEX='elab/(async_.*|sync_.*|net_addr|networkInterfaces|openssl|handleLocking|task_iterators)'
-          if [ -n "$DIV_REGEX" ]; then
-            EXCLUDE_REGEX="${EXCLUDE_REGEX}|${DIV_REGEX}"
-          fi
-          echo "CTest exclude regex: $EXCLUDE_REGEX"
-          ctest --test-dir "$GITHUB_WORKSPACE/build-native/stage1" \
-            -j"$(nproc)" --output-on-failure --timeout 120 \
-            -R '^(build_lean_header_snapshots\.sh|elab/|elab_fail/)' \
-            -E "$EXCLUDE_REGEX"
-
-          if [ -n "$DIV_REGEX" ]; then
-            echo "::group::观测已登记有意差异对上游用例的实际影响 ($DIV_REGEX)"
-            ctest --test-dir "$GITHUB_WORKSPACE/build-native/stage1" \
-              -j"$(nproc)" --output-on-failure --timeout 60 \
-              -R "^(${DIV_REGEX})$" || true
-            echo "::endgroup::"
-          fi
+        run: bash scripts/ci/native-run-elab.sh
 
   cpp-sanitizer:
-    name: C++ 显式栈内存安全门禁（Clang ASan + UBSan + LSan）
+    name: 'C++ 显式栈内存安全门禁（Clang ASan + UBSan + LSan）'
     needs: plan
     if: needs.plan.outputs.cpp_sanitizer == 'true'
     runs-on: ubuntu-latest
@@ -280,35 +189,19 @@ jobs:
       CCACHE_DIR: /home/runner/.cache/ccache-asan
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24
-
-      - name: 安装 Clang 与 Sanitizer 构建依赖
+      - name: '安装 Clang 与 Sanitizer 构建依赖'
         run: |
           sudo apt-get update
           sudo apt-get install -y \
             cmake make ccache pkg-config clang lld \
             libgmp-dev libuv1-dev libssl-dev \
             zstd python3 curl
-
-      - name: 缓存官方 Lean 引导包
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: wasm-foundry/work/lean-*-linux
-          key: wasm64-boot-v1-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts') }}
-
-      - name: 准备官方引导包与 lean4-commit
-        id: boot
-        working-directory: wasm-foundry
-        run: |
-          BOOT="$(bash scripts/ci/ensure-boot.sh "$GITHUB_WORKSPACE/wasm-foundry")"
-          LEAN_COMMIT="$(node -e 'import("./scripts/pin-lean.ts").then((m) => process.stdout.write(m.resolveLeanPin().commit))')"
-          echo "dir=$BOOT" >> "$GITHUB_OUTPUT"
-          echo "commit=$LEAN_COMMIT" >> "$GITHUB_OUTPUT"
-
-      - name: 恢复 ASan 构建 ccache
+      - id: boot
+        uses: ./.github/actions/setup-lean-boot
+      - name: '恢复 ASan 构建 ccache'
         id: asan_ccache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
@@ -316,64 +209,34 @@ jobs:
           key: asan-ccache-v1-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'CMakeLists.txt', 'src/CMakeLists.txt', 'src/kernel/**', 'src/runtime/**', 'src/library/**') }}
           restore-keys: |
             asan-ccache-v1-
-
-      - name: 恢复 Clang ASan+UBSan Stage 1 缓存
+      - name: '恢复 Clang ASan+UBSan Stage 1 缓存'
         id: asan_stage1_cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: build-asan
           key: asan-stage1-v1-${{ hashFiles('CMakeLists.txt', 'src/**', 'tests/CMakeLists.txt', 'wasm-foundry/scripts/pin-lean.ts') }}
-
-      - name: 构建 Clang ASan + UBSan + LSan Stage 1
+      - name: '构建 Clang ASan + UBSan + LSan Stage 1'
         id: asan_build
         env:
           CACHE_HIT: ${{ steps.asan_stage1_cache.outputs.cache-hit }}
           BOOT_DIR: ${{ steps.boot.outputs.dir }}
           BOOT_COMMIT: ${{ steps.boot.outputs.commit }}
-        run: |
-          set -euo pipefail
-          if [ "$CACHE_HIT" = "true" ] && [ -x "$GITHUB_WORKSPACE/build-asan/stage1/bin/lean" ]; then
-            echo "命中 Clang ASan+UBSan Stage 1 缓存，跳过重编。"
-          else
-            ccache -M 4G
-            cmake -S "$GITHUB_WORKSPACE" -B "$GITHUB_WORKSPACE/build-asan" \
-              -G "Unix Makefiles" \
-              -DCMAKE_C_COMPILER=clang \
-              -DCMAKE_CXX_COMPILER=clang++ \
-              -DSTAGE1_PREV_STAGE="$BOOT_DIR" \
-              -DLEAN_GITHASH_OVERRIDE="$BOOT_COMMIT" \
-              -DWFAIL=OFF \
-              -DSTRIP_BINARIES=OFF \
-              -DUSE_GMP=ON \
-              -DUSE_MIMALLOC=OFF \
-              -DBSYMBOLIC=OFF \
-              -DCUSTOM_ALLOCATORS=OFF \
-              -DLLVM=OFF \
-              -DLEAN_EXTRA_CXX_FLAGS="-g3 -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined -DLEAN_DEFAULT_THREAD_STACK_SIZE=16*1024*1024" \
-              -DLEANC_EXTRA_CC_FLAGS="-g3 -fsanitize=address,undefined" \
-              -DLEAN_EXTRA_LINKER_FLAGS="-fsanitize=address,undefined -fsanitize-link-c++-runtime -fuse-ld=lld"
-            cmake --build "$GITHUB_WORKSPACE/build-asan" --target stage1 -j"$(nproc)"
-            ccache -s || true
-          fi
-          "$GITHUB_WORKSPACE/build-asan/stage1/bin/lean" --version
-
-      - name: 立即保存 ASan 构建 ccache
+        run: bash wasm-foundry/scripts/ci/native-build-stage1.sh asan
+      - name: '立即保存 ASan 构建 ccache'
         if: always() && steps.asan_ccache.outputs.cache-hit != 'true' && steps.asan_stage1_cache.outputs.cache-hit != 'true' && steps.asan_build.outcome == 'success'
         continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: /home/runner/.cache/ccache-asan
           key: asan-ccache-v1-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'CMakeLists.txt', 'src/CMakeLists.txt', 'src/kernel/**', 'src/runtime/**', 'src/library/**') }}
-
-      - name: 立即保存 Clang ASan+UBSan Stage 1 缓存
+      - name: '立即保存 Clang ASan+UBSan Stage 1 缓存'
         if: always() && steps.asan_stage1_cache.outputs.cache-hit != 'true' && steps.asan_build.outcome == 'success'
         continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: build-asan
           key: asan-stage1-v1-${{ hashFiles('CMakeLists.txt', 'src/**', 'tests/CMakeLists.txt', 'wasm-foundry/scripts/pin-lean.ts') }}
-
-      - name: 运行 C++ 显式栈内存安全语料库（RC / Unwind / Kernel / Loop）
+      - name: '运行 C++ 显式栈内存安全语料库（RC / Unwind / Kernel / Loop）'
         working-directory: wasm-foundry
         run: |
           node scripts/ci/run-cpp-sanitizer-gate.ts \

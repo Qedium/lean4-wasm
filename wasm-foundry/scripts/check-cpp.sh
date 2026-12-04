@@ -5,7 +5,7 @@
 # 上游 Lean runtime 与 `lean -c` 生成的 C 由上游自己负责，这里不扫：
 # 全量扫会产出几千条历史写法告警，最后只能把规则整体关掉。
 # yield-rec.cpp 依赖 emscripten.h，本机（以及只装了 clang 的 runner）没有该头文件，
-# 改由 depth-probe workflow 的 emcc 构建来覆盖，这里只做格式化。
+# 原生 `clang-tidy` 跳过该文件，这里仅对其进行 `clang-format` 格式检查。
 set -euo pipefail
 
 cd "$(dirname "$0")/.."

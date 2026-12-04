@@ -4,7 +4,7 @@ name: CPP Gate
 # 只覆盖 wasm-foundry/scripts 下的手写源码；上游 Lean runtime 与 `lean -c` 生成的 C 不扫，
 # 全量扫会产出几千条历史告警，规则只能整体关掉。
 #
-# 需要真正编译 wasm 的探针（yield-rec.cpp 依赖 emscripten.h）由 depth-probe workflow 覆盖。
+# 需要真正编译 wasm 的探针（yield-rec.cpp 依赖 emscripten.h），在本地无 emcc 时仅由 clang-format 校验格式，跳过原生 clang-tidy。
 on:
   push:
     branches: [wasm64-v4.36.0]

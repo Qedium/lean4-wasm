@@ -21,7 +21,6 @@ body:
         - spike-wasm64.yml（wasm64 smoke / deep / publish）
         - native-consistency-gate.yml（5 层门禁 + 双检验器）
         - cpp-gate.yml（clang-format / clang-tidy）
-        - depth-probe.yml（递归深度探针）
         - ci.yml（wasm-foundry 工具链）
         - modelscope.yml（镜像上传）
         - 不确定
