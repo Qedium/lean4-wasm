@@ -60,8 +60,9 @@ concurrency:
   cancel-in-progress: ${{ !(github.event_name == 'workflow_dispatch' && inputs.mode == 'publish') && github.event_name != 'schedule' && !(github.event_name == 'push' && github.ref == 'refs/heads/wasm64-v4.36.0') }}
 
 jobs:
+  # 不覆盖 name：分支保护的必需检查按 check 名匹配，改名会让所有 PR 卡在
+  # "Expected — Waiting for status to be reported"；要换中文名需先改分支保护。
   lint:
-    name: '增量审计与分层计划'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
