@@ -73,6 +73,10 @@ concurrency:
   group: spike-wasm64-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'publish' && 'publish' || github.ref_name }}
   cancel-in-progress: ${{ !(github.event_name == 'workflow_dispatch' && inputs.mode == 'publish') && github.event_name != 'schedule' && !(github.event_name == 'push' && github.ref == 'refs/heads/wasm64-v4.36.0') }}
 
+env:
+  # 固定 wasm-llvm commit：跟随默认分支 HEAD 时，patch-wasm64.sh 的锚点替换会随上游改动失效。
+  WASM_LLVM_REV: ef86aecd6a5224ce04ebe8dc325a882992a05a51
+
 jobs:
   # 便宜的门禁先跑：类型、lint、格式、单测、workflow 语法。
   # 任何一项不过就不该占用 6 小时的构建 runner。
@@ -279,7 +283,10 @@ jobs:
 
       - name: 准备 wasm-llvm 并切成 wasm64 + GMP
         run: |
-          git clone --depth 1 https://github.com/seo-rii/wasm-llvm.git wasm-llvm
+          git init -q wasm-llvm
+          git -C wasm-llvm remote add origin https://github.com/seo-rii/wasm-llvm.git
+          git -C wasm-llvm fetch -q --depth 1 origin "$WASM_LLVM_REV"
+          git -C wasm-llvm checkout -q FETCH_HEAD
           bash scripts/patch-wasm64.sh "$GITHUB_WORKSPACE/wasm-foundry"
           node "$GITHUB_WORKSPACE/wasm-foundry/scripts/ci/patch-symtab.ts" wasm-llvm/producer/lean-browser/scripts/gen-symtab.py
           # 跟 mathlib4 主线工具链对齐（版本见 scripts/pin-lean.ts），官方 olean 与 mathlib 缓存才能复用。
@@ -408,7 +415,10 @@ jobs:
 
       - name: 准备 wasm-llvm 并切成 wasm64 + GMP
         run: |
-          git clone --depth 1 https://github.com/seo-rii/wasm-llvm.git wasm-llvm
+          git init -q wasm-llvm
+          git -C wasm-llvm remote add origin https://github.com/seo-rii/wasm-llvm.git
+          git -C wasm-llvm fetch -q --depth 1 origin "$WASM_LLVM_REV"
+          git -C wasm-llvm checkout -q FETCH_HEAD
           bash scripts/patch-wasm64.sh "$GITHUB_WORKSPACE/wasm-foundry"
           node "$GITHUB_WORKSPACE/wasm-foundry/scripts/ci/patch-symtab.ts" wasm-llvm/producer/lean-browser/scripts/gen-symtab.py
           # 跟 mathlib4 主线工具链对齐（版本见 scripts/pin-lean.ts），官方 olean 与 mathlib 缓存才能复用。
@@ -791,7 +801,10 @@ jobs:
 
       - name: 准备 wasm-llvm 并切成 wasm64 + GMP
         run: |
-          git clone --depth 1 https://github.com/seo-rii/wasm-llvm.git wasm-llvm
+          git init -q wasm-llvm
+          git -C wasm-llvm remote add origin https://github.com/seo-rii/wasm-llvm.git
+          git -C wasm-llvm fetch -q --depth 1 origin "$WASM_LLVM_REV"
+          git -C wasm-llvm checkout -q FETCH_HEAD
           bash scripts/patch-wasm64.sh "$GITHUB_WORKSPACE/wasm-foundry"
           node "$GITHUB_WORKSPACE/wasm-foundry/scripts/ci/patch-symtab.ts" wasm-llvm/producer/lean-browser/scripts/gen-symtab.py
           node "$GITHUB_WORKSPACE/wasm-foundry/scripts/pin-lean.ts" "$GITHUB_WORKSPACE/wasm-foundry"
