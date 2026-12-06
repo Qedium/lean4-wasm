@@ -30,7 +30,7 @@ if [ "$MODE" = "--release" ]; then
 fi
 mkdir -p "$DIST"
 
-# 初始堆降到 256 MiB（与 wasm32 生产一致），按需扩展到 4 GiB：
+# 初始堆降到 256 MiB（与 wasm32 生产一致），按需扩展到 8 GiB（突破 4 GiB 寻址限制）：
 # 小文件不再无谓提交 512 MiB 线性内存，前端也能真实观测到 memory.grow。
 # 线程池与 wasm32 线上已验证的 16 对齐：48 个预创建 Worker 会让每个 Lean 进程启动时
 # 就占住 48 个 Worker 槽位，而 LSP `-j4` 的实际并发远低于 16；池耗尽时 Emscripten
@@ -41,7 +41,7 @@ emcc -sMEMORY64=1 -mtail-call -O3 -pthread -fwasm-exceptions @"$OBJ/objs.rsp" "$
   "$BUILD/lib/lean/libleancpp.a" "$BUILD/lib/lean/libleanrt.a" "$GMP/lib/libgmp.a" \
   "$BUILD/libuv/src/libuv/libuv.a" \
   -Wl,--gc-sections \
-  -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456 -sMAXIMUM_MEMORY=4294967296 \
+  -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456 -sMAXIMUM_MEMORY=8589934592 \
   -sSTACK_SIZE=16777216 -sDEFAULT_PTHREAD_STACK_SIZE=33554432 -sPTHREAD_POOL_SIZE=16 \
   -sMALLOC=mimalloc \
   "${DEBUG_FLAGS[@]}" \
