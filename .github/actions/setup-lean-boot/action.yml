@@ -1,0 +1,37 @@
+name: 'Setup official Lean bootstrap'
+description: 'Cache official Lean Linux bootstrap and optionally run ensure-boot.sh'
+inputs:
+  run-ensure:
+    description: 'Whether to run scripts/ci/ensure-boot.sh and resolve pin commit'
+    required: false
+    default: 'true'
+  cache-key-prefix:
+    description: 'Cache key prefix for official bootstrap'
+    required: false
+    default: 'wasm64-boot-v1'
+outputs:
+  dir:
+    description: 'Path to Lean bootstrap directory'
+    value: ${{ steps.boot.outputs.dir }}
+  commit:
+    description: 'Pinned Lean commit SHA'
+    value: ${{ steps.boot.outputs.commit }}
+runs:
+  using: 'composite'
+  steps:
+    - name: 'Cache official Lean bootstrap'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: wasm-foundry/work/lean-*-linux
+        key: ${{ inputs.cache-key-prefix }}-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts') }}
+    - name: 'Prepare bootstrap directory and commit'
+      id: boot
+      if: inputs.run-ensure == 'true'
+      shell: bash
+      working-directory: wasm-foundry
+      run: |
+        set -euo pipefail
+        BOOT="$(bash scripts/ci/ensure-boot.sh "$GITHUB_WORKSPACE/wasm-foundry")"
+        LEAN_COMMIT="$(node -e 'import("./scripts/pin-lean.ts").then((m) => process.stdout.write(m.resolveLeanPin().commit))')"
+        echo "dir=$BOOT" >> "$GITHUB_OUTPUT"
+        echo "commit=$LEAN_COMMIT" >> "$GITHUB_OUTPUT"
