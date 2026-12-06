@@ -1,11 +1,14 @@
 blank_issues_enabled: false
 contact_links:
-  - name: 前端 IDE、课程与 i18n 问题 / IDE, Lessons & i18n
+  - name: 提问、想法、翻译认领与课程讨论 / Discussions (Q&A, Ideas, i18n & Lessons)
+    url: https://github.com/Qedium/lean-init-ide/discussions
+    about: 开放讨论、用法咨询、想法提案、多语言翻译认领（#154）与课程反馈（#155）统一在主仓 Discussions 进行
+  - name: 前端 IDE、课程与游戏 Bug / IDE, Lessons & Games Issues
     url: https://github.com/Qedium/lean-init-ide/issues
-    about: Monaco 编辑器、交互式课程、Proof Arcade 挑战与多语言翻译请前往主应用仓提交
+    about: Monaco 编辑器、交互式课程、自然数游戏与 Proof Arcade 的具体工程缺陷请前往主应用仓提交
   - name: 组织路线图与协作入口 / Qedium Roadmap & Overview
     url: https://github.com/Qedium
-    about: 查看 Qedium 组织整体规划、Help Wanted 任务与赞助信息
+    about: 查看 Qedium 组织整体规划、协作指南与赞助信息
   - name: 上游 Lean 4 编译器本身问题 / Upstream Lean 4
     url: https://github.com/leanprover/lean4/issues
     about: 与 WebAssembly 无关、可在官方原生 Lean 4 稳定复现的编译器 Bug 请反馈至上游
