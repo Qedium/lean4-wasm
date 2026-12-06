@@ -5,7 +5,15 @@
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -31,6 +39,7 @@ export type ExtensionManifestEntry = {
 };
 
 export type UploadEntry = {
+  readonly name: string;
   readonly filePath: string;
   readonly key: string;
   readonly bytes: number;
@@ -38,10 +47,18 @@ export type UploadEntry = {
   readonly contentType: string;
 };
 
+export type PublishTarget = 'both' | 'r2' | 'modelscope';
+
 export type PublishPlan = {
   readonly extension: ExtensionManifestEntry;
   readonly uploadEntries: readonly UploadEntry[];
 };
+
+export type CommandExecutor = (
+  cmd: string,
+  args: readonly string[],
+  options?: { readonly cwd?: string; readonly env?: NodeJS.ProcessEnv },
+) => string;
 
 export type AwsExecutor = (args: readonly string[]) => string;
 
@@ -61,6 +78,10 @@ const deriveKeyPrefix = (assets: readonly ExtensionAssetEntry[]): string => {
   }
   return firstKey.slice(0, slash);
 };
+
+/** 魔搭镜像按 wasm64 扁平前缀存放（如 wasm-lean4/4.36.0-wasm64/<asset.name>），自动剥离 /extensions 或 /extensions/<id>。 */
+export const deriveModelScopePrefix = (assets: readonly ExtensionAssetEntry[]): string =>
+  deriveKeyPrefix(assets).replace(/\/extensions(?:\/[^/]+)?$/, '');
 
 /** 校验 artifact 解压目录内的 extensions.json 与可选 ondemand 依赖索引，生成 R2 上传计划与清单片段。 */
 export const buildPublishPlan = (options: {
@@ -96,6 +117,7 @@ export const buildPublishPlan = (options: {
       throw new Error(`${asset.name} SHA-256 校验失败`);
     }
     uploadEntries.push({
+      name: asset.name,
       filePath,
       key: asset.key,
       bytes: asset.bytes,
@@ -123,6 +145,7 @@ export const buildPublishPlan = (options: {
       uncompressedSha256: rawInfo.sha256,
     };
     uploadEntries.push({
+      name: depIndexAsset.name,
       filePath: ondemandZst,
       key: depIndexAsset.key,
       bytes: depIndexAsset.bytes,
@@ -227,11 +250,157 @@ export const uploadPlanToR2 = (options: {
   return { uploaded, skipped };
 };
 
+const LFS_RULES = [
+  '*.bin filter=lfs diff=lfs merge=lfs -text',
+  '*.gz filter=lfs diff=lfs merge=lfs -text',
+  '*.zst filter=lfs diff=lfs merge=lfs -text',
+  '*.json filter=lfs diff=lfs merge=lfs -text',
+  '*.wasm filter=lfs diff=lfs merge=lfs -text',
+  '*.pack filter=lfs diff=lfs merge=lfs -text',
+] as const;
+
+const defaultCmdExecutor: CommandExecutor = (cmd, args, options) =>
+  execFileSync(cmd, [...args], {
+    encoding: 'utf8',
+    cwd: options?.cwd,
+    env: options?.env,
+  });
+
+/**
+ * 幂等推送扩展资产到魔搭（ModelScope）公开数据集仓库（Git LFS 扁平目录 `<prefix>/<name>`）。
+ * 与 `wasm64-publish-modelscope.sh` 和前端 `assetSources()` 的镜像路径规则严格一致。
+ */
+export const uploadPlanToModelScope = (options: {
+  readonly entries: readonly UploadEntry[];
+  readonly extensionId: string;
+  readonly repo: string;
+  readonly prefix: string;
+  readonly workDir: string;
+  readonly token: string;
+  readonly dryRun?: boolean;
+  readonly execCmd?: CommandExecutor;
+  readonly log?: (line: string) => void;
+}): { readonly copied: number; readonly pushed: boolean } => {
+  const execCmd = options.execCmd ?? defaultCmdExecutor;
+  const log = options.log ?? ((line: string) => console.log(line));
+  const seenNames = new Set<string>();
+  for (const entry of options.entries) {
+    if (seenNames.has(entry.name)) {
+      throw new Error(`modelscope 扁平布局出现重名资产: ${entry.name}`);
+    }
+    seenNames.add(entry.name);
+  }
+
+  if (options.dryRun) {
+    for (const entry of options.entries) {
+      log(
+        `dry-run modelscope://${options.repo}/${options.prefix}/${entry.name} (${entry.bytes} bytes)`,
+      );
+    }
+    return { copied: options.entries.length, pushed: false };
+  }
+
+  if (!options.token) {
+    throw new Error('缺少 MODELSCOPE_TOKEN（可传 --dry-run 仅校验不推送）');
+  }
+
+  const repoUrl = `https://www.modelscope.cn/datasets/${options.repo}.git`;
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    MODELSCOPE_TOKEN: options.token,
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_LFS_SKIP_SMUDGE: '1',
+  };
+  const helper =
+    '!f() { test "$1" = get && printf "username=%s\\npassword=%s\\n" "oauth2" "$MODELSCOPE_TOKEN"; }; f';
+
+  rmSync(options.workDir, { recursive: true, force: true });
+  execCmd(
+    'git',
+    [
+      '-c',
+      'credential.helper=',
+      '-c',
+      `credential.helper=${helper}`,
+      'clone',
+      '--depth',
+      '1',
+      repoUrl,
+      options.workDir,
+    ],
+    { env },
+  );
+  execCmd('git', ['config', 'user.name', 'github-actions[bot]'], { cwd: options.workDir, env });
+  execCmd(
+    'git',
+    ['config', 'user.email', '41898282+github-actions[bot]@users.noreply.github.com'],
+    {
+      cwd: options.workDir,
+      env,
+    },
+  );
+  execCmd('git', ['config', 'credential.helper', ''], { cwd: options.workDir, env });
+  execCmd('git', ['config', '--add', 'credential.helper', helper], { cwd: options.workDir, env });
+  execCmd('git', ['lfs', 'install', '--local'], { cwd: options.workDir, env });
+
+  const attrPath = path.join(options.workDir, '.gitattributes');
+  let attrs = existsSync(attrPath) ? readFileSync(attrPath, 'utf8') : '';
+  for (const rule of LFS_RULES) {
+    if (!attrs.includes(rule)) {
+      attrs = `${attrs}${attrs && !attrs.endsWith('\n') ? '\n' : ''}${rule}\n`;
+    }
+  }
+  writeFileSync(attrPath, attrs);
+
+  // 清理历史误落在 `<prefix>/extensions/<extensionId>` 下的重复子目录，保持与前端 `assetSources()` 扁平布局一致。
+  const staleNestedDir = path.join(
+    options.workDir,
+    options.prefix,
+    'extensions',
+    options.extensionId,
+  );
+  if (existsSync(staleNestedDir)) {
+    rmSync(staleNestedDir, { recursive: true, force: true });
+  }
+
+  for (const entry of options.entries) {
+    const target = path.join(options.workDir, options.prefix, entry.name);
+    mkdirSync(path.dirname(target), { recursive: true });
+    copyFileSync(entry.filePath, target);
+  }
+
+  execCmd('git', ['add', '-A'], { cwd: options.workDir, env });
+  const status = execCmd('git', ['status', '--porcelain'], { cwd: options.workDir, env });
+  if (!status.trim()) {
+    log(`modelscope: ${options.prefix} (${options.extensionId}) 已最新，无需提交`);
+    return { copied: options.entries.length, pushed: false };
+  }
+
+  execCmd(
+    'git',
+    [
+      'commit',
+      '-m',
+      `assets: ${options.prefix} ${options.extensionId} (${options.entries.length} files)`,
+    ],
+    { cwd: options.workDir, env },
+  );
+  execCmd('git', ['push', 'origin', 'master'], { cwd: options.workDir, env });
+  log(
+    `modelscope: uploaded ${options.repo}/${options.prefix} (${options.extensionId}, ${options.entries.length} files)`,
+  );
+  return { copied: options.entries.length, pushed: true };
+};
+
 const parseArgs = (argv: readonly string[]) => {
   let artifactDir = '';
   let bucket = process.env.R2_BUCKET || 'lean4-ide-releases';
   let endpoint = process.env.R2_ENDPOINT || '';
   let mode: 'eager' | 'on-demand' | undefined;
+  let target: PublishTarget = 'r2';
+  let modelScopeRepo = process.env.MODELSCOPE_REPO || 'HQZMSu/lean4-assets';
+  let modelScopePrefix = '';
+  let modelScopeWorkDir = path.resolve('work/ms-repo');
   let outJson = '';
   let dryRun = false;
 
@@ -250,6 +419,18 @@ const parseArgs = (argv: readonly string[]) => {
     } else if (arg === '--mode' && (next === 'eager' || next === 'on-demand')) {
       mode = next;
       i += 1;
+    } else if (arg === '--target' && (next === 'both' || next === 'r2' || next === 'modelscope')) {
+      target = next;
+      i += 1;
+    } else if (arg === '--modelscope-repo' && next) {
+      modelScopeRepo = next;
+      i += 1;
+    } else if (arg === '--modelscope-prefix' && next) {
+      modelScopePrefix = next;
+      i += 1;
+    } else if (arg === '--modelscope-workdir' && next) {
+      modelScopeWorkDir = path.resolve(next);
+      i += 1;
     } else if (arg === '--out-json' && next) {
       outJson = next;
       i += 1;
@@ -257,7 +438,18 @@ const parseArgs = (argv: readonly string[]) => {
       dryRun = true;
     }
   }
-  return { artifactDir, bucket, endpoint, mode, outJson, dryRun };
+  return {
+    artifactDir,
+    bucket,
+    endpoint,
+    mode,
+    target,
+    modelScopeRepo,
+    modelScopePrefix,
+    modelScopeWorkDir,
+    outJson,
+    dryRun,
+  };
 };
 
 const main = () => {
@@ -269,21 +461,43 @@ const main = () => {
     artifactDir: args.artifactDir,
     ...(args.mode ? { mode: args.mode } : {}),
   });
-  if (!args.dryRun && !args.endpoint) {
-    throw new Error('缺少 R2_ENDPOINT（可传 --dry-run 仅校验并生成清单片段）');
+
+  const doR2 = args.target === 'both' || args.target === 'r2';
+  const doModelScope = args.target === 'both' || args.target === 'modelscope';
+
+  let r2Result = { uploaded: 0, skipped: 0 };
+  if (doR2) {
+    if (!args.dryRun && !args.endpoint) {
+      throw new Error('缺少 R2_ENDPOINT（可传 --dry-run 仅校验并生成清单片段）');
+    }
+    r2Result = uploadPlanToR2({
+      entries: plan.uploadEntries,
+      bucket: args.bucket,
+      endpoint: args.endpoint || 'https://dry-run.invalid',
+      dryRun: args.dryRun,
+    });
   }
-  const result = uploadPlanToR2({
-    entries: plan.uploadEntries,
-    bucket: args.bucket,
-    endpoint: args.endpoint || 'https://dry-run.invalid',
-    dryRun: args.dryRun,
-  });
+
+  let msResult = { copied: 0, pushed: false };
+  if (doModelScope) {
+    const prefix = args.modelScopePrefix || deriveModelScopePrefix(plan.extension.assets);
+    msResult = uploadPlanToModelScope({
+      entries: plan.uploadEntries,
+      extensionId: plan.extension.id,
+      repo: args.modelScopeRepo,
+      prefix,
+      workDir: args.modelScopeWorkDir,
+      token: process.env.MODELSCOPE_TOKEN || '',
+      dryRun: args.dryRun,
+    });
+  }
+
   const snippet = `${JSON.stringify(plan.extension, null, 2)}\n`;
   if (args.outJson) {
     writeFileSync(args.outJson, snippet);
   }
   console.log(
-    `publish-mathlib-r2 done: id=${plan.extension.id} mode=${plan.extension.mode} uploaded=${result.uploaded} skipped=${result.skipped}`,
+    `publish-mathlib-r2 done: id=${plan.extension.id} mode=${plan.extension.mode} target=${args.target} r2(uploaded=${r2Result.uploaded},skipped=${r2Result.skipped}) modelscope(copied=${msResult.copied},pushed=${msResult.pushed})`,
   );
 };
 

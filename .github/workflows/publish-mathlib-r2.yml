@@ -1,8 +1,8 @@
-name: Publish Mathlib Artifact to R2
-run-name: Publish ${{ inputs.artifact_name }} (run ${{ inputs.run_id }}) to R2
+name: Runtime · Publish Mathlib (R2 & ModelScope)
+run-name: Publish ${{ inputs.artifact_name }} (run ${{ inputs.run_id }}) -> ${{ inputs.publish_target || 'both' }}
 
-# 手动把已完成的 mathlib-full / mathlib-core-tactics workflow artifact 幂等上传到 Cloudflare R2，
-# 并生成可直接合入 Qedium/lean-init-ide `config/lean4-wasm64-runtime.json` 的扩展清单片段（无需重跑构建）。
+# 手动把已完成的 mathlib-full / mathlib-core-tactics workflow artifact 幂等发布到 Cloudflare R2
+# 及/或魔搭（ModelScope）国内镜像，并生成可直接合入 Qedium/lean-init-ide `config/lean4-wasm64-runtime.json` 的清单片段。
 on:
   workflow_dispatch:
     inputs:
@@ -26,8 +26,17 @@ on:
           - on-demand
           - eager
         default: on-demand
+      publish_target:
+        description: 发布目标（both = R2 + 魔搭镜像，或单选其一）
+        required: false
+        type: choice
+        options:
+          - both
+          - r2
+          - modelscope
+        default: both
       dry_run:
-        description: 仅校验 SHA-256 并生成清单片段，不上传 R2
+        description: 仅校验 SHA-256 并生成清单片段，不上传远端
         required: false
         type: boolean
         default: false
@@ -37,13 +46,13 @@ permissions:
   actions: read
 
 concurrency:
-  group: publish-mathlib-r2-${{ inputs.artifact_name }}
+  group: publish-mathlib-${{ inputs.artifact_name }}-${{ inputs.publish_target || 'both' }}
   cancel-in-progress: false
 
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - name: 检出仓库
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -63,7 +72,7 @@ jobs:
           name: ${{ inputs.artifact_name }}
           path: wasm-foundry/work/publish-artifact
 
-      - name: 校验分片并幂等上传到 Cloudflare R2
+      - name: 校验分片并幂等发布到 R2 / 魔搭镜像
         working-directory: wasm-foundry
         env:
           R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
@@ -71,7 +80,10 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
+          MODELSCOPE_TOKEN: ${{ secrets.MODELSCOPE_TOKEN }}
+          MODELSCOPE_REPO: HQZMSu/lean4-assets
           INPUT_MODE: ${{ inputs.mode }}
+          INPUT_TARGET: ${{ inputs.publish_target || 'both' }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
           INPUT_ARTIFACT_NAME: ${{ inputs.artifact_name }}
           INPUT_RUN_ID: ${{ inputs.run_id }}
@@ -79,11 +91,20 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$INPUT_DRY_RUN" != "true" ]; then
-            if [ -z "${R2_ENDPOINT:-}" ] || [ -z "${AWS_ACCESS_KEY_ID:-}" ] || [ -z "${AWS_SECRET_ACCESS_KEY:-}" ]; then
-              echo "::error::缺少 R2 secrets（R2_ENDPOINT / R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY）"
-              exit 1
+            if [ "$INPUT_TARGET" = "both" ] || [ "$INPUT_TARGET" = "r2" ]; then
+              if [ -z "${R2_ENDPOINT:-}" ] || [ -z "${AWS_ACCESS_KEY_ID:-}" ] || [ -z "${AWS_SECRET_ACCESS_KEY:-}" ]; then
+                echo "::error::缺少 R2 secrets（R2_ENDPOINT / R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY）"
+                exit 1
+              fi
+              command -v aws >/dev/null || (sudo apt-get update && sudo apt-get install -y awscli)
             fi
-            command -v aws >/dev/null || (sudo apt-get update && sudo apt-get install -y awscli)
+            if [ "$INPUT_TARGET" = "both" ] || [ "$INPUT_TARGET" = "modelscope" ]; then
+              if [ -z "${MODELSCOPE_TOKEN:-}" ]; then
+                echo "::error::缺少 MODELSCOPE_TOKEN secret"
+                exit 1
+              fi
+              command -v git-lfs >/dev/null || (sudo apt-get update && sudo apt-get install -y git-lfs)
+            fi
           fi
           extra_args=()
           if [ "$INPUT_DRY_RUN" = "true" ]; then
@@ -92,13 +113,14 @@ jobs:
           node scripts/ci/publish-mathlib-r2.ts \
             --artifact-dir work/publish-artifact \
             --mode "$INPUT_MODE" \
+            --target "$INPUT_TARGET" \
             --out-json work/extension-manifest-snippet.json \
             "${extra_args[@]}"
           {
-            echo "## Publish Mathlib Artifact to R2"
+            echo "## Publish Mathlib Artifact"
             echo ""
             echo "- Artifact: \`${INPUT_ARTIFACT_NAME}\` (run \`${INPUT_RUN_ID}\`)"
-            echo "- Mode: \`${INPUT_MODE}\` · Dry run: \`${INPUT_DRY_RUN}\`"
+            echo "- Target: \`${INPUT_TARGET}\` · Mode: \`${INPUT_MODE}\` · Dry run: \`${INPUT_DRY_RUN}\`"
             echo "- Manifest snippet uploaded as artifact \`${INPUT_ARTIFACT_NAME}-manifest-snippet\`."
           } >> "$GITHUB_STEP_SUMMARY"
 
