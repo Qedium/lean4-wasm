@@ -4,7 +4,8 @@
  * 1. 拦截旧组织名 `lean-online` 残留（链接、徽章、配置一起拦）；
  * 2. 拦截「本仓 Issues 已关闭」这类过时声明；
  * 3. 校验 `wasm-foundry/docs/` 内 Markdown 相对链接；
- * 4. 校验 `DIVERGENCES.md` 的 DIV-ID 与 `scripts/lib/divergences.ts` 双向一致。
+ * 4. 校验 `DIVERGENCES.md` 的 DIV-ID 与 `scripts/lib/divergences.ts` 双向一致；
+ * 5. 校验根 `README.md` 与 `.github/ISSUE_TEMPLATE/config.yml` 的 Discussions 入口同步，并拦截已关闭/已迁移工单回流。
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
@@ -45,6 +46,23 @@ const STALE_ISSUE_CLAIMS = [
   /Issues and Discussions are disabled/i,
   /disabled on purpose/i,
   /关闭了\s*Issues/,
+];
+
+const FORBIDDEN_CLOSED_COMMUNITY_REFS = [
+  'https://github.com/Qedium/lean-init-ide/issues/76',
+  'https://github.com/Qedium/lean-init-ide/issues/77',
+  'https://github.com/Qedium/lean-init-ide/issues/96',
+  'https://github.com/Qedium/lean-init-ide/issues/97',
+  'https://github.com/Qedium/lean4-wasm/issues/7',
+  'https://github.com/Qedium/lean-init-ide/discussions/81',
+  'https://github.com/Qedium/lean-init-ide/discussions/84',
+];
+
+const REQUIRED_README_DISCUSSIONS = [
+  'https://github.com/Qedium/lean-init-ide/discussions',
+  'https://github.com/Qedium/lean-init-ide/discussions/74',
+  'https://github.com/Qedium/lean-init-ide/discussions/154',
+  'https://github.com/Qedium/lean-init-ide/discussions/155',
 ];
 
 const rel = (rootDir, file) => relative(rootDir, file).split('\\').join('/');
@@ -143,6 +161,52 @@ const checkDivergenceRegistry = (rootDir, errors) => {
   }
 };
 
+const extractGitHubUrls = (text) => {
+  const urls = new Set();
+  for (const match of text.matchAll(
+    /https:\/\/github\.com\/Qedium\/[A-Za-z0-9_.-]+\/(?:discussions|issues)(?:\/(?:categories\/[A-Za-z0-9_-]+|\d+))?/g,
+  )) {
+    urls.add(match[0]);
+  }
+  return urls;
+};
+
+const checkCommunityChannelRefs = (rootDir, errors) => {
+  const entryFiles = [
+    'README.md',
+    'AGENTS.md',
+    '.github/ISSUE_TEMPLATE/config.yml',
+    'wasm-foundry/README.md',
+    'wasm-foundry/README.en.md',
+  ];
+
+  for (const relPath of entryFiles) {
+    const abs = resolve(rootDir, relPath);
+    if (!existsSync(abs)) continue;
+    const urls = extractGitHubUrls(read(abs));
+    for (const forbidden of FORBIDDEN_CLOSED_COMMUNITY_REFS) {
+      if (urls.has(forbidden)) {
+        errors.push(`${relPath}: 仍引用已关闭或已迁移的历史工单/讨论 ${forbidden}`);
+      }
+    }
+  }
+
+  const configPath = resolve(rootDir, '.github/ISSUE_TEMPLATE/config.yml');
+  const readmePath = resolve(rootDir, 'README.md');
+  if (existsSync(configPath) && existsSync(readmePath)) {
+    const configUrls = extractGitHubUrls(read(configPath));
+    const readmeUrls = extractGitHubUrls(read(readmePath));
+    if (!configUrls.has('https://github.com/Qedium/lean-init-ide/discussions')) {
+      errors.push('.github/ISSUE_TEMPLATE/config.yml: 缺少主仓 Discussions 分流入口');
+    }
+    for (const required of REQUIRED_README_DISCUSSIONS) {
+      if (!readmeUrls.has(required)) {
+        errors.push(`README.md: 缺少与主仓 Discussions 同步的协作入口 ${required}`);
+      }
+    }
+  }
+};
+
 /** 返回人类可读的错误列表；空数组表示通过。 */
 export const verifyNarrative = (rootDir) => {
   const errors = [];
@@ -151,6 +215,7 @@ export const verifyNarrative = (rootDir) => {
   checkStaleIssueClaims(files, rootDir, errors);
   checkDocLinks(rootDir, errors);
   checkDivergenceRegistry(rootDir, errors);
+  checkCommunityChannelRefs(rootDir, errors);
   return errors;
 };
 

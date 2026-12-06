@@ -76,4 +76,30 @@ describe('verify-narrative 叙事与契约门禁', () => {
     expect(errors.some((error) => error.includes('缺少代码中已登记的 DIV-001'))).toBe(true);
     expect(errors.some((error) => error.includes('DIV-999 未在 divergences.ts 登记'))).toBe(true);
   });
+
+  it('拦截 README 与 ISSUE_TEMPLATE Discussions 入口失步及已关闭工单回流', () => {
+    const ok = verifyNarrative(
+      makeFixture({
+        '.github/ISSUE_TEMPLATE/config.yml':
+          'contact_links:\n  - url: https://github.com/Qedium/lean-init-ide/discussions\n',
+        'README.md': [
+          'https://github.com/Qedium/lean-init-ide/discussions',
+          'https://github.com/Qedium/lean-init-ide/discussions/74',
+          'https://github.com/Qedium/lean-init-ide/discussions/154',
+          'https://github.com/Qedium/lean-init-ide/discussions/155',
+        ].join('\n'),
+      }),
+    );
+    expect(ok).toEqual([]);
+
+    const bad = verifyNarrative(
+      makeFixture({
+        '.github/ISSUE_TEMPLATE/config.yml':
+          'contact_links:\n  - url: https://github.com/Qedium/lean-init-ide/discussions\n',
+        'README.md': 'https://github.com/Qedium/lean-init-ide/issues/97\n',
+      }),
+    );
+    expect(bad.some((error) => error.includes('issues/97'))).toBe(true);
+    expect(bad.some((error) => error.includes('discussions/154'))).toBe(true);
+  });
 });
