@@ -1,0 +1,13 @@
+# Qedium soft-fork ownership overrides upstream root CODEOWNERS without
+# introducing merge conflicts on upstream's root CODEOWNERS file.
+# GitHub gives `.github/CODEOWNERS` precedence over root `CODEOWNERS`.
+
+* @3y3y3y-huaiji
+/.github/ @3y3y3y-huaiji
+/wasm-foundry/ @3y3y3y-huaiji
+/src/CMakeLists.txt @3y3y3y-huaiji
+/src/include/lean/lean.h @3y3y3y-huaiji
+/src/kernel/replace_fn.cpp @3y3y3y-huaiji
+/src/Lean/Meta/WHNF.lean @3y3y3y-huaiji
+/src/Lean/Meta/Tactic/Simp/Main.lean @3y3y3y-huaiji
+/src/library/ir_interpreter.cpp @3y3y3y-huaiji
