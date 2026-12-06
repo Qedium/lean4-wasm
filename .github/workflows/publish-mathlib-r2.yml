@@ -1,0 +1,110 @@
+name: Publish Mathlib Artifact to R2
+run-name: Publish ${{ inputs.artifact_name }} (run ${{ inputs.run_id }}) to R2
+
+# 手动把已完成的 mathlib-full / mathlib-core-tactics workflow artifact 幂等上传到 Cloudflare R2，
+# 并生成可直接合入 Qedium/lean-init-ide `config/lean4-wasm64-runtime.json` 的扩展清单片段（无需重跑构建）。
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 源工作流 Run ID（例如 mathlib-full 47619922724 / mathlib-core-tactics 47619918915）
+        required: true
+        type: string
+      artifact_name:
+        description: 要发布的 Artifact 名称
+        required: true
+        type: choice
+        options:
+          - mathlib-full
+          - mathlib-core-tactics
+        default: mathlib-full
+      mode:
+        description: 扩展加载模式（mathlib-full 推荐 on-demand）
+        required: true
+        type: choice
+        options:
+          - on-demand
+          - eager
+        default: on-demand
+      dry_run:
+        description: 仅校验 SHA-256 并生成清单片段，不上传 R2
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: publish-mathlib-r2-${{ inputs.artifact_name }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 1
+
+      - name: 安装 Node 24
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+
+      - name: 下载已构建的 Mathlib Artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          name: ${{ inputs.artifact_name }}
+          path: wasm-foundry/work/publish-artifact
+
+      - name: 校验分片并幂等上传到 Cloudflare R2
+        working-directory: wasm-foundry
+        env:
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET || 'lean4-ide-releases' }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          INPUT_MODE: ${{ inputs.mode }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_ARTIFACT_NAME: ${{ inputs.artifact_name }}
+          INPUT_RUN_ID: ${{ inputs.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$INPUT_DRY_RUN" != "true" ]; then
+            if [ -z "${R2_ENDPOINT:-}" ] || [ -z "${AWS_ACCESS_KEY_ID:-}" ] || [ -z "${AWS_SECRET_ACCESS_KEY:-}" ]; then
+              echo "::error::缺少 R2 secrets（R2_ENDPOINT / R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY）"
+              exit 1
+            fi
+            command -v aws >/dev/null || (sudo apt-get update && sudo apt-get install -y awscli)
+          fi
+          extra_args=()
+          if [ "$INPUT_DRY_RUN" = "true" ]; then
+            extra_args+=(--dry-run)
+          fi
+          node scripts/ci/publish-mathlib-r2.ts \
+            --artifact-dir work/publish-artifact \
+            --mode "$INPUT_MODE" \
+            --out-json work/extension-manifest-snippet.json \
+            "${extra_args[@]}"
+          {
+            echo "## Publish Mathlib Artifact to R2"
+            echo ""
+            echo "- Artifact: \`${INPUT_ARTIFACT_NAME}\` (run \`${INPUT_RUN_ID}\`)"
+            echo "- Mode: \`${INPUT_MODE}\` · Dry run: \`${INPUT_DRY_RUN}\`"
+            echo "- Manifest snippet uploaded as artifact \`${INPUT_ARTIFACT_NAME}-manifest-snippet\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 上传生成的清单片段
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ inputs.artifact_name }}-manifest-snippet
+          path: wasm-foundry/work/extension-manifest-snippet.json
+          retention-days: 14
