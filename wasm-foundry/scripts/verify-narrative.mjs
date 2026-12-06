@@ -161,6 +161,16 @@ const checkDivergenceRegistry = (rootDir, errors) => {
   }
 };
 
+const extractGitHubUrls = (text) => {
+  const urls = new Set();
+  for (const match of text.matchAll(
+    /https:\/\/github\.com\/Qedium\/[A-Za-z0-9_.-]+\/(?:discussions|issues)(?:\/(?:categories\/[A-Za-z0-9_-]+|\d+))?/g,
+  )) {
+    urls.add(match[0]);
+  }
+  return urls;
+};
+
 const checkCommunityChannelRefs = (rootDir, errors) => {
   const entryFiles = [
     'README.md',
@@ -173,9 +183,9 @@ const checkCommunityChannelRefs = (rootDir, errors) => {
   for (const relPath of entryFiles) {
     const abs = resolve(rootDir, relPath);
     if (!existsSync(abs)) continue;
-    const content = read(abs);
+    const urls = extractGitHubUrls(read(abs));
     for (const forbidden of FORBIDDEN_CLOSED_COMMUNITY_REFS) {
-      if (content.includes(forbidden)) {
+      if (urls.has(forbidden)) {
         errors.push(`${relPath}: 仍引用已关闭或已迁移的历史工单/讨论 ${forbidden}`);
       }
     }
@@ -184,13 +194,13 @@ const checkCommunityChannelRefs = (rootDir, errors) => {
   const configPath = resolve(rootDir, '.github/ISSUE_TEMPLATE/config.yml');
   const readmePath = resolve(rootDir, 'README.md');
   if (existsSync(configPath) && existsSync(readmePath)) {
-    const config = read(configPath);
-    const readme = read(readmePath);
-    if (!config.includes('https://github.com/Qedium/lean-init-ide/discussions')) {
+    const configUrls = extractGitHubUrls(read(configPath));
+    const readmeUrls = extractGitHubUrls(read(readmePath));
+    if (!configUrls.has('https://github.com/Qedium/lean-init-ide/discussions')) {
       errors.push('.github/ISSUE_TEMPLATE/config.yml: 缺少主仓 Discussions 分流入口');
     }
     for (const required of REQUIRED_README_DISCUSSIONS) {
-      if (!readme.includes(required)) {
+      if (!readmeUrls.has(required)) {
         errors.push(`README.md: 缺少与主仓 Discussions 同步的协作入口 ${required}`);
       }
     }
