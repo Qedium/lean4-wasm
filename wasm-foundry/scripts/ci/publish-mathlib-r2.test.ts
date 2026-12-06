@@ -1,9 +1,14 @@
 import { createHash } from 'node:crypto';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { buildPublishPlan, uploadPlanToR2 } from './publish-mathlib-r2.ts';
+import {
+  buildPublishPlan,
+  deriveModelScopePrefix,
+  uploadPlanToModelScope,
+  uploadPlanToR2,
+} from './publish-mathlib-r2.ts';
 
 const sha256 = (data: Uint8Array): string => createHash('sha256').update(data).digest('hex');
 
@@ -139,5 +144,56 @@ describe('publish-mathlib-r2', () => {
     });
     expect(res).toEqual({ uploaded: 1, skipped: 1 });
     expect(execAws).toHaveBeenCalledWith(expect.arrayContaining(['put-object', '--cache-control']));
+  });
+
+  it('推导出魔搭扁平前缀，并支持 dry-run 与 Git LFS 幂等推送', () => {
+    const dir = makeArtifactDir(true);
+    const plan = buildPublishPlan({ artifactDir: dir });
+    expect(deriveModelScopePrefix(plan.extension.assets)).toBe('wasm-lean4/4.36.0-wasm64');
+
+    const workDir = mkdtempSync(path.join(os.tmpdir(), 'publish-ms-work-'));
+    tempDirs.push(workDir);
+
+    const dry = uploadPlanToModelScope({
+      entries: plan.uploadEntries,
+      extensionId: plan.extension.id,
+      repo: 'HQZMSu/lean4-assets',
+      prefix: 'wasm-lean4/4.36.0-wasm64',
+      workDir,
+      token: '',
+      dryRun: true,
+      log: () => {},
+    });
+    expect(dry).toEqual({ copied: 3, pushed: false });
+
+    const calls: Array<{ cmd: string; args: readonly string[] }> = [];
+    const execCmd = vi.fn((cmd: string, args: readonly string[]) => {
+      calls.push({ cmd, args });
+      if (args.includes('clone')) {
+        mkdirSync(workDir, { recursive: true });
+      }
+      if (args[0] === 'status')
+        return '?? wasm-lean4/4.36.0-wasm64/lean-mathlib-full-64.index.json\n';
+      return '';
+    });
+
+    const pushed = uploadPlanToModelScope({
+      entries: plan.uploadEntries,
+      extensionId: plan.extension.id,
+      repo: 'HQZMSu/lean4-assets',
+      prefix: 'wasm-lean4/4.36.0-wasm64',
+      workDir,
+      token: 'secret-token',
+      execCmd,
+      log: () => {},
+    });
+    expect(pushed).toEqual({ copied: 3, pushed: true });
+    expect(
+      existsSync(path.join(workDir, 'wasm-lean4/4.36.0-wasm64/mathlib-ondemand-index.json.zst')),
+    ).toBe(true);
+    expect(readFileSync(path.join(workDir, '.gitattributes'), 'utf8')).toContain(
+      '*.zst filter=lfs',
+    );
+    expect(calls.some((c) => c.args[0] === 'push')).toBe(true);
   });
 });
