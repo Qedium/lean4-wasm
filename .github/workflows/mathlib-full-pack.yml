@@ -4,10 +4,6 @@ name: mathlib-full pack
 # 官方 Lean 4.36.0 引导包 + Mathlib v4.36.0 预编译缓存 → 六类产物 → zstd 分片扩展包，
 # 并导出全量 import 图索引。只产出 workflow artifact，不发布到 R2 / Release / ModelScope。
 on:
-  push:
-    paths:
-      - '.github/workflows/mathlib-full-pack.yml'
-      - 'wasm-foundry/scripts/ci/run-mathlib-full-pack.sh'
   workflow_dispatch:
 
 permissions:

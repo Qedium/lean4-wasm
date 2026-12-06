@@ -4,12 +4,6 @@ name: mathlib-ondemand-plan
 # 模块级 import 图与依赖有序分块索引。用于回答「全量 Mathlib 在 wasm 下需要多少模块、
 # 切多少块、目标战术闭包只占多少」这类容量问题，并作为运行时 loader 的输入。
 on:
-  push:
-    paths:
-      - 'wasm-foundry/scripts/mathlib-on-demand.ts'
-      - 'wasm-foundry/scripts/mathlib-slice.ts'
-      - 'wasm-foundry/scripts/ci/mathlib-core-tactics.ts'
-      - '.github/workflows/mathlib-ondemand-plan.yml'
   workflow_dispatch:
     inputs:
       mathlib_ref:

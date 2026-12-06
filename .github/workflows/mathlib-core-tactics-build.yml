@@ -5,9 +5,6 @@ name: mathlib-core-tactics build
 # 并用已发布的 wasm64 运行时编译 7 个战术 fixture 作为闭环门禁。
 # 重活：全量缓存下载与打包都在 GitHub Actions runner 上执行，不在低内存沙箱本地跑。
 on:
-  push:
-    paths:
-      - '.github/workflows/mathlib-core-tactics-build.yml'
   workflow_dispatch:
 
 permissions:
