@@ -12,23 +12,11 @@ inputs:
 runs:
   using: 'composite'
   steps:
-    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+    - uses: Qedium/.github/.github/actions/node-pnpm@309c5eeb31e6b0029a1e72ef19c69bb10d4cf197
       with:
-        version: 12.18.0
-    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-      with:
-        node-version: 24
-        cache: pnpm
+        node-version: '24'
+        pnpm-version: '12.18.0'
         cache-dependency-path: wasm-foundry/pnpm-lock.yaml
-    - name: 'Install wasm-foundry dependencies'
-      if: inputs.install == 'true'
-      shell: bash
-      working-directory: wasm-foundry
-      env:
-        PREFER_OFFLINE: ${{ inputs.prefer-offline }}
-      run: |
-        if [ "$PREFER_OFFLINE" = "true" ]; then
-          pnpm install --frozen-lockfile --prefer-offline
-        else
-          pnpm install --frozen-lockfile
-        fi
+        working-directory: wasm-foundry
+        install: ${{ inputs.install }}
+        prefer-offline: ${{ inputs.prefer-offline }}

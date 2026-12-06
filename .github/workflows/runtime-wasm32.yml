@@ -323,6 +323,7 @@ jobs:
   publish:
     name: 发布 4.36 运行时资产
     needs: finish
+    environment: production-assets
     if: >-
       !cancelled() && (
         (needs.finish.result == 'success' && (
