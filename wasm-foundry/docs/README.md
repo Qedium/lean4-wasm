@@ -13,6 +13,7 @@
 | [DIVERGENCES.md](DIVERGENCES.md) | 软 Fork 有意行为差异登记簿（`DIV-ID` 与 `scripts/lib/divergences.ts` 双向强制一致） |
 | [CONTRACT-SYNC.md](CONTRACT-SYNC.md) | 与主应用仓 `Qedium/lean-init-ide` 的运行时清单契约同步与发布校验流程 |
 | [MUTUAL-TAILCALL-TRAMPOLINE.md](MUTUAL-TAILCALL-TRAMPOLINE.md) | 解释器互尾调用 trampoline 与显式工作栈改造设计 |
+| [ON-DEMAND.md](ON-DEMAND.md) | 全量 Mathlib 按需加载分块规划、核心战术闭包摸底与浏览器端加载器设计 |
 
 ## 历史实验归档
 

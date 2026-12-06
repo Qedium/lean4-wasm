@@ -13,6 +13,7 @@ This directory maintains the architectural decisions, intentional divergence reg
 | [DIVERGENCES.en.md](DIVERGENCES.en.md) | Intentional divergence registry (`DIV-ID` bidirectionally enforced against `scripts/lib/divergences.ts`) |
 | [CONTRACT-SYNC.en.md](CONTRACT-SYNC.en.md) | Runtime manifest contract sync and release handoff SOP with `Qedium/lean-init-ide` |
 | [MUTUAL-TAILCALL-TRAMPOLINE.en.md](MUTUAL-TAILCALL-TRAMPOLINE.en.md) | Interpreter mutual tail-call trampoline and explicit heap work-stack design |
+| [ON-DEMAND.en.md](ON-DEMAND.en.md) | Full Mathlib on-demand chunk planning, core-tactic closure sizing, and browser loader design |
 
 ## Archived Experiments
 

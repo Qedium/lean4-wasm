@@ -42,9 +42,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'smoke 只验 Init；deep 追加 Mathlib 与 release；publish 从指定 deep run 发布；cross-diff 基于缓存产物快速跑双端差分'
+        description: 'smoke 只验 Init；deep 追加 Mathlib 与 release；core-tactics 构建 Mathlib 核心战术+ℝ 扩展；publish 从指定 deep run 发布；cross-diff 基于缓存产物快速跑双端差分'
         type: choice
-        options: [smoke, deep, publish, cross-diff]
+        options: [smoke, deep, core-tactics, publish, cross-diff]
         default: smoke
       source_run_id:
         description: 'mode=publish 或 cross-diff 时复用的 workflow run ID（需包含 wasm64-runtime-release 产物）'
@@ -117,11 +117,65 @@ jobs:
           PUSH_BEFORE: ${{ github.event.before }}
         run: bash wasm-foundry/scripts/ci/plan-step.sh
 
+  # 手动构建 mathlib-core-tactics 可选扩展（6 大核心战术 + ℝ）：
+  # 只用官方 Lean / Mathlib 预编译缓存，产出扩展包、全量依赖索引与 manifest 摘要；
+  # 不覆盖 config、不上传 R2 / ModelScope，确认后再走 publish 链路。
+  core-tactics:
+    needs: lint
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.mode == 'core-tactics'
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    defaults:
+      run:
+        working-directory: wasm-foundry
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+
+      - name: 安装构建依赖
+        run: sudo apt-get update && sudo apt-get install -y zstd
+
+      - name: 释放磁盘空间
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h
+
+      - name: 构建 mathlib-core-tactics 扩展并跑战术门禁
+        env:
+          LEAN_WASM_DIAG_DEBUG: '1'
+          LEAN_WASM_TRACE: '1'
+          LEAN_WASM_DIAG_TIMEOUT_MS: '1800000'
+          LEAN_STACK_SIZE_KB: '16384'
+          LEAN_MAIN_USE_THREAD: '0'
+        run: |
+          bash scripts/ci/run-mathlib-core-tactics.sh
+          bash scripts/ci/run-mathlib-core-tactics-gate.sh
+
+      - name: 上传扩展包与依赖索引
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: mathlib-core-tactics
+          path: |
+            wasm-foundry/work/mathlib-core-tactics/pack/**
+            wasm-foundry/work/mathlib-core-tactics/mathlib-deps.json.zst
+            wasm-foundry/work/mathlib-core-tactics/summary.json
+            wasm-foundry/work/mathlib-core-tactics/summary.md
+            wasm-foundry/work/mathlib-core-tactics/manifest-summary.json
+            wasm-foundry/work/mathlib-core-tactics/manifest-summary.md
+            wasm-foundry/work/mathlib-core-tactics/modules.json
+          retention-days: 7
+          if-no-files-found: warn
+
   prepare:
     needs: lint
     if: >-
       github.event.inputs.mode != 'publish' &&
       github.event.inputs.mode != 'cross-diff' &&
+      github.event.inputs.mode != 'core-tactics' &&
       needs.lint.outputs.run_build == 'true' &&
       needs.lint.outputs.needs_wasm64_build == 'true'
     runs-on: ubuntu-latest

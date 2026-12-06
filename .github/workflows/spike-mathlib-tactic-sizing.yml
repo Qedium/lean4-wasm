@@ -1,0 +1,51 @@
+name: spike-mathlib-tactic-sizing
+
+# 仅手动触发：完整拉取 Mathlib v4.36.0 预编译缓存，摸底核心战术闭包与按需加载体积。
+# 不改 main、不碰 wasm32、不上传 R2 / ModelScope；产物只作为 7 天 workflow artifact。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: spike-mathlib-tactic-sizing-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    defaults:
+      run:
+        working-directory: wasm-foundry
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+
+      - name: 安装 zstd 并释放磁盘
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zstd
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h
+
+      - name: 缓存官方 Lean 引导包
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: wasm-foundry/work/lean-4.36.0-linux
+          key: mathlib-tactic-sizing-boot-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts') }}
+
+      - name: 拉取 Mathlib 缓存并摸底
+        run: bash scripts/ci/run-mathlib-tactic-sizing.sh
+
+      - name: 上传详细 JSON
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: mathlib-tactic-sizing
+          path: wasm-foundry/work/tactic-sizing/**
+          retention-days: 7
+          if-no-files-found: error
