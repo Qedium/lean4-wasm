@@ -10,12 +10,28 @@ on:
     paths:
       - 'src/**'
       - 'wasm-foundry/scripts/**'
+      - '!wasm-foundry/scripts/**/*.test.*'
+      - '!wasm-foundry/scripts/verify-docs.mjs'
+      - '!wasm-foundry/scripts/verify-narrative.mjs'
+      - '!wasm-foundry/scripts/verify-manifest.mjs'
+      - '!wasm-foundry/scripts/ci/check-anti-tamper.ts'
+      - '!wasm-foundry/scripts/ci/check-pr-body.ts'
+      - '!wasm-foundry/scripts/ci/sync-issue-checklist.ts'
+      - '!wasm-foundry/scripts/ci/trae-hook-guard.mjs'
       - 'wasm-foundry/docs/DIVERGENCES.md'
       - '.github/workflows/native-consistency-gate.yml'
   pull_request:
     paths:
       - 'src/**'
       - 'wasm-foundry/scripts/**'
+      - '!wasm-foundry/scripts/**/*.test.*'
+      - '!wasm-foundry/scripts/verify-docs.mjs'
+      - '!wasm-foundry/scripts/verify-narrative.mjs'
+      - '!wasm-foundry/scripts/verify-manifest.mjs'
+      - '!wasm-foundry/scripts/ci/check-anti-tamper.ts'
+      - '!wasm-foundry/scripts/ci/check-pr-body.ts'
+      - '!wasm-foundry/scripts/ci/sync-issue-checklist.ts'
+      - '!wasm-foundry/scripts/ci/trae-hook-guard.mjs'
       - 'wasm-foundry/docs/DIVERGENCES.md'
       - '.github/workflows/native-consistency-gate.yml'
   schedule:
@@ -47,7 +63,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          fetch-depth: 0
+          fetch-depth: 1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24

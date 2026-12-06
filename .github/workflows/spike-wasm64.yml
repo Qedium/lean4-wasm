@@ -17,6 +17,14 @@ on:
       - 'src/util/**'
       - 'src/initialize/init.cpp'
       - 'wasm-foundry/scripts/**'
+      - '!wasm-foundry/scripts/**/*.test.*'
+      - '!wasm-foundry/scripts/verify-docs.mjs'
+      - '!wasm-foundry/scripts/verify-narrative.mjs'
+      - '!wasm-foundry/scripts/verify-manifest.mjs'
+      - '!wasm-foundry/scripts/ci/check-anti-tamper.ts'
+      - '!wasm-foundry/scripts/ci/check-pr-body.ts'
+      - '!wasm-foundry/scripts/ci/sync-issue-checklist.ts'
+      - '!wasm-foundry/scripts/ci/trae-hook-guard.mjs'
       - 'wasm-foundry/tsconfig.json'
       - 'wasm-foundry/vitest.config.ts'
       - '.github/workflows/spike-wasm64.yml'
@@ -34,6 +42,14 @@ on:
       - 'src/util/**'
       - 'src/initialize/init.cpp'
       - 'wasm-foundry/scripts/**'
+      - '!wasm-foundry/scripts/**/*.test.*'
+      - '!wasm-foundry/scripts/verify-docs.mjs'
+      - '!wasm-foundry/scripts/verify-narrative.mjs'
+      - '!wasm-foundry/scripts/verify-manifest.mjs'
+      - '!wasm-foundry/scripts/ci/check-anti-tamper.ts'
+      - '!wasm-foundry/scripts/ci/check-pr-body.ts'
+      - '!wasm-foundry/scripts/ci/sync-issue-checklist.ts'
+      - '!wasm-foundry/scripts/ci/trae-hook-guard.mjs'
       - 'wasm-foundry/tsconfig.json'
       - 'wasm-foundry/vitest.config.ts'
       - '.github/workflows/spike-wasm64.yml'
@@ -80,7 +96,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          # blobless 部分克隆：保留完整提交图供软 Fork Diff 审计，同时跳过 15 年历史大对象下载。
           fetch-depth: 0
+          filter: blob:none
       - name: 'PR 合并去重（避免与刚通过的 PR smoke 重复运行）'
         id: dedup
         env:

@@ -26,7 +26,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          fetch-depth: 0
+          # lean4-wasm 含 15 年上游历史，禁止全量 fetch-depth: 0；仅浅克隆 HEAD，PR 场景按需 2 秒浅拉 BASE。
+          fetch-depth: 1
       - uses: Qedium/.github/.github/actions/actionlint@309c5eeb31e6b0029a1e72ef19c69bb10d4cf197
       - uses: ./.github/actions/setup-foundry
       - uses: Qedium/.github/.github/actions/audit-prod-deps@309c5eeb31e6b0029a1e72ef19c69bb10d4cf197
@@ -37,7 +38,11 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           PR_LABELS_JSON: ${{ toJSON(github.event.pull_request.labels) }}
-        run: node scripts/ci/check-anti-tamper.ts --base "$BASE" --repo "$GITHUB_WORKSPACE"
+        run: |
+          if ! git -C "$GITHUB_WORKSPACE" rev-parse --verify -q "${BASE}^{commit}" > /dev/null; then
+            git -C "$GITHUB_WORKSPACE" fetch --no-tags --filter=blob:none --depth=1 origin "$BASE"
+          fi
+          node scripts/ci/check-anti-tamper.ts --base "$BASE" --repo "$GITHUB_WORKSPACE"
       - name: 'PR 描述防摆设门禁（PR Body）'
         if: github.event_name == 'pull_request'
         env:

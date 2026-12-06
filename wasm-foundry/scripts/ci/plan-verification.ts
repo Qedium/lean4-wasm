@@ -107,6 +107,23 @@ const LEAN_CORE_PREFIXES = [
   'stage0/',
 ] as const;
 
+/** 这些脚本仅负责离线治理、文档/叙事校验、CI 防篡改或单测，绝不影响 wasm64 产物或运行时行为。 */
+const NON_BUILD_TOOLING_EXACT = new Set([
+  'wasm-foundry/scripts/verify-docs.mjs',
+  'wasm-foundry/scripts/verify-narrative.mjs',
+  'wasm-foundry/scripts/verify-manifest.mjs',
+  'wasm-foundry/scripts/ci/check-anti-tamper.ts',
+  'wasm-foundry/scripts/ci/check-pr-body.ts',
+  'wasm-foundry/scripts/ci/sync-issue-checklist.ts',
+  'wasm-foundry/scripts/ci/trae-hook-guard.mjs',
+  'wasm-foundry/scripts/ci/plan-verification.ts',
+  'wasm-foundry/scripts/ci/plan-step.sh',
+  'wasm-foundry/scripts/ci/audit-upstream.sh',
+  'wasm-foundry/scripts/ci/audit-upstream-diff.ts',
+]);
+
+const isUnitTestPath = (path: string): boolean => /\.test\.[cm]?[jt]sx?$/i.test(path);
+
 /** 这些脚本自身就是原生差分 / 双检验器的实现，改动后要重跑原生门禁。 */
 const NATIVE_DIFF_TOOLING =
   /(differential-fuzz|divergences|wasm64-patch-equivalence|verify-dual-checkers)/;
@@ -223,16 +240,18 @@ export const computeVerificationPlan = (
     reasons.push('跨端差分语料 / 探针有改动：重跑 Chrome 侧 init + extended suite');
   }
 
-  // 纯 workflow / 包元数据改动不改变 wasm 产物，没必要重跑一小时构建；
+  // 纯 workflow、包元数据、单测与离线治理/文档校验脚本不改变 wasm 产物，没必要重跑 20+ 分钟构建；
   // 探针、打包、patch 与 config 清单则会影响产物，必须重编。
   const toolingAffectsBuild = toolingPaths.some(
     (path) =>
-      path.startsWith('wasm-foundry/scripts/') ||
-      path.startsWith('wasm-foundry/config/') ||
-      path.startsWith('script/'),
+      !isUnitTestPath(path) &&
+      !NON_BUILD_TOOLING_EXACT.has(path) &&
+      (path.startsWith('wasm-foundry/scripts/') ||
+        path.startsWith('wasm-foundry/config/') ||
+        path.startsWith('script/')),
   );
   if (layer === 'tooling' && !toolingAffectsBuild) {
-    reasons.push('只改 workflow / 包元数据：不重编 wasm 产物');
+    reasons.push('只改 workflow / 包元数据 / 单测或离线治理脚本：不重编 wasm 产物');
   }
 
   return {
