@@ -1,0 +1,143 @@
+import { createHash } from 'node:crypto';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { buildPublishPlan, uploadPlanToR2 } from './publish-mathlib-r2.ts';
+
+const sha256 = (data: Uint8Array): string => createHash('sha256').update(data).digest('hex');
+
+describe('publish-mathlib-r2', () => {
+  const tempDirs: string[] = [];
+
+  afterEach(() => {
+    for (const dir of tempDirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  const makeArtifactDir = (includeOndemand: boolean) => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'publish-mathlib-r2-'));
+    tempDirs.push(dir);
+    const packDir = path.join(dir, 'pack');
+    mkdirSync(packDir, { recursive: true });
+
+    const indexBytes = Buffer.from(JSON.stringify({ chunks: [], files: [] }));
+    const chunkBytes = Buffer.from([1, 2, 3, 4, 5]);
+    writeFileSync(path.join(packDir, 'lean-mathlib-full-64.index.json'), indexBytes);
+    writeFileSync(path.join(packDir, 'lean-mathlib-full-64-00.pack.zst.bin'), chunkBytes);
+
+    writeFileSync(
+      path.join(packDir, 'extensions.json'),
+      JSON.stringify([
+        {
+          id: 'mathlib-full',
+          label: 'Mathlib 全量',
+          requires: ['std'],
+          assets: [
+            {
+              name: 'lean-mathlib-full-64.index.json',
+              source: 'lean-mathlib-full-64.index.json',
+              key: 'wasm-lean4/4.36.0-wasm64/extensions/lean-mathlib-full-64.index.json',
+              bytes: indexBytes.byteLength,
+              sha256: sha256(indexBytes),
+              contentType: 'application/json',
+            },
+            {
+              name: 'lean-mathlib-full-64-00.pack.zst.bin',
+              source: 'lean-mathlib-full-64-00.pack.zst.bin',
+              key: 'wasm-lean4/4.36.0-wasm64/extensions/lean-mathlib-full-64-00.pack.zst.bin',
+              bytes: chunkBytes.byteLength,
+              sha256: sha256(chunkBytes),
+              contentType: 'application/octet-stream',
+              encoding: 'zstd',
+              uncompressedBytes: 100,
+              uncompressedSha256: 'a'.repeat(64),
+            },
+          ],
+        },
+      ]),
+    );
+
+    if (includeOndemand) {
+      const ondemandDir = path.join(dir, 'ondemand');
+      mkdirSync(ondemandDir, { recursive: true });
+      const raw = Buffer.from(JSON.stringify({ schema: 1, modules: {}, chunks: [] }));
+      const zst = Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 9, 9]);
+      writeFileSync(path.join(ondemandDir, 'mathlib-ondemand-index.json'), raw);
+      writeFileSync(path.join(ondemandDir, 'mathlib-ondemand-index.json.zst'), zst);
+    }
+
+    return dir;
+  };
+
+  it('校验分片并自动附带 ondemand depIndexAsset 生成 on-demand 清单片段', () => {
+    const dir = makeArtifactDir(true);
+    const plan = buildPublishPlan({ artifactDir: dir });
+
+    expect(plan.extension.id).toBe('mathlib-full');
+    expect(plan.extension.mode).toBe('on-demand');
+    expect(plan.extension.depIndexAsset?.name).toBe('mathlib-ondemand-index.json.zst');
+    expect(plan.extension.depIndexAsset?.key).toBe(
+      'wasm-lean4/4.36.0-wasm64/extensions/mathlib-ondemand-index.json.zst',
+    );
+    expect(plan.extension.assets[0]).not.toHaveProperty('source');
+    expect(plan.uploadEntries).toHaveLength(3);
+  });
+
+  it('不含 ondemand 索引时默认输出 eager 模式，且拒绝损坏文件', () => {
+    const dir = makeArtifactDir(false);
+    const plan = buildPublishPlan({ artifactDir: dir });
+    expect(plan.extension.mode).toBe('eager');
+    expect(plan.extension.depIndexAsset).toBeUndefined();
+    expect(plan.uploadEntries).toHaveLength(2);
+
+    // 破坏文件内容触发 SHA-256 校验失败
+    writeFileSync(
+      path.join(dir, 'pack', 'lean-mathlib-full-64-00.pack.zst.bin'),
+      Buffer.from([9, 9, 9, 9, 9]),
+    );
+    expect(() => buildPublishPlan({ artifactDir: dir })).toThrow(/SHA-256/);
+  });
+
+  it('幂等上传 R2：远端哈希一致时跳过，缺失时执行 put-object，支持 dry-run', () => {
+    const dir = makeArtifactDir(false);
+    const plan = buildPublishPlan({ artifactDir: dir });
+
+    const dry = uploadPlanToR2({
+      entries: plan.uploadEntries,
+      bucket: 'lean4-ide-releases',
+      endpoint: 'https://r2.example.test',
+      dryRun: true,
+      log: () => {},
+    });
+    expect(dry).toEqual({ uploaded: 0, skipped: 2 });
+
+    const first = plan.uploadEntries[0]!;
+    const execAws = vi.fn((args: readonly string[]) => {
+      const cmd = args[3];
+      const keyIdx = args.indexOf('--key');
+      const key = args[keyIdx + 1];
+      if (cmd === 'head-object') {
+        if (key === first.key) {
+          return JSON.stringify({
+            ContentLength: first.bytes,
+            Metadata: { sha256: first.sha256 },
+          });
+        }
+        throw new Error('404');
+      }
+      return '';
+    });
+
+    const res = uploadPlanToR2({
+      entries: plan.uploadEntries,
+      bucket: 'lean4-ide-releases',
+      endpoint: 'https://r2.example.test',
+      execAws,
+      log: () => {},
+    });
+    expect(res).toEqual({ uploaded: 1, skipped: 1 });
+    expect(execAws).toHaveBeenCalledWith(expect.arrayContaining(['put-object', '--cache-control']));
+  });
+});
