@@ -27,10 +27,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
-      - name: 'Actions 工作流静态检查'
-        working-directory: .
-        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9
+      - uses: Qedium/.github/.github/actions/actionlint@309c5eeb31e6b0029a1e72ef19c69bb10d4cf197
       - uses: ./.github/actions/setup-foundry
+      - uses: Qedium/.github/.github/actions/audit-prod-deps@309c5eeb31e6b0029a1e72ef19c69bb10d4cf197
+        with:
+          working-directory: wasm-foundry
       - name: '防篡改门禁（Anti-Tamper）'
         if: github.event_name == 'pull_request'
         env:

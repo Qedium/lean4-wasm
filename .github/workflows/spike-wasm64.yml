@@ -520,6 +520,7 @@ jobs:
 
   publish-wasm64:
     needs: [lint, deep]
+    environment: production-assets
     if: >-
       !cancelled() && needs.lint.result == 'success' && (
         (needs.deep.result == 'success' && (
