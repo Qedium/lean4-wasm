@@ -1,20 +1,29 @@
-# Read this section before submitting
+<!-- PR Title: use English Conventional Commits, e.g. perf(wasm64): reduce initial thread pool memory footprint -->
 
-* Ensure your PR follows the [External Contribution Guidelines](https://github.com/leanprover/lean4/blob/master/CONTRIBUTING.md).
-* Please make sure the PR has excellent documentation and tests. If we label it `missing documentation` or `missing tests` then it needs fixing!
-* Include the link to your `RFC` or `bug` issue in the description.
-* If the issue does not already have approval from a developer, submit the PR as draft.
-* The PR title/description will become the commit message. Keep it up-to-date as the PR evolves.
-* For `feat/fix` PRs, the first paragraph starting with "This PR" must be present and will become a
-  changelog entry unless the PR is labeled with `no-changelog`. If the PR does not have this label,
-  it must instead be categorized with one of the `changelog-*` labels (which will be done by a
-  reviewer for external PRs).
-* A toolchain of the form `leanprover/lean4-pr-releases:pr-release-NNNN` for Linux and M-series Macs will be generated upon build. To generate binaries for Windows and Intel-based Macs as well, write a comment containing `release-ci` on its own line.
-* You can manage the `awaiting-review`, `awaiting-author`, and `WIP` labels yourself, by writing a comment containing one of these labels on its own line.
-* Remove this section, up to and including the `---` before submitting.
+## Summary
 
----
+<!-- Describe what changed, why it matters, and any runtime/ABI impact in English. -->
 
-This PR <short changelog summary for feat/fix, see above>.
+<details>
+<summary>简体中文</summary>
 
-Closes <`RFC` or `bug` issue number fixed by this PR, if any>
+<!-- 用简体中文简述改了什么、为什么改、对运行时或构建链有什么影响，方便维护者快速审阅拍板 -->
+
+</details>
+
+## Related Issues / Discussions
+
+<!-- Closes #12 / Part of #6 / Refs Qedium/lean-init-ide#74 -->
+
+## Verification
+
+<!-- Check `[x]` only for checks you actually ran; heavy C++/Emscripten/wasm-opt jobs run in GitHub Actions. -->
+
+- [ ] `pnpm run format:check` (`wasm-foundry/`)
+- [ ] `pnpm run lint` (`wasm-foundry/`)
+- [ ] `pnpm run typecheck` (`wasm-foundry/`)
+- [ ] `pnpm run verify:manifest` (`wasm-foundry/`)
+- [ ] `pnpm run verify:docs` (`wasm-foundry/`)
+- [ ] `pnpm run verify:narrative` (`wasm-foundry/`)
+- [ ] `pnpm run test:coverage` (`wasm-foundry/`)
+- [ ] Heavy C++ / wasm32 / wasm64 build & consistency gates delegated to GitHub Actions
