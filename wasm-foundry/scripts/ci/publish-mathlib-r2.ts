@@ -79,9 +79,9 @@ const deriveKeyPrefix = (assets: readonly ExtensionAssetEntry[]): string => {
   return firstKey.slice(0, slash);
 };
 
-/** 魔搭镜像按 wasm64 扁平前缀存放（如 wasm-lean4/4.36.0-wasm64/<asset.name>），自动剥离 /extensions。 */
+/** 魔搭镜像按 wasm64 扁平前缀存放（如 wasm-lean4/4.36.0-wasm64/<asset.name>），自动剥离 /extensions 或 /extensions/<id>。 */
 export const deriveModelScopePrefix = (assets: readonly ExtensionAssetEntry[]): string =>
-  deriveKeyPrefix(assets).replace(/\/extensions$/, '');
+  deriveKeyPrefix(assets).replace(/\/extensions(?:\/[^/]+)?$/, '');
 
 /** 校验 artifact 解压目录内的 extensions.json 与可选 ondemand 依赖索引，生成 R2 上传计划与清单片段。 */
 export const buildPublishPlan = (options: {
@@ -351,6 +351,17 @@ export const uploadPlanToModelScope = (options: {
     }
   }
   writeFileSync(attrPath, attrs);
+
+  // 清理历史误落在 `<prefix>/extensions/<extensionId>` 下的重复子目录，保持与前端 `assetSources()` 扁平布局一致。
+  const staleNestedDir = path.join(
+    options.workDir,
+    options.prefix,
+    'extensions',
+    options.extensionId,
+  );
+  if (existsSync(staleNestedDir)) {
+    rmSync(staleNestedDir, { recursive: true, force: true });
+  }
 
   for (const entry of options.entries) {
     const target = path.join(options.workDir, options.prefix, entry.name);

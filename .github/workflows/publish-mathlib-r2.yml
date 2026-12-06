@@ -1,5 +1,5 @@
-name: Publish Mathlib Artifact to R2
-run-name: Publish ${{ inputs.artifact_name }} (run ${{ inputs.run_id }}) to ${{ inputs.publish_target || 'both' }}
+name: Runtime · Publish Mathlib (R2 & ModelScope)
+run-name: Publish ${{ inputs.artifact_name }} (run ${{ inputs.run_id }}) -> ${{ inputs.publish_target || 'both' }}
 
 # 手动把已完成的 mathlib-full / mathlib-core-tactics workflow artifact 幂等发布到 Cloudflare R2
 # 及/或魔搭（ModelScope）国内镜像，并生成可直接合入 Qedium/lean-init-ide `config/lean4-wasm64-runtime.json` 的清单片段。

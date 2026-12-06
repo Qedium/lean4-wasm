@@ -14,6 +14,7 @@ This directory maintains the architectural decisions, intentional divergence reg
 | [CONTRACT-SYNC.en.md](CONTRACT-SYNC.en.md) | Runtime manifest contract sync and release handoff SOP with `Qedium/lean-init-ide` |
 | [MUTUAL-TAILCALL-TRAMPOLINE.en.md](MUTUAL-TAILCALL-TRAMPOLINE.en.md) | Interpreter mutual tail-call trampoline and explicit heap work-stack design |
 | [ON-DEMAND.en.md](ON-DEMAND.en.md) | Full Mathlib on-demand chunk planning, core-tactic closure sizing, and browser loader design |
+| [MATHLIB-PUBLISH.en.md](MATHLIB-PUBLISH.en.md) | Runbook for publishing Mathlib extension artifacts to Cloudflare R2 and ModelScope (`gh` CLI & Web UI approval flow) |
 
 ## Archived Experiments
 

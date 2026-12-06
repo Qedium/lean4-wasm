@@ -150,6 +150,17 @@ describe('publish-mathlib-r2', () => {
     const dir = makeArtifactDir(true);
     const plan = buildPublishPlan({ artifactDir: dir });
     expect(deriveModelScopePrefix(plan.extension.assets)).toBe('wasm-lean4/4.36.0-wasm64');
+    expect(
+      deriveModelScopePrefix([
+        {
+          name: 'lean-mathlib-full-64.index.json',
+          key: 'wasm-lean4/4.36.0-wasm64/extensions/mathlib-full/lean-mathlib-full-64.index.json',
+          bytes: 1,
+          sha256: 'a'.repeat(64),
+          contentType: 'application/json',
+        },
+      ]),
+    ).toBe('wasm-lean4/4.36.0-wasm64');
 
     const workDir = mkdtempSync(path.join(os.tmpdir(), 'publish-ms-work-'));
     tempDirs.push(workDir);
