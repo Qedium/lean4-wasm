@@ -1,0 +1,34 @@
+name: 'Setup wasm-foundry toolchain'
+description: 'Configure pnpm 12.18.0, Node 24 with pnpm cache, and optionally install frozen dependencies'
+inputs:
+  install:
+    description: 'Whether to run pnpm install'
+    required: false
+    default: 'true'
+  prefer-offline:
+    description: 'Whether to pass --prefer-offline to pnpm install'
+    required: false
+    default: 'true'
+runs:
+  using: 'composite'
+  steps:
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      with:
+        version: 12.18.0
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      with:
+        node-version: 24
+        cache: pnpm
+        cache-dependency-path: wasm-foundry/pnpm-lock.yaml
+    - name: 'Install wasm-foundry dependencies'
+      if: inputs.install == 'true'
+      shell: bash
+      working-directory: wasm-foundry
+      env:
+        PREFER_OFFLINE: ${{ inputs.prefer-offline }}
+      run: |
+        if [ "$PREFER_OFFLINE" = "true" ]; then
+          pnpm install --frozen-lockfile --prefer-offline
+        else
+          pnpm install --frozen-lockfile
+        fi
