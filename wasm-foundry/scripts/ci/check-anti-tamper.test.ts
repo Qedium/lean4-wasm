@@ -11,9 +11,11 @@ describe('lean4-wasm 防篡改门禁（Anti-Tamper）', () => {
 
     expect(isProtectedGatePath('src/library/ir_interpreter.cpp')).toBe(false);
     expect(isProtectedGatePath('wasm-foundry/scripts/lib/cpp-memory-corpus.ts')).toBe(false);
+    expect(isProtectedGatePath('wasm-foundry/scripts/verify-narrative.test.mjs')).toBe(false);
+    expect(isProtectedGatePath('wasm-foundry/scripts/ci/check-anti-tamper.test.ts')).toBe(false);
   });
 
-  it('未授权修改受保护文件时红灯阻断，带 allow-gate-edit 时放行', () => {
+  it('未授权修改受保护文件时给出对外部贡献者友好的双语指引，带 allow-gate-edit 时放行', () => {
     const blocked = evaluateAntiTamper({
       changedPaths: [
         'src/library/ir_interpreter.cpp',
@@ -24,6 +26,8 @@ describe('lean4-wasm 防篡改门禁（Anti-Tamper）', () => {
     });
     expect(blocked.ok).toBe(false);
     expect(blocked.reason).toContain('allow-gate-edit');
+    expect(blocked.reason).toContain('External contributors');
+    expect(blocked.reason).toContain('维护者审阅');
 
     const bypassed = evaluateAntiTamper({
       changedPaths: ['.github/workflows/native-consistency-gate.yml'],
