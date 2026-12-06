@@ -68,7 +68,7 @@ describe('computeVerificationPlan', () => {
     expect(plan.nativeDiff).toBe(false);
   });
 
-  it('只改 workflow / 包元数据时跑单测但不重编 wasm 产物', () => {
+  it('只改 workflow / 包元数据 / 单测或离线治理脚本时跑单测但不重编 wasm 产物', () => {
     const workflow = computeVerificationPlan(['.github/workflows/spike-wasm64.yml']);
     expect(workflow.layer).toBe('tooling');
     expect(workflow.unitTests).toBe(true);
@@ -76,6 +76,18 @@ describe('computeVerificationPlan', () => {
 
     const pkg = computeVerificationPlan(['wasm-foundry/package.json']);
     expect(pkg.wasm64Build).toBe(false);
+
+    const ciGov = computeVerificationPlan([
+      'wasm-foundry/scripts/ci/check-pr-body.ts',
+      'wasm-foundry/scripts/ci/check-anti-tamper.ts',
+      'wasm-foundry/scripts/verify-narrative.mjs',
+      'wasm-foundry/scripts/ci/check-pr-body.test.ts',
+    ]);
+    expect(ciGov.layer).toBe('tooling');
+    expect(ciGov.unitTests).toBe(true);
+    expect(ciGov.wasm64Build).toBe(false);
+    expect(ciGov.nativeDiff).toBe(false);
+    expect(ciGov.abiDiff).toBe(false);
   });
 
   it('跨端语料改动只重跑 Chrome suite，不重建原生 Stage 1', () => {

@@ -15,6 +15,10 @@ elif [ "${EVENT_NAME:-}" = "push" ] && [ "${PUSH_BEFORE:-}" != "0000000000000000
   BASE_REF="${PUSH_BEFORE:-}"
 fi
 
+if [ -n "$BASE_REF" ] && ! git rev-parse --verify -q "${BASE_REF}^{commit}" > /dev/null; then
+  git fetch --no-tags --filter=blob:none --depth=1 origin "$BASE_REF" || true
+fi
+
 if [ -n "$BASE_REF" ] && git rev-parse --verify -q "${BASE_REF}^{commit}" > /dev/null; then
   git diff --name-only "${BASE_REF}..HEAD" > "$RUNNER_TEMP/changed-paths.txt"
   node wasm-foundry/scripts/ci/plan-verification.ts \
