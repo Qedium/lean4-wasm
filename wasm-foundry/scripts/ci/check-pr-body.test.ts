@@ -2,8 +2,29 @@ import { describe, expect, it } from 'vitest';
 import { evaluatePrBody } from './check-pr-body.ts';
 
 describe('PR 描述双语与防摆设门禁（check-pr-body）', () => {
-  it('已如实填写英汉双语摘要与勾选验证项的 PR 描述应当放行', () => {
+  it('已如实填写中文折叠置顶 + 英文摘要与勾选验证项的 PR 描述应当放行', () => {
     const valid = [
+      '<details>',
+      '<summary>简体中文</summary>',
+      '',
+      '为云端低内存沙箱补充边界说明并在 PreToolUse 拦截大体积 `wasm-opt`。',
+      '</details>',
+      '',
+      '## Summary',
+      '',
+      'Add cloud sandbox guardrails and block heavy local `wasm-opt` runs in PreToolUse.',
+      '',
+      '## Verification',
+      '',
+      '- [x] `pnpm run lint`',
+      '- [ ] Heavy C++ build delegated to GitHub Actions',
+    ].join('\n');
+
+    expect(evaluatePrBody({ body: valid, author: 'alice' }).ok).toBe(true);
+  });
+
+  it('将简体中文折叠块塞在英文 Summary 下方的 PR 描述应当被拦截', () => {
+    const bottomFold = [
       '## Summary',
       '',
       'Add cloud sandbox guardrails and block heavy local `wasm-opt` runs in PreToolUse.',
@@ -17,10 +38,11 @@ describe('PR 描述双语与防摆设门禁（check-pr-body）', () => {
       '## Verification',
       '',
       '- [x] `pnpm run lint`',
-      '- [ ] Heavy C++ build delegated to GitHub Actions',
     ].join('\n');
 
-    expect(evaluatePrBody({ body: valid, author: 'alice' }).ok).toBe(true);
+    const res = evaluatePrBody({ body: bottomFold, author: 'alice' });
+    expect(res.ok).toBe(false);
+    expect(res.errors.some((e) => e.includes('必须置顶'))).toBe(true);
   });
 
   it('仅英文或仅中文（即便行内代码含英文命令）的单语 PR 描述均应拦截', () => {
@@ -50,14 +72,14 @@ describe('PR 描述双语与防摆设门禁（check-pr-body）', () => {
     expect(zhRes.errors.some((e) => e.includes('缺少英文正文'))).toBe(true);
 
     const emptyZhDetails = [
-      '## Summary',
-      '',
-      'Enforce bilingual PR descriptions in CI.',
-      '',
       '<details>',
       '<summary>简体中文</summary>',
       '',
       '</details>',
+      '',
+      '## Summary',
+      '',
+      'Enforce bilingual PR descriptions in CI.',
       '',
       '- [x] `pnpm test`',
     ].join('\n');

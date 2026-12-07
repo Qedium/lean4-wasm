@@ -6,7 +6,7 @@
 
 # wasm64 runtime specification and upgrade SOP
 
-The experimental `wasm64` (Emscripten `MEMORY64=1` + `USE_GMP=ON`) breaks the 4 GiB address-space limit to host a teaching subset of Mathlib. It runs on a separate build chain and [spike-wasm64.yml](../../.github/workflows/spike-wasm64.yml); the default production entry point of the main site remains `wasm32`.
+The experimental `wasm64` (Emscripten `MEMORY64=1` + `USE_GMP=ON`, current link ceiling `-sMAXIMUM_MEMORY=8589934592` / 8 GiB) breaks the 4 GiB address-space limit to host full Mathlib 4 on demand (10,035 modules / 130 chunks). It runs on a separate build chain and [spike-wasm64.yml](../../.github/workflows/spike-wasm64.yml); the default production entry point of the main site remains `wasm32`.
 
 ## Soft-fork version pin and upgrade flow
 

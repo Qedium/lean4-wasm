@@ -73,6 +73,31 @@ for (const abs of docs) {
   }
 }
 
+const ZH_FOLD_RE = /<details>\s*<summary>[^<\n]*简体中文[^<\n]*<\/summary>/i;
+const checkTopFold = (abs, label) => {
+  const cleaned = read(abs)
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/`[^`\n]+`/g, ' ');
+  const match = ZH_FOLD_RE.exec(cleaned);
+  if (!match) return;
+  const before = cleaned.slice(0, match.index);
+  const beforeEnWords =
+    before
+      .replace(/https?:\/\/[^\s)>]+/g, ' ')
+      .replace(/<\/?[A-Za-z][A-Za-z0-9-]*\b[^>]*>/g, ' ')
+      .match(/\b[A-Za-z]{3,}\b/g) ?? [];
+  if (/^##\s+/m.test(before) || beforeEnWords.length >= 3) {
+    errors.push(
+      `${label}: 多语言折叠块 <details><summary>简体中文</summary> 必须置顶，不得塞在正文下方`,
+    );
+  }
+};
+
+for (const abs of docs) checkTopFold(abs, rel(abs));
+const prTemplate = resolve(ROOT, '..', '.github', 'PULL_REQUEST_TEMPLATE.md');
+if (existsSync(prTemplate)) checkTopFold(prTemplate, '.github/PULL_REQUEST_TEMPLATE.md');
+
 if (errors.length > 0) {
   console.error(`verify-docs: 发现 ${errors.length} 处问题`);
   for (const error of errors) console.error(`  - ${error}`);
