@@ -6,7 +6,7 @@
 
 # wasm64 运行时规范与升级 SOP
 
-实验性 `wasm64`（Emscripten `MEMORY64=1` + `USE_GMP=ON`）打破 4 GiB 地址空间限制以承载 Mathlib 教学子集，运行在独立构建链与 [spike-wasm64.yml](../../.github/workflows/spike-wasm64.yml) 上，主站默认生产入口仍为 `wasm32`。
+实验性 `wasm64`（Emscripten `MEMORY64=1` + `USE_GMP=ON`，当前链接内存上限 `-sMAXIMUM_MEMORY=8589934592` / 8 GiB）打破 4 GiB 地址空间限制以按需承载全量 Mathlib 4（10,035 模块 / 130 分片），运行在独立构建链与 [spike-wasm64.yml](../../.github/workflows/spike-wasm64.yml) 上，主站默认生产入口仍为 `wasm32`。
 
 ## 软 Fork 版本 Pin 与升级流程
 

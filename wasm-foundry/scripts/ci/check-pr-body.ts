@@ -1,7 +1,7 @@
 /**
  * PR 描述双语与防摆设门禁（PR Body Gate）：
  * 防止云端或本地 Agent 提 PR 时提交未填写的模板、空描述、全空复选框或单语描述；
- * 强制要求非机器人 PR 正文同时包含英文说明与简体中文说明（推荐英文置顶 + `<details><summary>简体中文</summary>` 折叠块）。
+ * 强制要求非机器人 PR 正文同时包含英文说明与简体中文说明；若使用 `<details><summary>简体中文</summary>` 折叠块，必须置顶在英文正文 / `## Summary` 之前。
  */
 import { optionalString, parseArgs, runCli, type FlagSpec } from '../lib/cli.ts';
 import { isMainModule } from '../lib/entry.ts';
@@ -51,7 +51,8 @@ const stripNonProseTokens = (text: string): string =>
 const countNonWhitespace = (text: string): number => text.replace(/\s+/g, '').length;
 
 const SUMMARY_HEADING_RE = /^##\s+(?:变更摘要|Summary)(?=$|\s)/im;
-const ZH_DETAILS_RE = /<details>\s*<summary>\s*简体中文\s*<\/summary>([\s\S]*?)<\/details>/i;
+const ZH_DETAILS_RE =
+  /<details>\s*<summary>[^<\n]*简体中文[^<\n]*<\/summary>([\s\S]*?)<\/details>/i;
 const CJK_CHAR_RE = /[\u4e00-\u9fff]/g;
 const ENGLISH_WORD_RE = /\b[A-Za-z]{3,}\b/g;
 
@@ -103,13 +104,13 @@ export const evaluatePrBody = (options: {
 
   if (englishWords.length < MIN_ENGLISH_WORDS) {
     errors.push(
-      'PR 描述缺少英文正文内容（面向国际社区需提供英文摘要与变更要点，建议英文置顶 + `<details><summary>简体中文</summary>` 折叠中文）。',
+      'PR 描述缺少英文正文内容（面向国际社区需提供英文摘要与变更要点，建议顶部放 `<details><summary>简体中文</summary>` 折叠块，随后紧接英文 `## Summary`）。',
     );
   }
 
   if (chineseChars.length < MIN_CHINESE_CHARS) {
     errors.push(
-      'PR 描述缺少简体中文说明（请补充中文摘要，建议放在 `<details><summary>简体中文</summary>...</details>` 折叠块中）。',
+      'PR 描述缺少简体中文说明（请补充中文摘要，建议置顶放在 `<details><summary>简体中文</summary>...</details>` 折叠块中）。',
     );
   }
 
@@ -118,6 +119,13 @@ export const evaluatePrBody = (options: {
     const innerZh = (stripNonProseTokens(zhDetailsMatch[1] ?? '').match(CJK_CHAR_RE) ?? []).length;
     if (innerZh < MIN_CHINESE_CHARS) {
       errors.push('PR 描述中的 `<details><summary>简体中文</summary>` 折叠块不能为空或过短。');
+    }
+    const beforeDetails = stripped.slice(0, zhDetailsMatch.index);
+    const beforeEnglishWords = stripNonProseTokens(beforeDetails).match(ENGLISH_WORD_RE) ?? [];
+    if (SUMMARY_HEADING_RE.test(beforeDetails) || beforeEnglishWords.length >= MIN_ENGLISH_WORDS) {
+      errors.push(
+        'PR 描述中的 `<details><summary>简体中文</summary>` 折叠块必须置顶（放在 `## Summary` 与英文正文之前），不得塞在正文下方。',
+      );
     }
   }
 
