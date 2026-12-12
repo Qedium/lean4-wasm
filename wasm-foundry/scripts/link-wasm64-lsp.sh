@@ -30,10 +30,10 @@ if [ "$MODE" = "--release" ]; then
 fi
 mkdir -p "$DIST"
 
-# 初始堆 256 MiB，按需扩展到 8 GiB：
-# 16 MiB 主栈 + 8 × 16 MiB 线程池栈 = 144 MiB < 256 MiB INITIAL_MEMORY，
-# 与 src/runtime/thread.cpp 的 LEAN_DEFAULT_THREAD_STACK_SIZE 对齐，避免启动即触发 memory.grow。
-# 池耗尽时 Emscripten 仍会按需创建新线程，不改变可用并发度。
+# 初始堆 320 MiB，按需扩展到 8 GiB：
+# 16 MiB 主栈 + 16 × 16 MiB LSP 线程池栈 = 272 MiB < 320 MiB INITIAL_MEMORY，
+# 与 src/runtime/thread.cpp 的 LEAN_DEFAULT_THREAD_STACK_SIZE 对齐，避免启动即触发 memory.grow，
+# 同时保留 16 线程池容量以满足 Lean LSP Server + FileWorker 并发专用线程需求。
 # -sMALLOC=mimalloc：多线程下 dlmalloc 的全局锁是分配热点，换成带线程缓存的 mimalloc。
 # emcc -O3 链接阶段已按 wasm64/tail-call/wasm-exceptions 目标特性自动执行 wasm-opt -O3，
 # 无需再追加重复的二次 wasm-opt --all-features。
@@ -42,8 +42,8 @@ emcc -sMEMORY64=1 -mtail-call -O3 -pthread -fwasm-exceptions @"$OBJ/objs.rsp" "$
   "$BUILD/lib/lean/libleancpp.a" "$BUILD/lib/lean/libleanrt.a" "$GMP/lib/libgmp.a" \
   "$BUILD/libuv/src/libuv/libuv.a" \
   -Wl,--gc-sections \
-  -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456 -sMAXIMUM_MEMORY=8589934592 \
-  -sSTACK_SIZE=16777216 -sDEFAULT_PTHREAD_STACK_SIZE=16777216 -sPTHREAD_POOL_SIZE=8 \
+  -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=335544320 -sMAXIMUM_MEMORY=8589934592 \
+  -sSTACK_SIZE=16777216 -sDEFAULT_PTHREAD_STACK_SIZE=16777216 -sPTHREAD_POOL_SIZE=16 \
   -sMALLOC=mimalloc \
   "${DEBUG_FLAGS[@]}" \
   -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createLean -sENVIRONMENT=web,worker,node \
