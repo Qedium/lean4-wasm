@@ -53,7 +53,7 @@ size_t get_stack_size(bool main) {
 #elif defined(LEAN_EMSCRIPTEN)
 size_t get_stack_size(bool main) {
     if (main) {
-        return emscripten_stack_get_end() - emscripten_stack_get_base();
+        return emscripten_stack_get_base() - emscripten_stack_get_end();
     } else {
         return lthread::get_thread_stack_size();
     }

@@ -7,6 +7,7 @@ if [ -z "${MODELSCOPE_TOKEN:-}" ]; then
 fi
 command -v git-lfs >/dev/null || (sudo apt-get update && sudo apt-get install -y git-lfs)
 node -e '
+  const crypto = require("crypto");
   const fs = require("fs");
   const path = require("path");
   const { execFileSync } = require("child_process");
@@ -50,9 +51,18 @@ node -e '
       throw new Error(`modelscope 扁平布局出现重名资产: ${asset.name}`);
     }
     seenNames.add(asset.name);
+    const sourcePath = path.join("./runtime", asset.source);
+    const data = fs.readFileSync(sourcePath);
+    if (data.byteLength !== asset.bytes) {
+      throw new Error(`${asset.name} size mismatch: ${data.byteLength} != ${asset.bytes}`);
+    }
+    const localSha256 = crypto.createHash("sha256").update(data).digest("hex");
+    if (localSha256 !== asset.sha256) {
+      throw new Error(`${asset.name} sha256 mismatch: ${localSha256} != ${asset.sha256}`);
+    }
     const target = path.join(work, prefix, asset.name);
     fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.copyFileSync(path.join("./runtime", asset.source), target);
+    fs.copyFileSync(sourcePath, target);
   }
   if (fs.existsSync("./runtime/SHA256SUMS")) {
     fs.copyFileSync("./runtime/SHA256SUMS", path.join(work, prefix, "SHA256SUMS"));

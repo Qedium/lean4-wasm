@@ -294,14 +294,23 @@ export const planOnDemand = (graph: Graph, options: PlanOptions): OnDemandIndex 
   }
 
   let edgeCount = 0;
-  for (const node of graph.values()) {
+  for (const module of selection.selected) {
+    const node = graph.get(module);
+    if (!node) continue;
     for (const imported of node.imports) if (selection.selected.has(imported)) edgeCount += 1;
   }
   const totalBytes = [...selection.selected].reduce(
     (sum, module) => sum + (graph.get(module)?.bytes ?? 0),
     0,
   );
-  const maxDepth = Math.max(0, ...[...ordered.depth.values()]);
+  let maxDepth = 0;
+  for (const depth of ordered.depth.values()) {
+    if (depth > maxDepth) maxDepth = depth;
+  }
+  let maxChunkBytes = 0;
+  for (const chunk of chunks) {
+    if (chunk.bytes > maxChunkBytes) maxChunkBytes = chunk.bytes;
+  }
   const index: Omit<OnDemandIndex, 'indexSha256'> = {
     schema: 1,
     mode: options.mode,
@@ -315,7 +324,7 @@ export const planOnDemand = (graph: Graph, options: PlanOptions): OnDemandIndex 
       externalCount: selection.externals.length,
       chunkCount: chunks.length,
       totalBytes,
-      maxChunkBytes: Math.max(0, ...chunks.map((chunk) => chunk.bytes)),
+      maxChunkBytes,
       maxDepth,
       bytesSource: options.bytesSource ?? 'source',
     },

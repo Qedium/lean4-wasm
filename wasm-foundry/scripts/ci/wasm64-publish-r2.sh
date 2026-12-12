@@ -7,6 +7,7 @@ if [ -z "${R2_ENDPOINT:-}" ] || [ -z "${AWS_ACCESS_KEY_ID:-}" ] || [ -z "${AWS_S
 fi
 command -v aws >/dev/null || (sudo apt-get update && sudo apt-get install -y awscli)
 node -e '
+  const crypto = require("crypto");
   const fs = require("fs");
   const path = require("path");
   const { execFileSync } = require("child_process");
@@ -19,9 +20,13 @@ node -e '
   ];
   for (const asset of allAssets) {
     const filePath = path.join("./runtime", asset.source);
-    const stat = fs.statSync(filePath);
-    if (stat.size !== asset.bytes) {
-      throw new Error(`${asset.name} size mismatch: ${stat.size} != ${asset.bytes}`);
+    const data = fs.readFileSync(filePath);
+    if (data.byteLength !== asset.bytes) {
+      throw new Error(`${asset.name} size mismatch: ${data.byteLength} != ${asset.bytes}`);
+    }
+    const localSha256 = crypto.createHash("sha256").update(data).digest("hex");
+    if (localSha256 !== asset.sha256) {
+      throw new Error(`${asset.name} sha256 mismatch: ${localSha256} != ${asset.sha256}`);
     }
     try {
       const head = execFileSync("aws", [
@@ -36,7 +41,13 @@ node -e '
         console.log(`skip   s3://${bucket}/${asset.key} (${asset.bytes} bytes)`);
         continue;
       }
-    } catch {}
+    } catch (err) {
+      const msg = String(err?.stderr || err?.message || err);
+      if (!/404|NoSuchKey|Not Found/i.test(msg)) {
+        throw new Error(`${asset.key} head-object failed: ${msg}`);
+      }
+    }
+    const checksumSha256 = Buffer.from(localSha256, "hex").toString("base64");
     console.log(`upload s3://${bucket}/${asset.key} (${asset.bytes} bytes)`);
     execFileSync("aws", [
       "--endpoint-url", endpoint,
@@ -46,6 +57,7 @@ node -e '
       "--body", filePath,
       "--content-type", asset.contentType,
       "--cache-control", "public,max-age=31536000,immutable",
+      "--checksum-sha256", checksumSha256,
       "--metadata", `sha256=${asset.sha256},bytes=${asset.bytes}`,
     ], { stdio: "inherit" });
   }

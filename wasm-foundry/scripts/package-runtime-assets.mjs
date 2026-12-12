@@ -140,19 +140,21 @@ const runnerAsset = {
 };
 
 const orderOf = (name) => {
-  if (name === 'producer-receipt.json') return 0;
-  if (name === 'lean.mjs') return 1;
-  if (name === 'lean.wasm.gz.bin') return 2;
-  if (name === 'lean-init.index.json') return 3;
+  if (name === 'producer-receipt.json') return [0, 0];
+  if (name === 'lean.mjs') return [1, 0];
+  if (name === 'lean.wasm.gz.bin') return [2, 0];
+  if (name === 'lean-init.index.json') return [3, 0];
   const pack = name.match(/^lean-init-(\d+)\.pack\.gz\.bin$/);
-  if (pack) return 10 + Number(pack[1]);
-  if (name === 'runner-worker.js') return 100;
-  return 50;
+  if (pack) return [10, Number(pack[1])];
+  if (name === 'runner-worker.js') return [100, 0];
+  return [50, 0];
 };
 
-const assets = [...zstdAssets, ...plainAssets, runnerAsset].sort(
-  (left, right) => orderOf(left.name) - orderOf(right.name) || left.name.localeCompare(right.name),
-);
+const assets = [...zstdAssets, ...plainAssets, runnerAsset].sort((left, right) => {
+  const [lg, li] = orderOf(left.name);
+  const [rg, ri] = orderOf(right.name);
+  return lg - rg || li - ri || left.name.localeCompare(right.name);
+});
 
 const fingerprint = assets.map((asset) => `${asset.name}:${asset.sha256}`).join('\n');
 const cacheKey = args.get('cache-key') ?? `z${sha256(fingerprint).slice(0, 8)}`;

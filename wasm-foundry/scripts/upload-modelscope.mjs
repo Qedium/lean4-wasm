@@ -49,6 +49,10 @@ if (existsSync(assetsEnvFile)) {
 }
 
 const manifest = JSON.parse(readFileSync(join(root, 'config/lean4-runtime.json'), 'utf8'));
+const leanVersion =
+  manifest.leanVersion ??
+  manifest.runtime?.match(/\b(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b/)?.[1] ??
+  'unknown';
 const args = new Map();
 const argv = process.argv.slice(2);
 for (let index = 0; index < argv.length; index += 1) {
@@ -343,7 +347,7 @@ Std 与 Batteries 作为独立扩展包按需下载（同样 zstd + SHA-256）�
 - 运行时构建仓库：https://github.com/Qedium/lean4-wasm
 - Web IDE 主仓：https://github.com/Qedium/lean-init-ide
 - 在线使用：https://criticalthinking.de5.net
-- 上游构建：seo-rii/wasm-llvm（producer/lean-browser） + Lean v4.35.0
+- 上游构建：seo-rii/wasm-llvm（producer/lean-browser） + Lean v${leanVersion}
 
 ## 目录
 
@@ -384,7 +388,7 @@ https://modelscope.cn/${repoPrefix}/${repo}/resolve/master/${rootDir}/<name>
 
 ## 许可证
 
-- Lean 4.35.0：Apache-2.0
+- Lean ${leanVersion}：Apache-2.0
 - wasm-llvm / producer：Apache-2.0 AND MIT
 - 本数据集中的构建产物按 Apache-2.0 分发，见 \`LICENSE\`
 
@@ -396,12 +400,11 @@ https://modelscope.cn/${repoPrefix}/${repo}/resolve/master/${rootDir}/<name>
 `;
   writeFileSync(join(work, 'README.md'), card);
 
-  const licenseResponse = await fetch('https://www.apache.org/licenses/LICENSE-2.0.txt', {
-    redirect: 'follow',
-    signal: AbortSignal.timeout(30000),
-  });
-  if (!licenseResponse.ok) throw new Error(`LICENSE HTTP ${licenseResponse.status}`);
-  writeFileSync(join(work, 'LICENSE'), await licenseResponse.text());
+  const localLicense = resolve(root, '..', 'LICENSE');
+  if (!existsSync(localLicense)) {
+    throw new Error(`本地 LICENSE 缺失: ${localLicense}`);
+  }
+  copyFileSync(localLicense, join(work, 'LICENSE'));
 
   mkdirSync(join(work, rootDir), { recursive: true });
   const sums = `${allAssets.map((asset) => `${asset.sha256}  ${asset.name}`).join('\n')}\n`;
@@ -412,8 +415,26 @@ const upload = async () => {
   if (!token) fail('上传需要 MODELSCOPE_TOKEN');
   const work = mkdtempSync(join(tmpdir(), 'modelscope-upload-'));
   try {
-    console.log(`modelscope: 克隆 ${repoPrefix}/${repo} 到临时目录`);
-    try {
+    console.log(`modelscope: 检查远端 ${repoPrefix}/${repo} 分支状态`);
+    const remoteHeads = execFileSync(
+      'git',
+      [
+        '-c',
+        'credential.helper=',
+        '-c',
+        `credential.helper=${credentialHelper}`,
+        'ls-remote',
+        '--heads',
+        repoUrl,
+      ],
+      {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: gitEnv,
+      },
+    ).trim();
+    if (remoteHeads) {
+      console.log(`modelscope: 克隆 ${repoPrefix}/${repo} 到临时目录`);
       execFileSync(
         'git',
         [
@@ -433,8 +454,8 @@ const upload = async () => {
           env: { ...gitEnv, GIT_LFS_SKIP_SMUDGE: '1' },
         },
       );
-    } catch {
-      // 空仓库 clone 可能失败，退化为 init + remote。
+    } else {
+      console.log(`modelscope: 远端仓库为空，初始化 master 分支`);
       mkdirSync(work, { recursive: true });
       execFileSync('git', ['init'], { cwd: work, stdio: 'pipe', env: gitEnv });
       execFileSync('git', ['remote', 'add', 'origin', repoUrl], {
@@ -487,19 +508,25 @@ const upload = async () => {
       copyFileSync(localFileOf(asset), join(target, asset.name));
     }
 
-    execFileSync('git', ['add', '-A'], { cwd: work, stdio: 'pipe' });
-    try {
-      execFileSync(
-        'git',
-        ['commit', '-m', `assets: ${rootDir}${metadata ? ' + dataset card' : ''}`],
-        {
-          cwd: work,
-          stdio: 'pipe',
-        },
-      );
-    } catch {
+    execFileSync('git', ['add', '-A'], { cwd: work, stdio: 'pipe', env: gitEnv });
+    const status = execFileSync('git', ['status', '--porcelain'], {
+      cwd: work,
+      encoding: 'utf8',
+      env: gitEnv,
+    });
+    if (!status.trim()) {
       console.log('modelscope: 没有新变更需要提交');
+      return;
     }
+    execFileSync(
+      'git',
+      ['commit', '-m', `assets: ${rootDir}${metadata ? ' + dataset card' : ''}`],
+      {
+        cwd: work,
+        stdio: 'pipe',
+        env: gitEnv,
+      },
+    );
     execFileSync('git', ['push', 'origin', 'master'], {
       cwd: work,
       stdio: 'inherit',

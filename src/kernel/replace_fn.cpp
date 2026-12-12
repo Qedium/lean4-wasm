@@ -41,8 +41,8 @@ class replace_rec_fn {
         bool shared;
         // 用 optional 而不是 expr：expr 的默认构造会去建一个 dummy 常量。
         optional<expr> c0, c1, c2;
-        frame(expr const & e, unsigned offset, bool shared)
-            : e(e), offset(offset), state(0), shared(shared) {}
+        frame(expr e, unsigned offset, bool shared)
+            : e(std::move(e)), offset(offset), state(0), shared(shared) {}
     };
 
     bool wants_cache(expr const & e) const { return m_use_cache && !is_likely_unshared(e); }
@@ -50,14 +50,21 @@ class replace_rec_fn {
     expr apply(expr const & e0, unsigned offset0) {
         std::vector<frame> stack;
         stack.reserve(32);
-        stack.emplace_back(e0, offset0, wants_cache(e0));
+        bool root_shared = wants_cache(e0);
+        stack.emplace_back(e0, offset0, root_shared);
         optional<expr> result;
 
+        auto push_child = [&](expr const & child_ref, unsigned offset) {
+            bool child_shared = wants_cache(child_ref);
+            expr child = child_ref;
+            stack.emplace_back(std::move(child), offset, child_shared);
+        };
+
         while (!stack.empty()) {
-            frame & fr = stack.back();
-            if (fr.state == 0) {
-                if (fr.shared) {
-                    auto it = m_cache.find(mk_pair(fr.e.raw(), fr.offset));
+            size_t fi = stack.size() - 1;
+            if (stack[fi].state == 0) {
+                if (stack[fi].shared) {
+                    auto it = m_cache.find(mk_pair(stack[fi].e.raw(), stack[fi].offset));
                     if (it != m_cache.end()) {
                         result = it->second;
                         stack.pop_back();
@@ -65,103 +72,91 @@ class replace_rec_fn {
                     }
                 }
 
-                if (optional<expr> r = m_f(fr.e, fr.offset)) {
-                    result = save_result(fr.e, fr.offset, std::move(*r), fr.shared);
+                if (optional<expr> r = m_f(stack[fi].e, stack[fi].offset)) {
+                    result = save_result(stack[fi].e, stack[fi].offset, std::move(*r), stack[fi].shared);
                     stack.pop_back();
                     continue;
                 }
 
-                switch (fr.e.kind()) {
+                unsigned offset = stack[fi].offset;
+                switch (stack[fi].e.kind()) {
                 case expr_kind::Const: case expr_kind::Sort:
                 case expr_kind::BVar:  case expr_kind::Lit:
                 case expr_kind::MVar:  case expr_kind::FVar:
-                    result = save_result(fr.e, fr.offset, fr.e, fr.shared);
+                    result = save_result(stack[fi].e, offset, stack[fi].e, stack[fi].shared);
                     stack.pop_back();
                     break;
-                case expr_kind::MData: {
-                    fr.state = 1;
-                    expr const & child = mdata_expr(fr.e);
-                    stack.emplace_back(child, fr.offset, wants_cache(child));
+                case expr_kind::MData:
+                    stack[fi].state = 1;
+                    push_child(mdata_expr(stack[fi].e), offset);
                     break;
-                }
-                case expr_kind::Proj: {
-                    fr.state = 1;
-                    expr const & child = proj_expr(fr.e);
-                    stack.emplace_back(child, fr.offset, wants_cache(child));
+                case expr_kind::Proj:
+                    stack[fi].state = 1;
+                    push_child(proj_expr(stack[fi].e), offset);
                     break;
-                }
-                case expr_kind::App: {
-                    fr.state = 1;
-                    expr const & child = app_fn(fr.e);
-                    stack.emplace_back(child, fr.offset, wants_cache(child));
+                case expr_kind::App:
+                    stack[fi].state = 1;
+                    push_child(app_fn(stack[fi].e), offset);
                     break;
-                }
-                case expr_kind::Pi: case expr_kind::Lambda: {
-                    fr.state = 1;
-                    expr const & child = binding_domain(fr.e);
-                    stack.emplace_back(child, fr.offset, wants_cache(child));
+                case expr_kind::Pi: case expr_kind::Lambda:
+                    stack[fi].state = 1;
+                    push_child(binding_domain(stack[fi].e), offset);
                     break;
-                }
-                case expr_kind::Let: {
-                    fr.state = 1;
-                    expr const & child = let_type(fr.e);
-                    stack.emplace_back(child, fr.offset, wants_cache(child));
+                case expr_kind::Let:
+                    stack[fi].state = 1;
+                    push_child(let_type(stack[fi].e), offset);
                     break;
-                }
                 }
                 continue;
             }
 
             lean_assert(result);
-            switch (fr.e.kind()) {
+            unsigned offset = stack[fi].offset;
+            switch (stack[fi].e.kind()) {
             case expr_kind::MData:
-                fr.c0 = *result;
-                result = save_result(fr.e, fr.offset, update_mdata(fr.e, *fr.c0), fr.shared);
+                stack[fi].c0 = *result;
+                result = save_result(stack[fi].e, offset, update_mdata(stack[fi].e, *stack[fi].c0), stack[fi].shared);
                 stack.pop_back();
                 break;
             case expr_kind::Proj:
-                fr.c0 = *result;
-                result = save_result(fr.e, fr.offset, update_proj(fr.e, *fr.c0), fr.shared);
+                stack[fi].c0 = *result;
+                result = save_result(stack[fi].e, offset, update_proj(stack[fi].e, *stack[fi].c0), stack[fi].shared);
                 stack.pop_back();
                 break;
             case expr_kind::App:
-                if (fr.state == 1) {
-                    fr.c0 = *result;
-                    fr.state = 2;
-                    expr const & child = app_arg(fr.e);
-                    stack.emplace_back(child, fr.offset, wants_cache(child));
+                if (stack[fi].state == 1) {
+                    stack[fi].c0 = *result;
+                    stack[fi].state = 2;
+                    push_child(app_arg(stack[fi].e), offset);
                 } else {
-                    fr.c1 = *result;
-                    result = save_result(fr.e, fr.offset, update_app(fr.e, *fr.c0, *fr.c1), fr.shared);
+                    stack[fi].c1 = *result;
+                    result = save_result(stack[fi].e, offset, update_app(stack[fi].e, *stack[fi].c0, *stack[fi].c1), stack[fi].shared);
                     stack.pop_back();
                 }
                 break;
             case expr_kind::Pi: case expr_kind::Lambda:
-                if (fr.state == 1) {
-                    fr.c0 = *result;
-                    fr.state = 2;
-                    expr const & child = binding_body(fr.e);
-                    stack.emplace_back(child, fr.offset + 1, wants_cache(child));
+                if (stack[fi].state == 1) {
+                    stack[fi].c0 = *result;
+                    stack[fi].state = 2;
+                    push_child(binding_body(stack[fi].e), offset + 1);
                 } else {
-                    fr.c1 = *result;
-                    result = save_result(fr.e, fr.offset, update_binding(fr.e, *fr.c0, *fr.c1), fr.shared);
+                    stack[fi].c1 = *result;
+                    result = save_result(stack[fi].e, offset, update_binding(stack[fi].e, *stack[fi].c0, *stack[fi].c1), stack[fi].shared);
                     stack.pop_back();
                 }
                 break;
             case expr_kind::Let:
-                if (fr.state == 1) {
-                    fr.c0 = *result;
-                    fr.state = 2;
-                    expr const & child = let_value(fr.e);
-                    stack.emplace_back(child, fr.offset, wants_cache(child));
-                } else if (fr.state == 2) {
-                    fr.c1 = *result;
-                    fr.state = 3;
-                    expr const & child = let_body(fr.e);
-                    stack.emplace_back(child, fr.offset + 1, wants_cache(child));
+                if (stack[fi].state == 1) {
+                    stack[fi].c0 = *result;
+                    stack[fi].state = 2;
+                    push_child(let_value(stack[fi].e), offset);
+                } else if (stack[fi].state == 2) {
+                    stack[fi].c1 = *result;
+                    stack[fi].state = 3;
+                    push_child(let_body(stack[fi].e), offset + 1);
                 } else {
-                    fr.c2 = *result;
-                    result = save_result(fr.e, fr.offset, update_let(fr.e, *fr.c0, *fr.c1, *fr.c2), fr.shared);
+                    stack[fi].c2 = *result;
+                    result = save_result(stack[fi].e, offset, update_let(stack[fi].e, *stack[fi].c0, *stack[fi].c1, *stack[fi].c2), stack[fi].shared);
                     stack.pop_back();
                 }
                 break;
@@ -206,20 +201,27 @@ class replace_fn {
         bool shared;
         // 用 optional 而不是 expr：expr 的默认构造会去建一个 dummy 常量。
         optional<expr> c0, c1, c2;
-        frame(expr const & e, bool shared):e(e), state(0), shared(shared) {}
+        frame(expr e, bool shared):e(std::move(e)), state(0), shared(shared) {}
     };
 
     expr apply(expr const & e0) {
         std::vector<frame> stack;
         stack.reserve(32);
-        stack.emplace_back(e0, is_shared(e0));
+        bool root_shared = is_shared(e0);
+        stack.emplace_back(e0, root_shared);
         optional<expr> result;
 
+        auto push_child = [&](expr const & child_ref) {
+            bool child_shared = is_shared(child_ref);
+            expr child = child_ref;
+            stack.emplace_back(std::move(child), child_shared);
+        };
+
         while (!stack.empty()) {
-            frame & fr = stack.back();
-            if (fr.state == 0) {
-                if (fr.shared) {
-                    auto it = m_cache.find(fr.e.raw());
+            size_t fi = stack.size() - 1;
+            if (stack[fi].state == 0) {
+                if (stack[fi].shared) {
+                    auto it = m_cache.find(stack[fi].e.raw());
                     if (it != m_cache.end()) {
                         result = it->second;
                         stack.pop_back();
@@ -227,108 +229,94 @@ class replace_fn {
                     }
                 }
 
-                lean_inc(fr.e.raw());
+                lean_inc(stack[fi].e.raw());
                 lean_inc_ref(m_f);
-                lean_object * r = lean_apply_1(m_f, fr.e.raw());
+                lean_object * r = lean_apply_1(m_f, stack[fi].e.raw());
                 if (!lean_is_scalar(r)) {
                     expr e_new(lean_ctor_get(r, 0), true);
                     lean_dec_ref(r);
-                    result = save_result(fr.e, e_new, fr.shared);
+                    result = save_result(stack[fi].e, e_new, stack[fi].shared);
                     stack.pop_back();
                     continue;
                 }
 
-                switch (fr.e.kind()) {
+                switch (stack[fi].e.kind()) {
                 case expr_kind::Const: case expr_kind::Sort:
                 case expr_kind::BVar:  case expr_kind::Lit:
                 case expr_kind::MVar:  case expr_kind::FVar:
-                    result = save_result(fr.e, fr.e, fr.shared);
+                    result = save_result(stack[fi].e, stack[fi].e, stack[fi].shared);
                     stack.pop_back();
                     break;
-                case expr_kind::MData: {
-                    fr.state = 1;
-                    expr const & child = mdata_expr(fr.e);
-                    stack.emplace_back(child, is_shared(child));
+                case expr_kind::MData:
+                    stack[fi].state = 1;
+                    push_child(mdata_expr(stack[fi].e));
                     break;
-                }
-                case expr_kind::Proj: {
-                    fr.state = 1;
-                    expr const & child = proj_expr(fr.e);
-                    stack.emplace_back(child, is_shared(child));
+                case expr_kind::Proj:
+                    stack[fi].state = 1;
+                    push_child(proj_expr(stack[fi].e));
                     break;
-                }
-                case expr_kind::App: {
-                    fr.state = 1;
-                    expr const & child = app_fn(fr.e);
-                    stack.emplace_back(child, is_shared(child));
+                case expr_kind::App:
+                    stack[fi].state = 1;
+                    push_child(app_fn(stack[fi].e));
                     break;
-                }
-                case expr_kind::Pi: case expr_kind::Lambda: {
-                    fr.state = 1;
-                    expr const & child = binding_domain(fr.e);
-                    stack.emplace_back(child, is_shared(child));
+                case expr_kind::Pi: case expr_kind::Lambda:
+                    stack[fi].state = 1;
+                    push_child(binding_domain(stack[fi].e));
                     break;
-                }
-                case expr_kind::Let: {
-                    fr.state = 1;
-                    expr const & child = let_type(fr.e);
-                    stack.emplace_back(child, is_shared(child));
+                case expr_kind::Let:
+                    stack[fi].state = 1;
+                    push_child(let_type(stack[fi].e));
                     break;
-                }
                 }
                 continue;
             }
 
             lean_assert(result);
-            switch (fr.e.kind()) {
+            switch (stack[fi].e.kind()) {
             case expr_kind::MData:
-                fr.c0 = *result;
-                result = save_result(fr.e, update_mdata(fr.e, *fr.c0), fr.shared);
+                stack[fi].c0 = *result;
+                result = save_result(stack[fi].e, update_mdata(stack[fi].e, *stack[fi].c0), stack[fi].shared);
                 stack.pop_back();
                 break;
             case expr_kind::Proj:
-                fr.c0 = *result;
-                result = save_result(fr.e, update_proj(fr.e, *fr.c0), fr.shared);
+                stack[fi].c0 = *result;
+                result = save_result(stack[fi].e, update_proj(stack[fi].e, *stack[fi].c0), stack[fi].shared);
                 stack.pop_back();
                 break;
             case expr_kind::App:
-                if (fr.state == 1) {
-                    fr.c0 = *result;
-                    fr.state = 2;
-                    expr const & child = app_arg(fr.e);
-                    stack.emplace_back(child, is_shared(child));
+                if (stack[fi].state == 1) {
+                    stack[fi].c0 = *result;
+                    stack[fi].state = 2;
+                    push_child(app_arg(stack[fi].e));
                 } else {
-                    fr.c1 = *result;
-                    result = save_result(fr.e, update_app(fr.e, *fr.c0, *fr.c1), fr.shared);
+                    stack[fi].c1 = *result;
+                    result = save_result(stack[fi].e, update_app(stack[fi].e, *stack[fi].c0, *stack[fi].c1), stack[fi].shared);
                     stack.pop_back();
                 }
                 break;
             case expr_kind::Pi: case expr_kind::Lambda:
-                if (fr.state == 1) {
-                    fr.c0 = *result;
-                    fr.state = 2;
-                    expr const & child = binding_body(fr.e);
-                    stack.emplace_back(child, is_shared(child));
+                if (stack[fi].state == 1) {
+                    stack[fi].c0 = *result;
+                    stack[fi].state = 2;
+                    push_child(binding_body(stack[fi].e));
                 } else {
-                    fr.c1 = *result;
-                    result = save_result(fr.e, update_binding(fr.e, *fr.c0, *fr.c1), fr.shared);
+                    stack[fi].c1 = *result;
+                    result = save_result(stack[fi].e, update_binding(stack[fi].e, *stack[fi].c0, *stack[fi].c1), stack[fi].shared);
                     stack.pop_back();
                 }
                 break;
             case expr_kind::Let:
-                if (fr.state == 1) {
-                    fr.c0 = *result;
-                    fr.state = 2;
-                    expr const & child = let_value(fr.e);
-                    stack.emplace_back(child, is_shared(child));
-                } else if (fr.state == 2) {
-                    fr.c1 = *result;
-                    fr.state = 3;
-                    expr const & child = let_body(fr.e);
-                    stack.emplace_back(child, is_shared(child));
+                if (stack[fi].state == 1) {
+                    stack[fi].c0 = *result;
+                    stack[fi].state = 2;
+                    push_child(let_value(stack[fi].e));
+                } else if (stack[fi].state == 2) {
+                    stack[fi].c1 = *result;
+                    stack[fi].state = 3;
+                    push_child(let_body(stack[fi].e));
                 } else {
-                    fr.c2 = *result;
-                    result = save_result(fr.e, update_let(fr.e, *fr.c0, *fr.c1, *fr.c2), fr.shared);
+                    stack[fi].c2 = *result;
+                    result = save_result(stack[fi].e, update_let(stack[fi].e, *stack[fi].c0, *stack[fi].c1, *stack[fi].c2), stack[fi].shared);
                     stack.pop_back();
                 }
                 break;

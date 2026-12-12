@@ -964,13 +964,17 @@ public:
         m_max_std_workers(max_std_workers) {
     }
 
-    ~task_manager() {
+    void request_shutdown() {
         {
             unique_lock<mutex> lock(m_mutex);
             m_shutting_down = true;
             // we can assume that `m_std_workers` will not be changed after this line
         }
         m_queue_cv.notify_all();
+    }
+
+    ~task_manager() {
+        request_shutdown();
 #ifndef LEAN_EMSCRIPTEN
         // wait for all workers to finish
         for (auto & t : m_std_workers)
@@ -1123,8 +1127,16 @@ extern "C" LEAN_EXPORT void lean_init_task_manager() {
 
 extern "C" LEAN_EXPORT void lean_finalize_task_manager() {
     if (g_task_manager) {
+#ifdef LEAN_EMSCRIPTEN
+        // Joining worker pthreads from the browser main thread never terminates under Emscripten;
+        // signal shutdown and intentionally leak the singleton instead of destroying its mutex/condvars
+        // while worker threads may still be waking up on them (UAF).
+        g_task_manager->request_shutdown();
+        g_task_manager = nullptr;
+#else
         delete g_task_manager;
         g_task_manager = nullptr;
+#endif
     }
 }
 
@@ -1139,8 +1151,13 @@ scoped_task_manager::scoped_task_manager(unsigned num_workers) {
 
 scoped_task_manager::~scoped_task_manager() {
     if (g_task_manager) {
+#ifdef LEAN_EMSCRIPTEN
+        g_task_manager->request_shutdown();
+        g_task_manager = nullptr;
+#else
         delete g_task_manager;
         g_task_manager = nullptr;
+#endif
     }
 }
 
