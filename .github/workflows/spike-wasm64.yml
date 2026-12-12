@@ -99,6 +99,7 @@ jobs:
           # blobless 部分克隆：保留完整提交图供软 Fork Diff 审计，同时跳过 15 年历史大对象下载。
           fetch-depth: 0
           filter: blob:none
+          persist-credentials: false
       - name: 'PR 合并去重（避免与刚通过的 PR smoke 重复运行）'
         id: dedup
         env:
@@ -148,6 +149,8 @@ jobs:
         working-directory: wasm-foundry
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
@@ -203,6 +206,8 @@ jobs:
         working-directory: wasm-foundry
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup-wasm64-toolchain
         with:
           probe-pthreads: 'true'
@@ -216,7 +221,7 @@ jobs:
           path: |
             wasm-foundry/work/build-wasm
             wasm-foundry/work/emcache
-          key: wasm64-runtime-v18-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'src/CMakeLists.txt', 'src/include/lean/lean.h', 'src/kernel/replace_fn.cpp', 'src/library/**', 'src/runtime/thread.cpp', 'src/runtime/io.cpp', 'src/util/shell.cpp') }}
+          key: wasm64-runtime-v19-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'wasm-foundry/scripts/link-wasm64-*.sh', 'src/CMakeLists.txt', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/library/**', 'src/runtime/**', 'src/util/shell.cpp') }}
       - name: runtime
         run: bash scripts/ci/llvm-build.sh emsdk runtime
       - name: '缓存 cgen（机器生成的 C 源码）'
@@ -254,6 +259,8 @@ jobs:
         working-directory: wasm-foundry
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup-wasm64-toolchain
       - name: '校验原生 wasm64 与显式工作栈提交'
         run: bash scripts/ci/verify-wasm64-patches.sh
@@ -263,7 +270,7 @@ jobs:
           path: |
             wasm-foundry/work/build-wasm
             wasm-foundry/work/emcache
-          key: wasm64-runtime-v18-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'src/CMakeLists.txt', 'src/include/lean/lean.h', 'src/kernel/replace_fn.cpp', 'src/library/**', 'src/runtime/thread.cpp', 'src/runtime/io.cpp', 'src/util/shell.cpp') }}
+          key: wasm64-runtime-v19-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'wasm-foundry/scripts/link-wasm64-*.sh', 'src/CMakeLists.txt', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/library/**', 'src/runtime/**', 'src/util/shell.cpp') }}
       - name: '恢复 cgen'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
@@ -273,7 +280,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: wasm-foundry/work/obj
-          key: wasm64-obj-v12-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'src/Lean/Meta/WHNF.lean', 'src/Lean/Meta/Tactic/Simp/Main.lean') }}
+          key: wasm64-obj-v13-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'wasm-foundry/scripts/link-wasm64-*.sh', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/runtime/**', 'src/Lean/Meta/WHNF.lean', 'src/Lean/Meta/Tactic/Simp/Main.lean') }}
       - name: '写入 emsdk 路径'
         run: bash scripts/ci/llvm-build.sh emsdk
       - name: objects
@@ -285,7 +292,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: wasm-foundry/work/obj
-          key: wasm64-obj-v12-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'src/Lean/Meta/WHNF.lean', 'src/Lean/Meta/Tactic/Simp/Main.lean') }}
+          key: wasm64-obj-v13-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'wasm-foundry/scripts/link-wasm64-*.sh', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/runtime/**', 'src/Lean/Meta/WHNF.lean', 'src/Lean/Meta/Tactic/Simp/Main.lean') }}
       - name: link
         run: |
           bash scripts/ci/llvm-build.sh link
@@ -418,6 +425,8 @@ jobs:
         working-directory: wasm-foundry
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup-wasm64-toolchain
       - name: '校验原生 wasm64 与显式工作栈提交'
         run: bash scripts/ci/verify-wasm64-patches.sh
@@ -427,7 +436,7 @@ jobs:
           path: |
             wasm-foundry/work/build-wasm
             wasm-foundry/work/emcache
-          key: wasm64-runtime-v18-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'src/CMakeLists.txt', 'src/include/lean/lean.h', 'src/kernel/replace_fn.cpp', 'src/library/**', 'src/runtime/thread.cpp', 'src/runtime/io.cpp', 'src/util/shell.cpp') }}
+          key: wasm64-runtime-v19-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'wasm-foundry/scripts/link-wasm64-*.sh', 'src/CMakeLists.txt', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/library/**', 'src/runtime/**', 'src/util/shell.cpp') }}
       - name: '恢复 cgen'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
@@ -437,7 +446,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: wasm-foundry/work/obj
-          key: wasm64-obj-v12-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'src/Lean/Meta/WHNF.lean', 'src/Lean/Meta/Tactic/Simp/Main.lean') }}
+          key: wasm64-obj-v13-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'wasm-foundry/scripts/link-wasm64-*.sh', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/runtime/**', 'src/Lean/Meta/WHNF.lean', 'src/Lean/Meta/Tactic/Simp/Main.lean') }}
       - name: 'link 与 LSP 变体适配'
         timeout-minutes: 20
         run: |
@@ -605,11 +614,14 @@ jobs:
       contents: write
       actions: read
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: wasm-foundry
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24
@@ -669,6 +681,8 @@ jobs:
         working-directory: wasm-foundry
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24
