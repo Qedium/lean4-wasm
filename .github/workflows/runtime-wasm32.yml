@@ -70,6 +70,8 @@ jobs:
         working-directory: wasm-foundry
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: 'Fail-Fast 构建布局与脚本契约预检'
         run: |
           set -euo pipefail
@@ -103,14 +105,14 @@ jobs:
           path: |
             wasm-foundry/work/build-wasm
             wasm-foundry/work/emcache
-          key: wasm436-runtime-v1
+          key: wasm436-runtime-v2-${{ hashFiles('src/runtime/**', 'src/kernel/**', 'src/initialize/**', 'src/include/lean/**', 'wasm-foundry/scripts/patch-wasm32.sh', 'wasm-foundry/scripts/pin-lean.ts') }}
       - name: runtime
         run: bash scripts/ci/llvm-build.sh emsdk runtime
       - name: '缓存 cgen'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: wasm-foundry/work/cgen
-          key: wasm436-cgen-v1
+          key: wasm436-cgen-v2-${{ hashFiles('src/runtime/**', 'src/kernel/**', 'src/initialize/**', 'src/include/lean/**', 'src/Lean/Meta/WHNF.lean', 'src/Lean/Meta/Tactic/Simp/Main.lean', 'wasm-foundry/scripts/patch-wasm32.sh', 'wasm-foundry/scripts/pin-lean.ts') }}
       - name: cgen
         run: bash scripts/ci/llvm-build.sh cgen
 
@@ -123,8 +125,12 @@ jobs:
     defaults:
       run:
         working-directory: wasm-foundry
+    env:
+      BUILD_EXTENSIONS: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/runtime-v')) || (github.event_name == 'workflow_dispatch' && inputs.build_extensions) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24
@@ -146,19 +152,19 @@ jobs:
           path: |
             wasm-foundry/work/build-wasm
             wasm-foundry/work/emcache
-          key: wasm436-runtime-v1
+          key: wasm436-runtime-v2-${{ hashFiles('src/runtime/**', 'src/kernel/**', 'src/initialize/**', 'src/include/lean/**', 'wasm-foundry/scripts/patch-wasm32.sh', 'wasm-foundry/scripts/pin-lean.ts') }}
       - name: '恢复 cgen'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: wasm-foundry/work/cgen
-          key: wasm436-cgen-v1
+          key: wasm436-cgen-v2-${{ hashFiles('src/runtime/**', 'src/kernel/**', 'src/initialize/**', 'src/include/lean/**', 'src/Lean/Meta/WHNF.lean', 'src/Lean/Meta/Tactic/Simp/Main.lean', 'wasm-foundry/scripts/patch-wasm32.sh', 'wasm-foundry/scripts/pin-lean.ts') }}
       - name: '写入 emsdk 路径'
         run: bash scripts/ci/llvm-build.sh emsdk
       - name: '缓存 objects'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: wasm-foundry/work/obj
-          key: wasm436-obj-o3-v2-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm32.sh', 'src/CMakeLists.txt', 'src/include/lean/lean.h', 'src/kernel/replace_fn.cpp', 'src/Lean/Meta/WHNF.lean', 'src/Lean/Meta/Tactic/Simp/Main.lean', 'src/runtime/thread.cpp', 'src/runtime/io.cpp', 'src/util/shell.cpp') }}
+          key: wasm436-obj-o3-v3-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm32.sh', 'src/CMakeLists.txt', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/runtime/**', 'src/Lean/Meta/WHNF.lean', 'src/Lean/Meta/Tactic/Simp/Main.lean', 'src/util/shell.cpp') }}
       - name: objects
         id: objects
         run: bash scripts/ci/llvm-build.sh objects
@@ -168,7 +174,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: wasm-foundry/work/obj
-          key: wasm436-obj-o3-v2-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm32.sh', 'src/CMakeLists.txt', 'src/include/lean/lean.h', 'src/kernel/replace_fn.cpp', 'src/Lean/Meta/WHNF.lean', 'src/Lean/Meta/Tactic/Simp/Main.lean', 'src/runtime/thread.cpp', 'src/runtime/io.cpp', 'src/util/shell.cpp') }}
+          key: wasm436-obj-o3-v3-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm32.sh', 'src/CMakeLists.txt', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/runtime/**', 'src/Lean/Meta/WHNF.lean', 'src/Lean/Meta/Tactic/Simp/Main.lean', 'src/util/shell.cpp') }}
       - name: link
         run: bash scripts/ci/llvm-build.sh link
       - name: '准备 modules.txt'
@@ -213,17 +219,17 @@ jobs:
             --manifest-out work/artifact/runtime-manifest.json
           ls -lh work/artifact
       - name: '缓存 4.36 Std 扩展 oleans'
-        if: github.event_name == 'workflow_dispatch' && inputs.build_extensions
+        if: env.BUILD_EXTENSIONS == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: wasm-foundry/work/std-olean32
           key: wasm436-std-olean32-v2-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm32.sh') }}
       - name: '编译 4.36 Std 扩展 oleans'
-        if: github.event_name == 'workflow_dispatch' && inputs.build_extensions
+        if: env.BUILD_EXTENSIONS == 'true'
         timeout-minutes: 300
         run: bash scripts/ci/wasm32-build-std.sh
       - name: '冒烟：wasm 运行时 import Std'
-        if: github.event_name == 'workflow_dispatch' && inputs.build_extensions
+        if: env.BUILD_EXTENSIONS == 'true'
         run: |
           mkdir -p work/std-src
           printf 'import Std\nexample : 1 + 1 = 2 := rfl\n' > work/std-src/Test.lean
@@ -232,26 +238,26 @@ jobs:
             -j1 -R /src -o /src/Test.olean /src/Test.lean
           test -s work/std-src/Test.olean
       - name: '打包 Std 扩展 pack'
-        if: github.event_name == 'workflow_dispatch' && inputs.build_extensions
+        if: env.BUILD_EXTENSIONS == 'true'
         run: |
           node scripts/package-runtime-extension.mjs \
             --oleans work/std-olean32 --prefix Std --name lean-std --out work/extensions/std
           ls -lh work/extensions/std
       - name: '上传 Std 扩展 pack'
-        if: github.event_name == 'workflow_dispatch' && inputs.build_extensions
+        if: env.BUILD_EXTENSIONS == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: wasm32-std-pack
           path: wasm-foundry/work/extensions/std/**
           if-no-files-found: warn
       - name: '缓存 Batteries 源码'
-        if: github.event_name == 'workflow_dispatch' && inputs.build_extensions
+        if: env.BUILD_EXTENSIONS == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: wasm-foundry/work/batteries
           key: batteries-v4.36.0
       - name: '拉取 Batteries 4.36.0'
-        if: github.event_name == 'workflow_dispatch' && inputs.build_extensions
+        if: env.BUILD_EXTENSIONS == 'true'
         run: |
           if [ ! -d work/batteries/.git ]; then
             rm -rf work/batteries
@@ -260,24 +266,24 @@ jobs:
           actual="$(git -C work/batteries rev-parse HEAD)"
           test "$actual" = "$BATTERIES_COMMIT" || { echo "Batteries commit $actual != $BATTERIES_COMMIT"; exit 1; }
       - name: '缓存 Batteries oleans'
-        if: github.event_name == 'workflow_dispatch' && inputs.build_extensions
+        if: env.BUILD_EXTENSIONS == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: wasm-foundry/work/batteries-olean32
           key: wasm436-batteries-olean32-v2-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm32.sh') }}
       - name: '准备并编译 Batteries 无 Lean 子集'
-        if: github.event_name == 'workflow_dispatch' && inputs.build_extensions
+        if: env.BUILD_EXTENSIONS == 'true'
         timeout-minutes: 300
         run: bash scripts/ci/wasm32-build-batteries.sh all
       - name: '保存 Batteries oleans（失败也保留进度）'
-        if: always() && github.event_name == 'workflow_dispatch' && inputs.build_extensions
+        if: always() && env.BUILD_EXTENSIONS == 'true'
         continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: wasm-foundry/work/batteries-olean32
           key: wasm436-batteries-olean32-v2-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm32.sh') }}
       - name: '冒烟：wasm 运行时 import Batteries'
-        if: github.event_name == 'workflow_dispatch' && inputs.build_extensions
+        if: env.BUILD_EXTENSIONS == 'true'
         run: |
           mkdir -p work/batteries-src
           printf 'import Batteries\nexample : 1 + 1 = 2 := rfl\n' > work/batteries-src/Test.lean
@@ -286,13 +292,13 @@ jobs:
             -j1 -R /src -o /src/Test.olean /src/Test.lean
           test -s work/batteries-src/Test.olean
       - name: '打包 Batteries 扩展 pack'
-        if: github.event_name == 'workflow_dispatch' && inputs.build_extensions
+        if: env.BUILD_EXTENSIONS == 'true'
         run: |
           node scripts/package-runtime-extension.mjs \
             --oleans work/batteries-olean32 --prefix Batteries --name lean-batteries --out work/extensions/batteries
           ls -lh work/extensions/batteries
       - name: '上传 Batteries 扩展 pack'
-        if: github.event_name == 'workflow_dispatch' && inputs.build_extensions
+        if: env.BUILD_EXTENSIONS == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: wasm32-batteries-pack
@@ -344,8 +350,11 @@ jobs:
       PUBLISH_TARGET: ${{ github.event_name == 'push' && 'both' || inputs.publish }}
       PUBLISH_SCOPE: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_scope || 'all' }}
       VERIFY_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_only || 'false' }}
+      BUILD_EXTENSIONS: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/runtime-v')) || (github.event_name == 'workflow_dispatch' && inputs.build_extensions) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup-foundry
         with:
           install: 'false'
@@ -391,13 +400,13 @@ jobs:
           cp work/artifact/runtime-manifest.json config/lean4-runtime.json
           node -e "const fs=require('fs');const base=JSON.parse(fs.readFileSync('work/manifest-base.json'));const m=JSON.parse(fs.readFileSync('config/lean4-runtime.json'));if(base.extensions)m.extensions=base.extensions;fs.writeFileSync('config/lean4-runtime.json',JSON.stringify(m,null,2)+'\n')"
       - name: '下载 Std 扩展包'
-        if: github.event_name == 'workflow_dispatch' && inputs.build_extensions && (inputs.mode != 'publish' || inputs.source_run_id == '')
+        if: env.BUILD_EXTENSIONS == 'true' && (github.event_name != 'workflow_dispatch' || inputs.mode != 'publish' || inputs.source_run_id == '')
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: wasm32-std-pack
           path: wasm-foundry/work/extensions/std
       - name: '下载 Std 扩展包（复用指定 run）'
-        if: github.event_name == 'workflow_dispatch' && inputs.build_extensions && inputs.mode == 'publish' && inputs.source_run_id != ''
+        if: env.BUILD_EXTENSIONS == 'true' && github.event_name == 'workflow_dispatch' && inputs.mode == 'publish' && inputs.source_run_id != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: wasm32-std-pack
@@ -405,13 +414,13 @@ jobs:
           run-id: ${{ inputs.source_run_id }}
           github-token: ${{ github.token }}
       - name: '下载 Batteries 扩展包'
-        if: github.event_name == 'workflow_dispatch' && inputs.build_extensions && (inputs.mode != 'publish' || inputs.source_run_id == '')
+        if: env.BUILD_EXTENSIONS == 'true' && (github.event_name != 'workflow_dispatch' || inputs.mode != 'publish' || inputs.source_run_id == '')
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: wasm32-batteries-pack
           path: wasm-foundry/work/extensions/batteries
       - name: '下载 Batteries 扩展包（复用指定 run）'
-        if: github.event_name == 'workflow_dispatch' && inputs.build_extensions && inputs.mode == 'publish' && inputs.source_run_id != ''
+        if: env.BUILD_EXTENSIONS == 'true' && github.event_name == 'workflow_dispatch' && inputs.mode == 'publish' && inputs.source_run_id != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: wasm32-batteries-pack
@@ -419,14 +428,14 @@ jobs:
           run-id: ${{ inputs.source_run_id }}
           github-token: ${{ github.token }}
       - name: '生成扩展清单'
-        if: github.event_name == 'workflow_dispatch' && inputs.build_extensions
+        if: env.BUILD_EXTENSIONS == 'true'
         run: |
           node scripts/write-extension-manifest.mjs --std work/extensions/std --batteries work/extensions/batteries
           mkdir -p work/extensions/upload
           cp work/extensions/std/lean-* work/extensions/batteries/lean-* work/extensions/upload/
           node scripts/verify-manifest.mjs
       - name: '无扩展构建时只发布 Init'
-        if: env.PUBLISH_SCOPE == 'all' && (github.event_name != 'workflow_dispatch' || !inputs.build_extensions)
+        if: env.PUBLISH_SCOPE == 'all' && env.BUILD_EXTENSIONS != 'true'
         run: |
           node -e "const fs=require('fs');const p='config/lean4-runtime.json';const m=JSON.parse(fs.readFileSync(p));delete m.extensions;fs.writeFileSync(p,JSON.stringify(m,null,2)+'\n')"
       - name: '保存候选清单'
@@ -459,7 +468,7 @@ jobs:
             pnpm run upload:assets -- --s3 --extensions work/extensions/upload $EXTRA
           fi
       - name: '上传 ModelScope'
-        if: env.PUBLISH_TARGET == 'modelscope' || env.PUBLISH_TARGET == 'both'
+        if: env.VERIFY_ONLY != 'true' && (env.PUBLISH_TARGET == 'modelscope' || env.PUBLISH_TARGET == 'both')
         timeout-minutes: 20
         env:
           MODELSCOPE_TOKEN: ${{ secrets.MODELSCOPE_TOKEN }}
@@ -476,6 +485,7 @@ jobs:
             pnpm run upload:modelscope -- --extensions work/extensions/upload --metadata
           fi
       - name: '可选归档发布 GitHub Release'
+        if: env.VERIFY_ONLY != 'true'
         timeout-minutes: 15
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
