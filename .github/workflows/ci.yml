@@ -28,6 +28,7 @@ jobs:
         with:
           # lean4-wasm 含 15 年上游历史，禁止全量 fetch-depth: 0；仅浅克隆 HEAD，PR 场景按需 2 秒浅拉 BASE。
           fetch-depth: 1
+          persist-credentials: false
       - uses: Qedium/.github/.github/actions/actionlint@309c5eeb31e6b0029a1e72ef19c69bb10d4cf197
       - uses: ./.github/actions/setup-foundry
       - uses: Qedium/.github/.github/actions/audit-prod-deps@309c5eeb31e6b0029a1e72ef19c69bb10d4cf197
@@ -71,6 +72,8 @@ jobs:
         working-directory: wasm-foundry
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup-foundry
       - name: 'Vitest 覆盖率'
         run: pnpm run test:coverage
