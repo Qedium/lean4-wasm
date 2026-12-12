@@ -22,8 +22,8 @@ emcc -sMEMORY64=1 -mtail-call -O3 -pthread -fwasm-exceptions @"$OBJ/objs.rsp" "$
   -sSTACK_SIZE=16777216 -sDEFAULT_PTHREAD_STACK_SIZE=16777216 -sPTHREAD_POOL_SIZE=8 \
   -sMALLOC=mimalloc \
   -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createLean -sENVIRONMENT=web,worker,node \
-  -sINVOKE_RUN=0 -sEXIT_RUNTIME=0 -sFORCE_FILESYSTEM=1 \
-  -sEXPORTED_RUNTIME_METHODS=FS,callMain,ENV \
+  -sINVOKE_RUN=0 -sEXIT_RUNTIME=0 -sFORCE_FILESYSTEM=1 -lnodefs.js \
+  -sEXPORTED_RUNTIME_METHODS=FS,callMain,ENV,NODEFS \
   -o "$DIST/lean.mjs"
 
 ls -l "$DIST/lean.mjs" "$DIST/lean.wasm"

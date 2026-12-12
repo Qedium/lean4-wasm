@@ -47,8 +47,8 @@ emcc -sMEMORY64=1 -mtail-call -O3 -pthread -fwasm-exceptions @"$OBJ/objs.rsp" "$
   -sMALLOC=mimalloc \
   "${DEBUG_FLAGS[@]}" \
   -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createLean -sENVIRONMENT=web,worker,node \
-  -sINVOKE_RUN=0 -sEXIT_RUNTIME=0 -sFORCE_FILESYSTEM=1 \
-  -sEXPORTED_RUNTIME_METHODS=FS,callMain,ENV \
+  -sINVOKE_RUN=0 -sEXIT_RUNTIME=0 -sFORCE_FILESYSTEM=1 -lnodefs.js \
+  -sEXPORTED_RUNTIME_METHODS=FS,callMain,ENV,NODEFS \
   -sPROXY_TO_PTHREAD=1 \
   -o "$DIST/lean-lsp.mjs"
 
