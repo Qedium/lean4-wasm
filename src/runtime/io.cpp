@@ -980,7 +980,7 @@ extern "C" LEAN_EXPORT obj_res lean_io_getenv(b_obj_arg env_var) {
 #if defined(LEAN_EMSCRIPTEN)
     // HACK(WN): getenv doesn't seem to work in Emscripten even though it should
     // see https://emscripten.org/docs/porting/connecting_cpp_and_javascript/Interacting-with-code.html#interacting-with-code-environment-variables
-    char* val = reinterpret_cast<char*>(EM_ASM_INT({
+    char* val = reinterpret_cast<char*>(EM_ASM_PTR({
         var envVar = UTF8ToString($0);
         var val = ENV[envVar];
         if (val) {

@@ -7,7 +7,7 @@
 # 已经在线上验证过的参数，只把「源码来源」从上游 tag+外部 patch 换成仓根 v4.36.0 软 Fork。
 #
 # Issue #12 / B8：wasm32 与 wasm64 对齐评估多线程分配器与二进制体积——
-# -sMALLOC=mimalloc 替换 dlmalloc，链接后再用 emsdk 自带的 wasm-opt -O3 压一遍体积。
+# -sMALLOC=mimalloc 替换 dlmalloc；链接步使用 emcc -O3（由 Emscripten 按 wasm32 目标特性自动跑一遍 wasm-opt -O3，避免重复二次 wasm-opt 及不安全的 --all-features）。
 #
 # LEAN_GITHASH_OVERRIDE="$LEAN_COMMIT"：软 Fork 自带显式工作栈等原生 Commit，直接读 HEAD 会写出
 # 本仓 sha1，和官方 4.36.0 引导包编译出的 .olean / Mathlib4 缓存 ABI 对不上。
@@ -16,7 +16,7 @@ ROOT="${1:?usage: patch-wasm32.sh <foundryRoot>}"
 SCRIPT="$ROOT/wasm-llvm/producer/lean-browser/scripts/build.sh"
 
 if grep -q 'WASM_LLVM_LEAN_SRC_DIR' "$SCRIPT" && grep -q 'LEAN_GITHASH_OVERRIDE' "$SCRIPT" \
-  && grep -q -- '-sMALLOC=mimalloc' "$SCRIPT" && grep -q 'wasm_opt' "$SCRIPT"; then
+  && grep -q -- '-sMALLOC=mimalloc' "$SCRIPT" && grep -q -- 'emcc -O3 -pthread' "$SCRIPT"; then
   echo "build.sh 已打过 wasm32 补丁，跳过"
   exit 0
 fi
@@ -67,50 +67,36 @@ text = replace_once(
     "CMake Release/githash",
 )
 
-# Issue #12 / B8：多线程下 dlmalloc 的全局锁是分配热点，改用 Emscripten 自带的 mimalloc；
-# 链接完成后再用 emsdk 的 wasm-opt 跑一遍全特性 -O3（锚点取自固定 pin 的 wasm-llvm build.sh）。
+# Issue #12 / B8 / #36：多线程下 dlmalloc 的全局锁是分配热点，改用 Emscripten 自带的 mimalloc。
+# 链接步使用 emcc -O3，Emscripten 会按 wasm32 精确目标特性自动调用 wasm-opt -O3，
+# 不再额外追加重复的二次 wasm-opt --all-features，避免引入不兼容的 post-MVP 指令。
 text = replace_once(
     text,
     '-sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456',
     '-sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456 -sMALLOC=mimalloc',
     "-sMALLOC=mimalloc",
 )
-text = replace_once(
-    text,
-    '\t-o "$DIST/lean.mjs"\n}\n',
-    '\t-o "$DIST/lean.mjs"\n'
-    '\twasm_opt "$DIST/lean.wasm"\n'
-    '}\n\n'
-    'wasm_opt() {\n'
-    '\tlocal wasm="$1" opt before after\n'
-    '\topt="$(command -v wasm-opt || printf \'%s\\n\' "${EMSDK:-}/upstream/bin/wasm-opt")"\n'
-    '\t[ -x "$opt" ] || { echo "wasm-opt not found" >&2; exit 1; }\n'
-    '\tbefore="$(stat -c%s "$wasm")"\n'
-    '\t"$opt" -O3 --all-features "$wasm" -o "$wasm.tmp"\n'
-    '\tmv "$wasm.tmp" "$wasm"\n'
-    '\tafter="$(stat -c%s "$wasm")"\n'
-    '\techo "wasm-opt -O3: $((before / 1048576)) MiB -> $((after / 1048576)) MiB"\n'
-    '}\n',
-    "wasm-opt 链接后优化",
-)
 
 path.write_text(text)
 PY
 
-# 与 wasm32 生产一致的 -O3 优化；上游 recipe 默认是 -O2。
+# Lean 生成的冷 C 代码保持 -O2 避免体积膨胀；链接步升级到 -O3 让 Emscripten 按 wasm32 特性自动运行 wasm-opt -O3。
 sed -i \
-  -e 's|emcc -c -O2|emcc -c -O3|g' \
   -e 's|emcc -O2 -pthread|emcc -O3 -pthread|g' \
   "$SCRIPT"
 
-for marker in '-O3' 'WASM_LLVM_LEAN_SRC_DIR' 'LEAN_GITHASH_OVERRIDE' '-sMALLOC=mimalloc' 'wasm_opt'; do
+for marker in 'emcc -O3 -pthread' 'WASM_LLVM_LEAN_SRC_DIR' 'LEAN_GITHASH_OVERRIDE' '-sMALLOC=mimalloc'; do
   grep -q -- "$marker" "$SCRIPT" || {
     echo "build.sh 缺少必需注入标记: $marker" >&2
     exit 1
   }
 done
+if grep -q -- '--all-features' "$SCRIPT"; then
+  echo "build.sh 不应包含不安全的 wasm-opt --all-features" >&2
+  exit 1
+fi
 if grep -q -- 'MEMORY64' "$SCRIPT"; then
   echo "build.sh 仍带 -sMEMORY64=1，wasm32 产物会与 32 位 glue 不兼容" >&2
   exit 1
 fi
-grep -n -- '-O3\|WASM_LLVM_LEAN_SRC_DIR\|LEAN_GITHASH_OVERRIDE\|-sMALLOC=mimalloc\|wasm_opt' "$SCRIPT"
+grep -n -- 'emcc -O3 -pthread\|WASM_LLVM_LEAN_SRC_DIR\|LEAN_GITHASH_OVERRIDE\|-sMALLOC=mimalloc' "$SCRIPT"

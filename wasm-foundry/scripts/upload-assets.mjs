@@ -235,6 +235,7 @@ if (assets.length === 0) throw new Error(`no manifest asset matches --only ${onl
 let uploaded = 0;
 let skipped = 0;
 let verified = 0;
+let failures = 0;
 
 for (const asset of assets) {
   const sourcePath = asset.local
@@ -275,10 +276,12 @@ for (const asset of assets) {
       skipped += 1;
       console.log(`ok     ${asset.key} (${s3 ? 'S3' : 'R2'} 已一致, ${size} bytes)`);
     } else if (remote?.notFound) {
-      console.log(`absent ${asset.key} (${s3 ? 'S3' : '网关'}返回 404)`);
+      failures += 1;
+      console.error(`absent ${asset.key} (${s3 ? 'S3' : '网关'}返回 404)`);
     } else {
-      console.log(
-        `warn   ${asset.key} (探测不可用：${remote?.error ?? 'ETag/长度/sha256 不一致'})`,
+      failures += 1;
+      console.error(
+        `fail   ${asset.key} (探测不可用：${remote?.error ?? 'ETag/长度/sha256 不一致'})`,
       );
     }
     continue;
@@ -301,6 +304,7 @@ for (const asset of assets) {
   }
 
   if (s3) {
+    const checksumSha256 = Buffer.from(digest, 'hex').toString('base64');
     const putArgs = [
       's3api',
       'put-object',
@@ -314,6 +318,8 @@ for (const asset of assets) {
       asset.contentType,
       '--cache-control',
       'public,max-age=31536000,immutable',
+      '--checksum-sha256',
+      checksumSha256,
       '--metadata',
       `sha256=${asset.sha256},bytes=${asset.bytes}`,
     ];
@@ -330,10 +336,12 @@ for (const asset of assets) {
     const after = headS3(asset);
     if (
       after.notFound ||
+      after.error ||
       after.total !== asset.bytes ||
       (after.sha256 !== asset.sha256 && after.etag !== localMd5)
     ) {
-      console.warn(`warn   ${asset.key} 上传完成，但 S3 校验未通过：${JSON.stringify(after)}`);
+      failures += 1;
+      console.error(`fail   ${asset.key} 上传完成，但 S3 校验未通过：${JSON.stringify(after)}`);
     } else {
       verified += 1;
       console.log(`ok     ${asset.key} (S3 ${after.sha256 ? 'sha256' : 'ETag'} 已核对)`);
@@ -369,18 +377,24 @@ for (const asset of assets) {
     try {
       const after = await probeRemote(asset, 4);
       if (after.notFound || after.etag !== localMd5 || after.total !== asset.bytes) {
-        console.warn(`warn   ${asset.key} 上传完成，但远端校验未通过：${JSON.stringify(after)}`);
+        failures += 1;
+        console.error(`fail   ${asset.key} 上传完成，但远端校验未通过：${JSON.stringify(after)}`);
       } else {
         verified += 1;
         console.log(`ok     ${asset.key} (ETag ${after.etag})`);
       }
     } catch (error) {
-      console.warn(`warn   ${asset.key} 上传完成，网关尚不可用于校验：${error.message ?? error}`);
+      failures += 1;
+      console.error(`fail   ${asset.key} 上传完成，网关尚不可用于校验：${error.message ?? error}`);
     }
   }
 }
 
 console.log(
   `\n${s3 ? 's3' : local ? 'local' : 'remote'} bucket ${bucket}: ${uploaded} uploaded, ${skipped} unchanged, ` +
-    `${verified} verified, ${assets.length} selected.`,
+    `${verified} verified, ${failures} failed, ${assets.length} selected.`,
 );
+if (failures > 0) {
+  console.error(`upload-assets: ${failures} 个资产校验未通过`);
+  process.exit(1);
+}

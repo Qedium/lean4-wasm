@@ -30,37 +30,27 @@ if [ "$MODE" = "--release" ]; then
 fi
 mkdir -p "$DIST"
 
-# 初始堆降到 256 MiB（与 wasm32 生产一致），按需扩展到 8 GiB（突破 4 GiB 寻址限制）：
-# 小文件不再无谓提交 512 MiB 线性内存，前端也能真实观测到 memory.grow。
-# 线程池与 wasm32 线上已验证的 16 对齐：48 个预创建 Worker 会让每个 Lean 进程启动时
-# 就占住 48 个 Worker 槽位，而 LSP `-j4` 的实际并发远低于 16；池耗尽时 Emscripten
-# 仍会按需创建新线程，不改变可用并发度。
+# 初始堆 256 MiB，按需扩展到 8 GiB：
+# 16 MiB 主栈 + 8 × 16 MiB 线程池栈 = 144 MiB < 256 MiB INITIAL_MEMORY，
+# 与 src/runtime/thread.cpp 的 LEAN_DEFAULT_THREAD_STACK_SIZE 对齐，避免启动即触发 memory.grow。
+# 池耗尽时 Emscripten 仍会按需创建新线程，不改变可用并发度。
 # -sMALLOC=mimalloc：多线程下 dlmalloc 的全局锁是分配热点，换成带线程缓存的 mimalloc。
+# emcc -O3 链接阶段已按 wasm64/tail-call/wasm-exceptions 目标特性自动执行 wasm-opt -O3，
+# 无需再追加重复的二次 wasm-opt --all-features。
 emcc -sMEMORY64=1 -mtail-call -O3 -pthread -fwasm-exceptions @"$OBJ/objs.rsp" "$OBJ/symtab.o" \
   "$BUILD/lib/temp/libleanmain.a" "$BUILD/lib/temp/libleanshell.a" \
   "$BUILD/lib/lean/libleancpp.a" "$BUILD/lib/lean/libleanrt.a" "$GMP/lib/libgmp.a" \
   "$BUILD/libuv/src/libuv/libuv.a" \
   -Wl,--gc-sections \
   -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456 -sMAXIMUM_MEMORY=8589934592 \
-  -sSTACK_SIZE=16777216 -sDEFAULT_PTHREAD_STACK_SIZE=33554432 -sPTHREAD_POOL_SIZE=16 \
+  -sSTACK_SIZE=16777216 -sDEFAULT_PTHREAD_STACK_SIZE=16777216 -sPTHREAD_POOL_SIZE=8 \
   -sMALLOC=mimalloc \
   "${DEBUG_FLAGS[@]}" \
   -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createLean -sENVIRONMENT=web,worker,node \
-  -sINVOKE_RUN=0 -sEXIT_RUNTIME=0 -sFORCE_FILESYSTEM=1 -lnodefs.js \
-  -sEXPORTED_RUNTIME_METHODS=FS,callMain,ENV,NODEFS \
+  -sINVOKE_RUN=0 -sEXIT_RUNTIME=0 -sFORCE_FILESYSTEM=1 \
+  -sEXPORTED_RUNTIME_METHODS=FS,callMain,ENV \
   -sPROXY_TO_PTHREAD=1 \
   -o "$DIST/lean-lsp.mjs"
-
-# Issue #12 / B8：链接后用 emsdk 自带的 wasm-opt 跑一遍全特性 -O3。
-# --all-features 让 Memory64、tail-call 与 wasm-exceptions 都能通过校验；若 wasm-opt
-# 不认这些特性会直接非零退出，不会静默跳过一次优化。
-WASM_OPT="${WASM_OPT:-$(command -v wasm-opt || printf '%s\n' "${EMSDK:-}/upstream/bin/wasm-opt")}"
-test -x "$WASM_OPT" || { echo "找不到 wasm-opt（先 source emsdk/emsdk_env.sh）" >&2; exit 1; }
-BEFORE="$(stat -c%s "$DIST/lean-lsp.wasm")"
-"$WASM_OPT" -O3 --all-features "$DIST/lean-lsp.wasm" -o "$DIST/lean-lsp.wasm.tmp"
-mv "$DIST/lean-lsp.wasm.tmp" "$DIST/lean-lsp.wasm"
-AFTER="$(stat -c%s "$DIST/lean-lsp.wasm")"
-echo "wasm-opt -O3: $((BEFORE / 1048576)) MiB -> $((AFTER / 1048576)) MiB"
 
 ls -l "$DIST/lean-lsp.mjs" "$DIST/lean-lsp.wasm"
 if [ "$MODE" = "--release" ]; then

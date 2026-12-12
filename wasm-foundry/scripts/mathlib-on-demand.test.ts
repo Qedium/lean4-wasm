@@ -154,6 +154,24 @@ describe('planOnDemand', () => {
     ).toThrow(/闭包根不存在/);
   });
 
+  it('edgeCount 仅统计选中子图内的边，忽略未选中模块指向选中模块的边', () => {
+    const graph = graphOf({
+      'Mathlib.D': { imports: [], bytes: 40 },
+      'Mathlib.B': { imports: ['Mathlib.D'], bytes: 40 },
+      'Mathlib.A': { imports: ['Mathlib.B'], bytes: 10 },
+      'Mathlib.Outside1': { imports: ['Mathlib.D', 'Mathlib.B'], bytes: 20 },
+      'Mathlib.Outside2': { imports: ['Mathlib.A'], bytes: 20 },
+    });
+    const index = planOnDemand(graph, {
+      mode: 'roots',
+      roots: ['Mathlib.A'],
+      chunkBytes: 100,
+    });
+    expect(index.stats.moduleCount).toBe(3);
+    expect(index.stats.edgeCount).toBe(2);
+    expect(index.stats.maxDepth).toBe(2);
+  });
+
   it('摘要包含模式、模块数与分块信息', () => {
     const graph = sampleGraph();
     const index = planOnDemand(graph, { mode: 'full', roots: [...DEFAULT_ROOTS], chunkBytes: 100 });

@@ -612,11 +612,11 @@ private:
                     return cls;
                 } else {
                     // point closure at interpreter stub
-                    object ** args = static_cast<object **>(LEAN_ALLOCA(expr_pap_args(e).size() * sizeof(object *))); // NOLINT
+                    small_obj_buf args(expr_pap_args(e).size());
                     for (size_t i = 0; i < expr_pap_args(e).size(); i++) {
                         args[i] = eval_arg(expr_pap_args(e)[i]).m_obj;
                     }
-                    return mk_stub_closure(sym.m_decl, expr_pap_args(e).size(), args);
+                    return mk_stub_closure(sym.m_decl, expr_pap_args(e).size(), args.data());
                 }
             }
             case expr_kind::Ap: { // (saturated or unsatured) application of closure; mostly handled by runtime
@@ -624,11 +624,11 @@ private:
                 // the interpreter through a stub closure. Each such activation crosses a C++ frame and
                 // starts its own `run` segment via `stub_m`; this is intentional and distinct from the
                 // fully iterative direct `FAp` path above.
-                object ** args = static_cast<object **>(LEAN_ALLOCA(expr_ap_args(e).size() * sizeof(object *))); // NOLINT
+                small_obj_buf args(expr_ap_args(e).size());
                 for (size_t i = 0; i < expr_ap_args(e).size(); i++) {
                     args[i] = eval_arg(expr_ap_args(e)[i]).m_obj;
                 }
-                object * r = apply_n(var(expr_ap_fun(e)).m_obj, expr_ap_args(e).size(), args);
+                object * r = apply_n(var(expr_ap_fun(e)).m_obj, expr_ap_args(e).size(), args.data());
                 return r;
             }
             case expr_kind::Box: // box unboxed value
@@ -699,11 +699,30 @@ private:
 
     /** \brief Call `fn` with `args`, either synchronously (native code) or by pushing a frame.
         Returns `true` with `out` for the native path and `false` after pushing a frame. */
+    struct small_obj_buf {
+        static constexpr size_t c_inline_cap = 64;
+        object * m_inline[c_inline_cap];
+        std::vector<object *> m_heap;
+        object ** m_data;
+        explicit small_obj_buf(size_t n) {
+            if (n <= c_inline_cap) {
+                m_data = m_inline;
+            } else {
+                m_heap.resize(n);
+                m_data = m_heap.data();
+            }
+        }
+        small_obj_buf(small_obj_buf const &) = delete;
+        small_obj_buf & operator=(small_obj_buf const &) = delete;
+        object ** data() { return m_data; }
+        object * & operator[](size_t i) { return m_data[i]; }
+    };
+
     bool begin_call(name const & fn, array_ref<arg> const & args, size_t dest_var, value & out) {
         const symbol_cache_entry& e = lookup_symbol(fn);
         type t = decl_type(e.m_decl);
         if (e.m_native.m_addr) {
-            object ** args2 = static_cast<object **>(LEAN_ALLOCA(args.size() * sizeof(object *))); // NOLINT
+            small_obj_buf args2(args.size());
             for (size_t i = 0; i < args.size(); i++) {
                 type pt = param_type(decl_params(e.m_decl)[i]);
                 args2[i] = box_t(eval_arg(args[i]), pt);
@@ -716,7 +735,7 @@ private:
             }
             push_meta_frame(e.m_decl, m_arg_stack.size());
             lean_assert(!type_is_scalar(t) || e.m_native.m_boxed);
-            object * o = curry(e.m_native.m_addr, args.size(), args2);
+            object * o = curry(e.m_native.m_addr, args.size(), args2.data());
             if (type_is_scalar(t)) {
                 // NOTE: this unboxing does not exist in the IR, so we should manually consume `o`
                 out = unbox_t(o, t);
@@ -841,8 +860,23 @@ private:
             bool m_active;
             ~unwind_guard() {
                 if (!m_active) return;
-                // Restore interpreter stacks on exception unwind without replaying deferred
-                // `Dec` ops (matches original `eval_body` exception unwind semantics).
+                // Drain deferred `Dec` ops from reused tail calls before truncating stacks so
+                // objects owned by overwritten caller frames are not leaked on exception unwind.
+                for (size_t s = m_interp.m_pending_segments.size(); s > m_pending_segments_bp; ) {
+                    --s;
+                    size_t start = m_interp.m_pending_segments[s];
+                    size_t end = (s + 1 < m_interp.m_pending_segments.size())
+                                     ? m_interp.m_pending_segments[s + 1]
+                                     : m_interp.m_pending_ops.size();
+                    for (size_t i = start; i < end; i++) {
+                        pending_ref_op const & op = m_interp.m_pending_ops[i];
+                        if (!op.m_inc) {
+                            for (size_t k = 0; k < op.m_count; k++) {
+                                dec(op.m_obj);
+                            }
+                        }
+                    }
+                }
                 m_interp.m_pending_ops.resize(m_pending_ops_bp);
                 m_interp.m_pending_segments.resize(m_pending_segments_bp);
                 m_interp.m_arg_stack.resize(m_arg_bp);

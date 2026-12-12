@@ -215,8 +215,13 @@ export const uploadPlanToR2 = (options: {
       if (Number(meta.ContentLength) === entry.bytes && meta.Metadata?.sha256 === entry.sha256) {
         alreadyPresent = true;
       }
-    } catch {
-      alreadyPresent = false;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (/404|NoSuchKey|Not Found/i.test(message)) {
+        alreadyPresent = false;
+      } else {
+        throw new Error(`${entry.key} S3 head-object 失败: ${message}`, { cause: error });
+      }
     }
 
     if (alreadyPresent) {
@@ -225,6 +230,7 @@ export const uploadPlanToR2 = (options: {
       continue;
     }
 
+    const checksumSha256 = Buffer.from(entry.sha256, 'hex').toString('base64');
     log(`upload s3://${options.bucket}/${entry.key} (${entry.bytes} bytes)`);
     execAws([
       '--endpoint-url',
@@ -241,6 +247,8 @@ export const uploadPlanToR2 = (options: {
       entry.contentType,
       '--cache-control',
       'public,max-age=31536000,immutable',
+      '--checksum-sha256',
+      checksumSha256,
       '--metadata',
       `sha256=${entry.sha256},bytes=${entry.bytes}`,
     ]);

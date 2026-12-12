@@ -73,6 +73,23 @@ describe('package-runtime-assets', () => {
     }
   });
 
+  it('orders high-numbered packs before runner-worker.js without collision', () => {
+    writeFileSync(join(artifact, 'lean-init-45.pack.gz'), gzipSync(Buffer.from('pack-45')));
+    writeFileSync(join(artifact, 'lean-init-95.pack.gz'), gzipSync(Buffer.from('pack-95')));
+    run();
+
+    const manifest = JSON.parse(readFileSync(join(artifact, 'runtime-manifest.json'), 'utf8'));
+    const names = manifest.assets.map((asset) => asset.name);
+    const idx0 = names.indexOf('lean-init-00.pack.gz.bin');
+    const idx45 = names.indexOf('lean-init-45.pack.gz.bin');
+    const idx95 = names.indexOf('lean-init-95.pack.gz.bin');
+    const idxRunner = names.indexOf('runner-worker.js');
+    expect(idx0).toBeGreaterThan(-1);
+    expect(idx0).toBeLessThan(idx45);
+    expect(idx45).toBeLessThan(idx95);
+    expect(idx95).toBeLessThan(idxRunner);
+  });
+
   it('fails when a required asset is missing', () => {
     rmSync(join(artifact, 'lean.mjs'));
 

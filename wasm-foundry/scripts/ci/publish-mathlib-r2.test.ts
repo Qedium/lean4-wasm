@@ -143,7 +143,35 @@ describe('publish-mathlib-r2', () => {
       log: () => {},
     });
     expect(res).toEqual({ uploaded: 1, skipped: 1 });
-    expect(execAws).toHaveBeenCalledWith(expect.arrayContaining(['put-object', '--cache-control']));
+    const second = plan.uploadEntries[1]!;
+    const expectedChecksum = Buffer.from(second.sha256, 'hex').toString('base64');
+    expect(execAws).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        'put-object',
+        '--cache-control',
+        '--checksum-sha256',
+        expectedChecksum,
+      ]),
+    );
+  });
+
+  it('S3 head-object 遇到非 404 错误（如鉴权或网络异常）时直接抛出而非静默覆盖', () => {
+    const dir = makeArtifactDir(false);
+    const plan = buildPublishPlan({ artifactDir: dir });
+
+    const execAws = vi.fn(() => {
+      throw new Error('An error occurred (403) when calling the HeadObject operation: Forbidden');
+    });
+
+    expect(() =>
+      uploadPlanToR2({
+        entries: plan.uploadEntries,
+        bucket: 'lean4-ide-releases',
+        endpoint: 'https://r2.example.test',
+        execAws,
+        log: () => {},
+      }),
+    ).toThrow(/S3 head-object 失败.*403/);
   });
 
   it('推导出魔搭扁平前缀，并支持 dry-run 与 Git LFS 幂等推送', () => {

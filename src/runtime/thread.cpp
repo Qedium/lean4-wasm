@@ -24,7 +24,7 @@ Author: Leonardo de Moura
 #ifndef LEAN_DEFAULT_THREAD_STACK_SIZE
 #ifdef LEAN_EMSCRIPTEN
 #ifdef LEAN_WASM64
-#define LEAN_DEFAULT_THREAD_STACK_SIZE 64*1024*1024 // 64MB for wasm64
+#define LEAN_DEFAULT_THREAD_STACK_SIZE 16*1024*1024 // 16MB for wasm64 (aligned with -sDEFAULT_PTHREAD_STACK_SIZE)
 #else
 #define LEAN_DEFAULT_THREAD_STACK_SIZE 8*1024*1024 // 8MB for wasm32: 64MB x N threads blows the 1GiB budget
 #endif
@@ -106,8 +106,21 @@ struct lthread::imp {
 };
 #else
 /* OSX/Linux version based on pthreads */
+struct pthread_attr_guard {
+    pthread_attr_t m_attr;
+    pthread_attr_guard() {
+        if (int err = pthread_attr_init(&m_attr); err != 0) {
+            throw exception((sstream() << "failed to initialize thread attributes: " << strerror(err)).str());
+        }
+    }
+    ~pthread_attr_guard() {
+        pthread_attr_destroy(&m_attr);
+    }
+    pthread_attr_guard(pthread_attr_guard const &) = delete;
+    pthread_attr_guard & operator=(pthread_attr_guard const &) = delete;
+};
+
 struct lthread::imp {
-    pthread_attr_t            m_attr;
     pthread_t                 m_thread;
     bool                      m_joined = false;
 
@@ -118,19 +131,18 @@ struct lthread::imp {
     }
 
     imp(runnable const & p) {
-        pthread_attr_init(&m_attr);
-        if (int err = pthread_attr_setstacksize(&m_attr, m_thread_stack_size); err != 0) {
+        pthread_attr_guard attr_guard;
+        if (int err = pthread_attr_setstacksize(&attr_guard.m_attr, m_thread_stack_size); err != 0) {
             throw exception((sstream() << "failed to set thread stack size: " << strerror(err)).str());
         }
         std::unique_ptr<runnable> f = std::make_unique<runnable>(mk_thread_proc(p, get_max_heartbeat()));
-        if (int err = pthread_create(&m_thread, &m_attr, _main, f.get()); err != 0) {
+        if (int err = pthread_create(&m_thread, &attr_guard.m_attr, _main, f.get()); err != 0) {
             throw exception((sstream() << "failed to create thread: " << strerror(err)).str());
         }
         f.release();  // Now owned by thread_main
     }
 
     ~imp() {
-        pthread_attr_destroy(&m_attr);
         if (!m_joined) pthread_detach(m_thread);
     }
 
