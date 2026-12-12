@@ -24,7 +24,7 @@ Author: Leonardo de Moura
 #ifndef LEAN_DEFAULT_THREAD_STACK_SIZE
 #ifdef LEAN_EMSCRIPTEN
 #ifdef LEAN_WASM64
-#define LEAN_DEFAULT_THREAD_STACK_SIZE 16*1024*1024 // 16MB for wasm64 (aligned with -sDEFAULT_PTHREAD_STACK_SIZE)
+#define LEAN_DEFAULT_THREAD_STACK_SIZE 64*1024*1024 // 64MB for wasm64
 #else
 #define LEAN_DEFAULT_THREAD_STACK_SIZE 8*1024*1024 // 8MB for wasm32: 64MB x N threads blows the 1GiB budget
 #endif

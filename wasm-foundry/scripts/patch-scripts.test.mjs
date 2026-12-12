@@ -61,7 +61,7 @@ describe('patch-wasm32.sh & patch-wasm64.sh', () => {
     expect(patched).not.toContain('MEMORY64');
   });
 
-  it('patch-wasm64.sh aligns stack/pool/memory with mimalloc and idempotently patches build.sh', () => {
+  it('patch-wasm64.sh preserves proven wasm64 -O3 and 64 MiB stack settings idempotently', () => {
     const { root, scriptPath } = makeFixture();
     execFileSync('bash', [PATCH_WASM64, root], { stdio: 'pipe' });
     // Idempotency check
@@ -69,13 +69,10 @@ describe('patch-wasm32.sh & patch-wasm64.sh', () => {
 
     const patched = readFileSync(scriptPath, 'utf8');
     expect(patched).toContain('-DLEAN_WASM64=ON');
-    expect(patched).toContain('-sMALLOC=mimalloc');
-    expect(patched).toContain('-sINITIAL_MEMORY=268435456');
-    expect(patched).toContain('-sDEFAULT_PTHREAD_STACK_SIZE=16777216');
+    expect(patched).toContain('-sINITIAL_MEMORY=2147483648');
+    expect(patched).toContain('-sDEFAULT_PTHREAD_STACK_SIZE=67108864');
     expect(patched).toContain('-sPTHREAD_POOL_SIZE=8');
-    expect(patched).toContain('emcc -sMEMORY64=1 -mtail-call -c -O2');
+    expect(patched).toContain('emcc -sMEMORY64=1 -mtail-call -c -O3');
     expect(patched).toContain('emcc -sMEMORY64=1 -mtail-call -O3 -pthread');
-    expect(patched).not.toContain('-sINITIAL_MEMORY=2147483648');
-    expect(patched).not.toContain('-sDEFAULT_PTHREAD_STACK_SIZE=67108864');
   });
 });

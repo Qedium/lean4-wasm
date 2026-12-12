@@ -21,7 +21,7 @@ ROOT="${1:?usage: patch-wasm64.sh <foundryRoot>}"
 SCRIPT="$ROOT/wasm-llvm/producer/lean-browser/scripts/build.sh"
 GMP="$ROOT/work/gmp-install"
 
-if grep -q 'GMP_INSTALL_PREFIX' "$SCRIPT" && grep -q 'WASM_LLVM_LEAN_SRC_DIR' "$SCRIPT" && grep -q 'LEAN_WASM64=ON' "$SCRIPT" && grep -q -- '-sMALLOC=mimalloc' "$SCRIPT"; then
+if grep -q 'GMP_INSTALL_PREFIX' "$SCRIPT" && grep -q 'WASM_LLVM_LEAN_SRC_DIR' "$SCRIPT" && grep -q 'LEAN_WASM64=ON' "$SCRIPT"; then
   echo "build.sh 已打过补丁，跳过"
   exit 0
 fi
@@ -78,17 +78,11 @@ text = replace_once(
     "'-DCMAKE_EXE_LINKER_FLAGS=-sMEMORY64=1 -mtail-call'",
     "CMake Release/flags",
 )
-text = text.replace("emcc -c -O2", "emcc -sMEMORY64=1 -mtail-call -c -O2")
+text = text.replace("emcc -c -O2", "emcc -sMEMORY64=1 -mtail-call -c -O3")
 text = text.replace("emcc -O2 -pthread", "emcc -sMEMORY64=1 -mtail-call -O3 -pthread")
 text = text.replace("-sMODULARIZE=1", "-sEXCEPTION_STACK_TRACES=1 --profiling-funcs -sMODULARIZE=1")
-text = replace_once(
-    text,
-    "-sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456",
-    "-sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456 -sMALLOC=mimalloc",
-    "-sMALLOC=mimalloc",
-)
-# 对齐 16 MiB 线程栈 × 8 线程池（128 MiB）+ 主栈，确保初始栈完全落在 256 MiB INITIAL_MEMORY 内。
-text = text.replace("-sDEFAULT_PTHREAD_STACK_SIZE=8388608", "-sDEFAULT_PTHREAD_STACK_SIZE=16777216")
+text = text.replace("-sINITIAL_MEMORY=268435456", "-sINITIAL_MEMORY=2147483648")
+text = text.replace("-sDEFAULT_PTHREAD_STACK_SIZE=8388608", "-sDEFAULT_PTHREAD_STACK_SIZE=67108864")
 text = text.replace("-sEXIT_RUNTIME=1", "-sEXIT_RUNTIME=0")
 text = text.replace("-sPTHREAD_POOL_SIZE=4", "-sPTHREAD_POOL_SIZE=8")
 text = text.replace("-DUSE_GMP=OFF", f"-DUSE_GMP=ON -DGMP_INSTALL_PREFIX={gmp}")
@@ -98,7 +92,7 @@ text = text.replace('"$BUILD/lib/lean/libleanrt.a"', f'"$BUILD/lib/lean/libleanr
 path.write_text(text)
 PY
 
-for marker in '-O3' 'WASM_LLVM_LEAN_SRC_DIR' 'LEAN_WASM64=ON' 'LEAN_GITHASH_OVERRIDE' 'MEMORY64' 'GMP_INSTALL_PREFIX' '-sMALLOC=mimalloc' '-sDEFAULT_PTHREAD_STACK_SIZE=16777216'; do
+for marker in '-O3' 'WASM_LLVM_LEAN_SRC_DIR' 'LEAN_WASM64=ON' 'LEAN_GITHASH_OVERRIDE' 'MEMORY64' 'GMP_INSTALL_PREFIX'; do
   grep -q -- "$marker" "$SCRIPT" || {
     echo "build.sh 缺少必需注入标记: $marker" >&2
     exit 1
