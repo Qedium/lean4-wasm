@@ -9,8 +9,8 @@ body:
         本仓负责 WASM 运行时、LSP Worker、内存模型与构建链。**前端 IDE、课程与 i18n 问题**请去
         [Qedium/lean-init-ide Issues](https://github.com/Qedium/lean-init-ide/issues)。
 
-        构建与发布 SOP 见 [`wasm-foundry/README.md`](https://github.com/Qedium/lean4-wasm/blob/wasm64-v4.36.0/wasm-foundry/README.md)，
-        行为差异登记见 [`wasm-foundry/docs/DIVERGENCES.md`](https://github.com/Qedium/lean4-wasm/blob/wasm64-v4.36.0/wasm-foundry/docs/DIVERGENCES.md)。
+        构建与发布 SOP 见 [`wasm-foundry/README.md`](https://github.com/Qedium/lean4-wasm/blob/main/wasm-foundry/README.md)，
+        行为差异登记见 [`wasm-foundry/docs/DIVERGENCES.md`](https://github.com/Qedium/lean4-wasm/blob/main/wasm-foundry/docs/DIVERGENCES.md)。
 
   - type: dropdown
     id: arch

@@ -22,7 +22,7 @@ This repository is the ABI-compatible soft fork of `leanprover/lean4` (current b
 1. **Use `pnpm` exclusively for package management** (Node >= 24, run inside `wasm-foundry/`); `npm` / `npx` / `yarn` are forbidden; keep `scripts/assets/**` under the `.gitattributes` `-text` rule.
 2. **No `continue-on-error: true` and no fake passes**: any asset validation, Release upload, or native anchor assertion failure must exit non-zero.
 3. **ABI compatibility and self-consistent `.olean`** (see [docs/DECISIONS.en.md](docs/DECISIONS.en.md)): when changing `.lean` signatures, you must compile `.olean` from the same sources; CMake builds pin the official `githash` of the corresponding version via `-DLEAN_GITHASH_OVERRIDE`.
-4. **Branches and PRs**: the default development branch is `wasm64-v4.36.0`; all workflows live in the repository root `.github/workflows/`.
+4. **Branches and PRs**: the default development branch is `main`; all workflows live in the repository root `.github/workflows/`.
 
 ## 3. Pre-submit verification (run inside `wasm-foundry/`)
 

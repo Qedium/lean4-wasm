@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * `lean4-wasm` Trae 无人值守长跑监工 Hook（由 `.trae/hooks.json` 调用）：
- * - PreToolUse：全天 24 小时拦截高危清理、强推与直推 `wasm64-v4.36.0` / `master`、改写门禁/监工配置、
+ * - PreToolUse：全天 24 小时拦截高危清理、强推与直推 `main` / `master`、改写门禁/监工配置、
  *   根目录 `TODO.md` 写入污染，以及会撑爆 3.8 GB 云端沙箱的高内存本地重活（对 `lean*.wasm` 或 >= 16 MiB `.wasm` 运行 `wasm-opt`、
  *   全量 Emscripten 链接、全量 `stage1`/`stage2` 内核构建）；
  * - Stop：按 Trae 官方闲时/忙时规则（UTC+8 北京时间）控制：
@@ -44,8 +44,8 @@ const DANGEROUS_SHELL_RULES = [
     reason: '禁止强制推送（git push --force / -f）。',
   },
   {
-    pattern: /\bgit\s+push\b[^\n]*\borigin\s+(?:wasm64-v4\.36\.0|main|master)\b/i,
-    reason: '禁止直推保护分支 wasm64-v4.36.0 / master / main，请在实验或功能分支提 PR。',
+    pattern: /\bgit\s+push\b[^\n]*\borigin\s+(?:main|master)\b/i,
+    reason: '禁止直推保护分支 main / master，请在实验或功能分支提 PR。',
   },
 ];
 

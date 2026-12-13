@@ -5,7 +5,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, edited, labeled, unlabeled]
   push:
-    branches: [wasm64-v4.36.0]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -13,7 +13,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref != 'refs/heads/wasm64-v4.36.0') }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref != 'refs/heads/main') }}
 
 jobs:
   static:

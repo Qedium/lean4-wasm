@@ -28,7 +28,7 @@ This runbook explains how to idempotently publish built `mathlib-full` / `mathli
    ```bash
    gh workflow run publish-mathlib-r2.yml \
      --repo Qedium/lean4-wasm \
-     --ref wasm64-v4.36.0 \
+     --ref main \
      -f run_id=<RUN_ID> \
      -f artifact_name=mathlib-full \
      -f mode=on-demand \
@@ -39,7 +39,7 @@ This runbook explains how to idempotently publish built `mathlib-full` / `mathli
    ```bash
    gh workflow run publish-mathlib-r2.yml \
      --repo Qedium/lean4-wasm \
-     --ref wasm64-v4.36.0 \
+     --ref main \
      -f run_id=<RUN_ID> \
      -f artifact_name=mathlib-full \
      -f mode=on-demand \
@@ -59,7 +59,7 @@ This runbook explains how to idempotently publish built `mathlib-full` / `mathli
 
 1. Open the **Actions** tab in `Qedium/lean4-wasm` and select **`Runtime · Publish Mathlib (R2 & ModelScope)`** in the left sidebar.
 2. Click **Run workflow** on the right and fill in:
-   - **Use workflow from**: `Branch: wasm64-v4.36.0`
+   - **Use workflow from**: `Branch: main`
    - **run_id**: source pack Run ID (found at the end of `/actions/runs/<RUN_ID>` on the `mathlib-full pack` / `mathlib-core-tactics` run)
    - **artifact_name**: `mathlib-full` or `mathlib-core-tactics`
    - **mode**: `on-demand` for `mathlib-full`; `eager` for fixed subsets

@@ -20,9 +20,12 @@ describe('lean4-wasm Trae 无人值守监工 Hook', () => {
     expect(config.hooks.Stop[0].hooks[0].loop_limit).toBeUndefined();
   });
   it('PreToolUse 24 小时拦截危险命令、保护分支直推与门禁篡改', () => {
-    expect(
-      evaluatePreToolUse({ tool_input: { command: 'git push origin wasm64-v4.36.0' } }).decision,
-    ).toBe('block');
+    expect(evaluatePreToolUse({ tool_input: { command: 'git push origin main' } }).decision).toBe(
+      'block',
+    );
+    expect(evaluatePreToolUse({ tool_input: { command: 'git push origin master' } }).decision).toBe(
+      'block',
+    );
     expect(evaluatePreToolUse({ tool_input: { command: 'rm -rf ~' } }).decision).toBe('block');
     expect(
       evaluatePreToolUse({
