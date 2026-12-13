@@ -9,8 +9,8 @@ body:
         本模板用于**构建、门禁与发布链**问题。运行时语义差异请用「WASM 运行时 / LSP」模板；
         前端与课程问题请去 [Qedium/lean-init-ide Issues](https://github.com/Qedium/lean-init-ide/issues)。
 
-        5 层一致性门禁说明见 [`wasm-foundry/docs/WASM64-SPIKE.md`](https://github.com/Qedium/lean4-wasm/blob/wasm64-v4.36.0/wasm-foundry/docs/WASM64-SPIKE.md)，
-        有意行为差异见 [`wasm-foundry/docs/DIVERGENCES.md`](https://github.com/Qedium/lean4-wasm/blob/wasm64-v4.36.0/wasm-foundry/docs/DIVERGENCES.md)。
+        5 层一致性门禁说明见 [`wasm-foundry/docs/WASM64-SPIKE.md`](https://github.com/Qedium/lean4-wasm/blob/main/wasm-foundry/docs/WASM64-SPIKE.md)，
+        有意行为差异见 [`wasm-foundry/docs/DIVERGENCES.md`](https://github.com/Qedium/lean4-wasm/blob/main/wasm-foundry/docs/DIVERGENCES.md)。
 
   - type: dropdown
     id: workflow

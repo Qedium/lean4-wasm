@@ -7,7 +7,7 @@ name: CPP Gate
 # 需要真正编译 wasm 的探针（yield-rec.cpp 依赖 emscripten.h），在本地无 emcc 时仅由 clang-format 校验格式，跳过原生 clang-tidy。
 on:
   push:
-    branches: [wasm64-v4.36.0]
+    branches: [main]
     paths:
       - 'wasm-foundry/scripts/**/*.cpp'
       - 'wasm-foundry/scripts/**/*.cc'

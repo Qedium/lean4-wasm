@@ -6,7 +6,7 @@ name: Consistency · 5-Layer Gate & Dual Checkers
 #   Job 3 (cpp-sanitizer)      Clang ASan + UBSan + LSan 显式栈内存安全语料库
 on:
   push:
-    branches: [wasm64-v4.36.0]
+    branches: [main]
     paths:
       - 'src/**'
       - 'wasm-foundry/scripts/**'

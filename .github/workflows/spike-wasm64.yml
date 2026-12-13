@@ -3,7 +3,7 @@ name: Runtime · Lean wasm64 gate
 # wasm64 运行时的构建与行为门禁（静态/单测已由 ci.yml 承担；此处只保留增量审计、分层、smoke、deep 与 publish）。
 on:
   push:
-    branches: [wasm64-v4.36.0]
+    branches: [main]
     paths:
       - 'src/CMakeLists.txt'
       - 'src/include/lean/lean.h'
@@ -73,7 +73,7 @@ permissions:
 
 concurrency:
   group: spike-wasm64-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'publish' && 'publish' || github.ref_name }}
-  cancel-in-progress: ${{ !(github.event_name == 'workflow_dispatch' && inputs.mode == 'publish') && github.event_name != 'schedule' && !(github.event_name == 'push' && github.ref == 'refs/heads/wasm64-v4.36.0') }}
+  cancel-in-progress: ${{ !(github.event_name == 'workflow_dispatch' && inputs.mode == 'publish') && github.event_name != 'schedule' && !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 env:
   # 固定 wasm-llvm commit：跟随默认分支 HEAD 时，patch-wasm64.sh 的锚点替换会随上游改动失效。

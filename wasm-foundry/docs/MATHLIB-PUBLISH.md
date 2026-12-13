@@ -28,7 +28,7 @@
    ```bash
    gh workflow run publish-mathlib-r2.yml \
      --repo Qedium/lean4-wasm \
-     --ref wasm64-v4.36.0 \
+     --ref main \
      -f run_id=<RUN_ID> \
      -f artifact_name=mathlib-full \
      -f mode=on-demand \
@@ -39,7 +39,7 @@
    ```bash
    gh workflow run publish-mathlib-r2.yml \
      --repo Qedium/lean4-wasm \
-     --ref wasm64-v4.36.0 \
+     --ref main \
      -f run_id=<RUN_ID> \
      -f artifact_name=mathlib-full \
      -f mode=on-demand \
@@ -59,7 +59,7 @@
 
 1. 打开 `Qedium/lean4-wasm` 仓库的 **Actions** 标签页，在左侧工作流列表中选择 **`Runtime · Publish Mathlib (R2 & ModelScope)`**。
 2. 点击右侧的 **Run workflow** 下拉按钮，填写表单：
-   - **Use workflow from**：`Branch: wasm64-v4.36.0`
+   - **Use workflow from**：`Branch: main`
    - **run_id**：源构建 Run ID（可在 `mathlib-full pack` / `mathlib-core-tactics` 历史 Run 的 URL 末尾 `/actions/runs/<RUN_ID>` 找到）
    - **artifact_name**：选择 `mathlib-full` 或 `mathlib-core-tactics`
    - **mode**：`mathlib-full` 选 `on-demand`；固定子集选 `eager`

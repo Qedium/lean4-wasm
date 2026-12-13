@@ -22,7 +22,7 @@
 1. **包管理唯一用 `pnpm`**（Node >= 24，在 `wasm-foundry/` 内运行）；禁止 `npm` / `npx` / `yarn`；`scripts/assets/**` 保持 `.gitattributes` `-text`。
 2. **禁止 `continue-on-error: true` 与假通过**：任何资产校验、Release 上传、原生锚点断言失败必须非零退出。
 3. **ABI 兼容与自洽 `.olean`**（见 [docs/DECISIONS.md](docs/DECISIONS.md)）：对 `.lean` 做签名改动时必须同源编译 `.olean`；CMake 构建通过 `-DLEAN_GITHASH_OVERRIDE` 锁定官方对应版本的 `githash`。
-4. **分支与 PR**：默认开发分支为 `wasm64-v4.36.0`，所有工作流均位于仓根 `.github/workflows/`。
+4. **分支与 PR**：默认开发分支为 `main`，所有工作流均位于仓根 `.github/workflows/`。
 
 ## 3. 提交前验证（在 `wasm-foundry/` 执行）
 

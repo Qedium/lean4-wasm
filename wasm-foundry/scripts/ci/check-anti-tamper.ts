@@ -80,11 +80,11 @@ export const evaluateAntiTamper = (options: {
     '',
     'Welcome! External contributors do not have permission to add repository labels themselves — here is what to do:',
     `1. If you intentionally updated CI/gate rules, no extra action is needed: a maintainer will review your changes and add the \`${GATE_OVERRIDE_LABEL}\` label so CI can proceed.`,
-    '2. If this is a regular C++/WASM/runtime fix or test PR (ordinary `src/**`, `docs/**`, and `*.test.*` files are never blocked) and a protected file was touched by mistake, please restore it with `git checkout origin/wasm64-v4.36.0 -- <files>` and fix the underlying source/test directly.',
+    '2. If this is a regular C++/WASM/runtime fix or test PR (ordinary `src/**`, `docs/**`, and `*.test.*` files are never blocked) and a protected file was touched by mistake, please restore it with `git checkout origin/main -- <files>` and fix the underlying source/test directly.',
     '',
     `[防篡改门禁提示] 受保护的 CI/门禁文件需由仓库维护者审阅并添加 \`${GATE_OVERRIDE_LABEL}\` 标签后放行（普通源码、文档与 \`*.test.*\` 单测不会被拦截）：`,
     `1. 若你是有意改进 CI/门禁规则的外部贡献者，请等待维护者审阅并代为打上 \`${GATE_OVERRIDE_LABEL}\` 标签即可；`,
-    '2. 若为普通 C++/性能优化 PR（或自动化 Agent）误改了门禁文件，请用 `git checkout origin/wasm64-v4.36.0 -- <上述文件>` 还原并直接修复源码问题。',
+    '2. 若为普通 C++/性能优化 PR（或自动化 Agent）误改了门禁文件，请用 `git checkout origin/main -- <上述文件>` 还原并直接修复源码问题。',
   ].join('\n');
 
   return { ok: false, bypassed: false, protectedHits, reason };

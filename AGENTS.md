@@ -21,7 +21,7 @@
 ## 2. 不可退让的物理与工程红线
 
 1. **包管理唯一用 `pnpm`（Node >= 24）**：所有工具链操作在 `wasm-foundry/` 下使用 `pnpm`，严禁 `npm` / `npx` / `yarn` 污染锁文件。
-2. **默认分支与构建隔离**：默认主干为 `wasm64-v4.36.0`，绝不直接向 `wasm64-v4.36.0` 或 `master` 强推或跳过 PR；`wasm32` 与 `wasm64` 各自独立打包验证，禁止混用产物或未经确认修改无关目标架构。
+2. **默认分支与构建隔离**：默认主干为 `main`，绝不直接向 `main` 或 `master` 强推或跳过 PR；`wasm32` 与 `wasm64` 各自独立打包验证，禁止混用产物或未经确认修改无关目标架构。
 3. **完整保留 6 类编译器产物（严禁剔除 `.olean.private`）**：打包与索引统计必须完整保留 `.olean`、`.olean.server`、`.olean.private`、`.ilean`、`.ir`、`.ir.sig`；缺失 `.olean.private` 或 `.ir` 会导致 `initFn` / `unknown declaration` 与编译加载失败。
 4. **跨仓契约最小耦合**：两仓只通过版本化清单（`config/lean4-runtime.json`、`config/lean4-wasm64-runtime.json`）集成，见 [CONTRACT-SYNC](wasm-foundry/docs/CONTRACT-SYNC.md)；严禁在构建/发布脚本中硬编码绕过契约的跨仓胶水。
 5. **双语文档同步**：`wasm-foundry/docs/` 下任何中文 `.md` 必须配对 `.en.md` 且首行互链同步（由 `verify:docs` 强制拦截），严禁残留旧组织名或过时声明（由 `verify:narrative` 强制拦截）。
@@ -53,7 +53,7 @@
 
 1. **分支命名区分**：
    - `exp/<topic>`：一次性探针 / 体积摸底 / 可行性验证分支（默认不直接合入主干，只产出数据与结论）。
-   - `feat/<topic>` / `agent/<topic>`：目标通过 PR Squash-merge 合入 `wasm64-v4.36.0` 的实现分支。
+   - `feat/<topic>` / `agent/<topic>`：目标通过 PR Squash-merge 合入 `main` 的实现分支。
 2. **禁止新增自动触发重型编译的临时 Workflow**：
    - 严禁在 `.github/workflows/` 新建 `temp-*.yml` 后删除（会在 GitHub Actions 留下僵尸 workflow 条目），也严禁为实验分支开启 `on: push` 自动重编。
    - 重型实验统一挂载在现有工作流的 **`workflow_dispatch`**（指定实验分支 `ref` 手动触发），与 `concurrency` 对齐：**检查/实验可由新 run 取消旧 run（`cancel-in-progress: true`），`publish` / `schedule` / `modelscope` 严禁中途强杀（`cancel-in-progress: false`）**。
@@ -66,7 +66,7 @@
 
 ## 5. PR 协作与执行边界
 
-- 从最新 `origin/wasm64-v4.36.0` 拉出 clean 分支，单一主题提交 PR，统一使用 **Squash and merge**，合并后自动删除源分支；**Agent 不得擅自代用户 merge PR**。
+- 从最新 `origin/main` 拉出 clean 分支，单一主题提交 PR，统一使用 **Squash and merge**，合并后自动删除源分支；**Agent 不得擅自代用户 merge PR**。
 - **PR 描述防摆设规范**：提 PR 前必须如实填写「变更摘要」（说明改了什么、为什么改、影响范围），并按实际执行情况勾选「验证方式」复选框 `[x]`（未执行项保持 `[ ]`，严禁留空、保留模板占位注释或全空复选框；CI 静态门禁 `check:pr-body` 自动拦截）。
 - **唯一进度真相源（严禁根目录 `TODO.md`）**：不再在仓库根目录创建或提交临时 `TODO.md`（`PreToolUse` Hook 自动拦截）。任务拆解与 `- [ ]` 进度看板一律维护在 **GitHub Issue / Discussion**；每个 PR 必须关联 `Part of #<id>` 或 `Closes #<id>`。阶段性推进时，**直接在 commit message 写入 `Check: #<Issue号> <关键词1>, <关键词2>`（或 `Done: <关键词>` 配合 `Refs: #<Issue号>`）**，push 后由 `.github/workflows/sync-issue-checklist.yml` 自动把对应 `- [ ]` 勾选为 `- [x]` 并附 commit 短 SHA（无需依赖 `gh` CLI；PR 描述仍正常勾选 `[x]`）。
 - 交付前必须在 `wasm-foundry/` 实际运行静态检查与测试门禁（`format:check`、`lint`、`typecheck`、`verify:manifest`、`verify:docs`、`verify:narrative`、`test:coverage`）并如实报告结果。
