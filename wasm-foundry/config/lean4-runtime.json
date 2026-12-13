@@ -1,6 +1,6 @@
 {
   "revision": "14ea5ecbc514b0c87338aebf8f2b567020be5750",
-  "cacheKey": "z5ea18057",
+  "cacheKey": "zd4dca292",
   "runtime": "Lean 4.36.0 Init",
   "bucket": "lean4-ide-releases",
   "primary": {
@@ -22,31 +22,31 @@
       "key": "wasm-lean4/4.36.0/producer-receipt.json",
       "source": "producer-receipt.json",
       "bytes": 4700,
-      "sha256": "7ea5a87a2340cbe30bb3d6e6fc3e7d5f7f5cc3e4899b0edb267f5f546bc3f9bd",
+      "sha256": "f39fac0ecab70527e54e534d2119f71b2017da78b7b142a75978bbb933a63e14",
       "contentType": "application/json"
     },
     {
       "name": "lean.mjs",
       "key": "wasm-lean4/4.36.0/lean.mjs",
       "source": "lean.mjs",
-      "bytes": 106811,
-      "sha256": "7785defcccb210663e1ccb49da901524524349ae2b43120675291b82172790f1",
+      "bytes": 109041,
+      "sha256": "249d658040424eff8caace3ad3a6a316f30f29e8cfcf4f7571b76237bdcc5ce1",
       "contentType": "text/javascript"
     },
     {
       "name": "lean.wasm.gz.bin",
       "key": "wasm-lean4/4.36.0/lean.wasm.gz.bin",
       "source": "lean.wasm.gz",
-      "bytes": 10849456,
-      "sha256": "32fc4314598c397d34a5e1b96e75e2ffa60ef7f13fae0ad5f6b6066225657ace",
+      "bytes": 10844344,
+      "sha256": "45f7d17a00184e8e2b051c35679f23b1f09f3ee1e82e6ee8b25946d969238fe2",
       "contentType": "application/octet-stream",
       "ranged": true,
       "encoding": "zstd",
       "upstream": "lean.wasm.gz",
-      "upstreamBytes": 20216479,
-      "upstreamSha256": "3ccd9f1a7fed0d52c5c97d8c78e0bb6bc88d2f50bbd81bc83923ad247eb8e9c0",
-      "uncompressedBytes": 114541789,
-      "uncompressedSha256": "b41fa87d1bd3e57db012f7d528e136354e5ea581dc84cd92db5501ec1fed2f4f"
+      "upstreamBytes": 20175905,
+      "upstreamSha256": "f4829b39b93b99a4a652fd80b39160983d4ce089a8fd91254f793d955e927633",
+      "uncompressedBytes": 114281186,
+      "uncompressedSha256": "7819b8e3fdfadf6dbd800ccc9d2e397e2bb2f020e1b320f788a92be031e2a9ba"
     },
     {
       "name": "lean-init.index.json",
