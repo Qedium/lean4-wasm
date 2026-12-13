@@ -19,6 +19,7 @@
     "verify:manifest": "node scripts/verify-manifest.mjs",
     "verify:docs": "node scripts/verify-docs.mjs",
     "verify:narrative": "node scripts/verify-narrative.mjs",
+    "sync:manifest": "node scripts/sync-runtime-manifest.ts",
     "plan:verification": "node scripts/ci/plan-verification.ts",
     "check:anti-tamper": "node scripts/ci/check-anti-tamper.ts",
     "check:pr-body": "node scripts/ci/check-pr-body.ts",

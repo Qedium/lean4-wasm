@@ -2,9 +2,37 @@
 
 **Read this when**: syncing a wasm32 / wasm64 artifact version into the main application repository, or reviewing the permissions and security boundary of an automated cross-repository PR.
 **Single source of truth**: the runtime contracts are `../config/lean4-runtime.json` and `../config/lean4-wasm64-runtime.json`; the release flow is documented in [WASM64-SPIKE.en.md](WASM64-SPIKE.en.md).
-**Maintenance boundary**: this document only describes an optional sync mechanism; it does not change the existing build or publish jobs in `runtime-wasm32.yml` / `spike-wasm64.yml`.
+**Maintenance boundary**: this document describes the idempotent manifest sync helper and optional automated sync mechanism without weakening the build or publish gates in `runtime-wasm32.yml` / `spike-wasm64.yml`.
 
-# Cross-repository contract sync (design)
+# Cross-repository contract sync (tooling & design)
+
+## Idempotent sync helper (`pnpm run sync:manifest`)
+
+`wasm-foundry/scripts/sync-runtime-manifest.ts` idempotently merges a candidate runtime manifest into `wasm-foundry/config/*.json` or `Qedium/lean-init-ide/config/*.json`:
+
+- **Preserves target-only `extensions` by default** (such as `mathlib-full` maintained by `publish-mathlib-r2.yml` in `lean-init-ide`), updates matching extension IDs in place, and appends new IDs in source order.
+- **Cross-architecture guard**: verifies `arch` matches before merging so a `wasm32` manifest can never overwrite a `wasm64` manifest.
+- **Idempotency & drift check**: supports `--dry-run` preview and `--check` drift detection (exits non-zero when target differs); unchanged targets are not rewritten.
+
+Common commands (run inside `wasm-foundry/`):
+
+```bash
+# 1. Merge a published wasm64 manifest into this repo (preserving existing extensions)
+pnpm run sync:manifest -- \
+  --source /path/to/wasm64-runtime-manifest.json \
+  --target config/lean4-wasm64-runtime.json
+
+# 2. Sync to lean-init-ide while preserving its mathlib-full entry
+pnpm run sync:manifest -- \
+  --source config/lean4-wasm64-runtime.json \
+  --target ../../lean-init-ide/config/lean4-wasm64-runtime.json
+
+# 3. Sync the wasm32 manifest to lean-init-ide (omitting repo-local runner-worker.js)
+pnpm run sync:manifest -- \
+  --source config/lean4-runtime.json \
+  --target ../../lean-init-ide/config/lean4-runtime.json \
+  --exclude-local-assets
+```
 
 ## Goal
 
@@ -43,7 +71,7 @@ the target repository API.
 ## Flow
 
 1. Read `wasm-foundry/config/*.json` and verify `cacheKey`, `baseUrl` and the asset manifest agree.
-2. Read the same files in the target repository through the GitHub Contents API; exit without an empty commit when
+2. Read the same files in the target repository through the GitHub Contents API and merge idempotently via `sync:manifest`; exit without an empty commit when
    the content is identical.
 3. Create a `bot/contract-<manifest>-<cacheKey>` branch in the target repository and update only the manifest files.
 4. Open a PR against `main` with a fixed title template, linking this repository's publish run, five-layer gate result

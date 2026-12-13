@@ -16,6 +16,24 @@
 | [ON-DEMAND.md](ON-DEMAND.md) | 全量 Mathlib 按需加载分块规划、核心战术闭包摸底与浏览器端加载器设计 |
 | [MATHLIB-PUBLISH.md](MATHLIB-PUBLISH.md) | Mathlib 扩展包发布至 Cloudflare R2 与魔搭镜像的操作指南（含 `gh` CLI 与网页端审批流程） |
 
+## 现行工作流地图（`.github/workflows/`）
+
+| 工作流 | 类别 | 核心职责 |
+| --- | --- | --- |
+| [ci.yml](../../.github/workflows/ci.yml) | 门禁 | `wasm-foundry` 静态检查（`actionlint`、依赖审计、防篡改、PR 正文、格式/Lint/类型/清单/文档/叙事）与 Vitest 覆盖率 |
+| [cpp-gate.yml](../../.github/workflows/cpp-gate.yml) | 门禁 | 软 Fork C++ 改动 ASan/UBSan 内存安全与 `clang-tidy` 门禁 |
+| [native-consistency-gate.yml](../../.github/workflows/native-consistency-gate.yml) | 门禁 | 5 层行为一致性门禁原生侧与双独立内核复验 |
+| [codeql.yml](../../.github/workflows/codeql.yml) | 安全 | CodeQL 静态安全分析 |
+| [runtime-wasm32.yml](../../.github/workflows/runtime-wasm32.yml) | 发版 | wasm32 生产运行时构建（`.lean` 哈希缓存 + `finish`/`build-std`/`build-batteries` 并行拆分）与 R2/ModelScope/Release 发布 |
+| [spike-wasm64.yml](../../.github/workflows/spike-wasm64.yml) | 发版/门禁 | wasm64 构建、5 层一致性门禁、`deep` 单次 release LSP 链接打包、`core-tactics` 扩展构建与发布 |
+| [mathlib-full-pack.yml](../../.github/workflows/mathlib-full-pack.yml) | 扩展 | 全量 Mathlib 4（含 6 类产物与按需分块索引）打包 |
+| [publish-mathlib-r2.yml](../../.github/workflows/publish-mathlib-r2.yml) | 发布 | 将 `mathlib-full` / `mathlib-core-tactics` 产物幂等发布至 R2 与魔搭镜像 |
+| [mathlib-ondemand-plan.yml](../../.github/workflows/mathlib-ondemand-plan.yml) | 规划 | 仅基于 `.lean` 源码快速计算全量 Mathlib 依赖图与分块规划 |
+| [modelscope.yml](../../.github/workflows/modelscope.yml) | 镜像运维 | 魔搭镜像独立校验、补传与旧版本目录清理（`--prune`） |
+| [sync-issue-checklist.yml](../../.github/workflows/sync-issue-checklist.yml) | 协作 | 根据 commit message 的 `Check: #<id> <关键词>` 自动勾选 Issue 清单 |
+
+> 已退役/收拢的历史工作流：`spike-mathlib-tactic-sizing.yml`（一次性摸底已完结，本地脚本仍保留在 `pnpm run measure:mathlib`）与 `mathlib-core-tactics-build.yml`（已收拢至 `spike-wasm64.yml` 的 `mode=core-tactics`）。
+
 ## 历史实验归档
 
 | 文档 | 说明 |

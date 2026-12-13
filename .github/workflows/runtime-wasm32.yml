@@ -108,16 +108,16 @@ jobs:
           key: wasm436-runtime-v2-${{ hashFiles('src/runtime/**', 'src/kernel/**', 'src/initialize/**', 'src/include/lean/**', 'wasm-foundry/scripts/patch-wasm32.sh', 'wasm-foundry/scripts/pin-lean.ts') }}
       - name: runtime
         run: bash scripts/ci/llvm-build.sh emsdk runtime
-      - name: '缓存 cgen'
+      - name: '缓存 cgen（按 .lean 源码与版本哈希）'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: wasm-foundry/work/cgen
-          key: wasm436-cgen-v2-${{ hashFiles('src/runtime/**', 'src/kernel/**', 'src/initialize/**', 'src/include/lean/**', 'src/Lean/Meta/WHNF.lean', 'src/Lean/Meta/Tactic/Simp/Main.lean', 'wasm-foundry/scripts/patch-wasm32.sh', 'wasm-foundry/scripts/pin-lean.ts') }}
+          key: wasm436-cgen-v3-${{ env.LEAN_VERSION }}-${{ env.LEAN_COMMIT }}-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'src/Init.lean', 'src/Init/**/*.lean', 'src/Std.lean', 'src/Std/**/*.lean', 'src/Lean/Meta/WHNF.lean', 'src/Lean/Meta/Tactic/Simp/Main.lean') }}
       - name: cgen
         run: bash scripts/ci/llvm-build.sh cgen
 
-  finish:
-    name: 编译 4.36 objects、oleans 并打包
+  build-core:
+    name: 编译 4.36 objects、link 与 Init oleans
     needs: prepare
     if: github.event_name != 'workflow_dispatch' || inputs.mode != 'publish' || inputs.source_run_id == ''
     runs-on: ubuntu-latest
@@ -125,8 +125,6 @@ jobs:
     defaults:
       run:
         working-directory: wasm-foundry
-    env:
-      BUILD_EXTENSIONS: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/runtime-v')) || (github.event_name == 'workflow_dispatch' && inputs.build_extensions) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -157,7 +155,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: wasm-foundry/work/cgen
-          key: wasm436-cgen-v2-${{ hashFiles('src/runtime/**', 'src/kernel/**', 'src/initialize/**', 'src/include/lean/**', 'src/Lean/Meta/WHNF.lean', 'src/Lean/Meta/Tactic/Simp/Main.lean', 'wasm-foundry/scripts/patch-wasm32.sh', 'wasm-foundry/scripts/pin-lean.ts') }}
+          key: wasm436-cgen-v3-${{ env.LEAN_VERSION }}-${{ env.LEAN_COMMIT }}-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'src/Init.lean', 'src/Init/**/*.lean', 'src/Std.lean', 'src/Std/**/*.lean', 'src/Lean/Meta/WHNF.lean', 'src/Lean/Meta/Tactic/Simp/Main.lean') }}
       - name: '写入 emsdk 路径'
         run: bash scripts/ci/llvm-build.sh emsdk
       - name: '缓存 objects'
@@ -184,16 +182,31 @@ jobs:
           (cd "$BOOT/lib/lean" && find Init Std Lean -name '*.olean' | sed 's/\.olean$//'; printf '%s\n' Init Std Lean) \
             | LC_ALL=C sort > "$GITHUB_WORKSPACE/wasm-foundry/work/modules.txt"
           wc -l "$GITHUB_WORKSPACE/wasm-foundry/work/modules.txt"
-      - name: '缓存 4.36 Init oleans'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      - name: '缓存 4.36 Init oleans（按 .lean 源码与版本哈希）'
+        id: init_olean_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: wasm-foundry/work/olean32
-          key: wasm436-olean32-v2-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm32.sh') }}
-      - name: '重新编译 4.36 Init oleans'
+          key: wasm436-olean32-v3-${{ env.LEAN_VERSION }}-${{ env.LEAN_COMMIT }}-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'src/Init.lean', 'src/Init/**/*.lean') }}
+      - name: '重新编译 4.36 Init oleans（缓存未命中时）'
+        id: build_init_oleans
         timeout-minutes: 300
+        env:
+          CACHE_HIT: ${{ steps.init_olean_cache.outputs.cache-hit }}
         run: |
-          bash scripts/ci/llvm-build.sh oleans
+          if [ "$CACHE_HIT" = "true" ] && [ -f "$GITHUB_WORKSPACE/wasm-foundry/work/olean32/Init.olean" ]; then
+            echo "命中 Init oleans 缓存，跳过重编"
+          else
+            bash scripts/ci/llvm-build.sh oleans
+          fi
           find "$GITHUB_WORKSPACE/wasm-foundry/work/olean32" -name '*.olean' | wc -l
+      - name: '立即保存 Init oleans 缓存'
+        if: always() && steps.init_olean_cache.outputs.cache-hit != 'true' && steps.build_init_oleans.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: wasm-foundry/work/olean32
+          key: wasm436-olean32-v3-${{ env.LEAN_VERSION }}-${{ env.LEAN_COMMIT }}-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'src/Init.lean', 'src/Init/**/*.lean') }}
       - name: '冒烟：用 4.36 运行时编译 import Init'
         run: |
           set -uo pipefail
@@ -204,8 +217,51 @@ jobs:
             -j1 -R /src -o /src/Mini.olean /src/Mini.lean 2>&1 | tee work/mini.log
           test -s work/mini/Mini.olean || { echo '最小文件没有产出 olean'; exit 1; }
           echo '4.36 runtime + Init oleans 冒烟通过'
+      - name: '上传链接产物供并行打包与扩展编译复用'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: wasm32-core-dist
+          path: |
+            wasm-foundry/work/dist/lean.mjs
+            wasm-foundry/work/dist/lean.wasm
+            wasm-foundry/work/mini/Mini.olean
+            wasm-foundry/work/mini.log
+          retention-days: 1
+          if-no-files-found: error
+
+  finish:
+    name: 打包 4.36 运行时与 Init 资产
+    needs: build-core
+    if: github.event_name != 'workflow_dispatch' || inputs.mode != 'publish' || inputs.source_run_id == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: wasm-foundry
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+      - name: '安装 zstd'
+        run: sudo apt-get update && sudo apt-get install -y zstd
+      - name: '拉取 wasm-llvm 脚本'
+        run: bash scripts/ci/wasm32-setup-llvm.sh
+      - name: '下载核心链接产物'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: wasm32-core-dist
+          path: wasm-foundry/work
+      - name: '恢复 4.36 Init oleans'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: wasm-foundry/work/olean32
+          key: wasm436-olean32-v3-${{ env.LEAN_VERSION }}-${{ env.LEAN_COMMIT }}-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'src/Init.lean', 'src/Init/**/*.lean') }}
       - name: '打包 4.36 发布资产（zstd + 清单）'
         run: |
+          test -f work/olean32/Init.olean || { echo '缺少 Init oleans 缓存'; exit 1; }
           mkdir -p work/lean4
           cp "$GITHUB_WORKSPACE/LICENSE" work/lean4/LICENSE
           node wasm-llvm/producer/lean-browser/scripts/package.mjs --work work --out work/artifact
@@ -218,92 +274,6 @@ jobs:
             --fallback-base "https://github.com/${GITHUB_REPOSITORY}/releases/download/runtime-v${LEAN_VERSION}/" \
             --manifest-out work/artifact/runtime-manifest.json
           ls -lh work/artifact
-      - name: '缓存 4.36 Std 扩展 oleans'
-        if: env.BUILD_EXTENSIONS == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: wasm-foundry/work/std-olean32
-          key: wasm436-std-olean32-v2-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm32.sh') }}
-      - name: '编译 4.36 Std 扩展 oleans'
-        if: env.BUILD_EXTENSIONS == 'true'
-        timeout-minutes: 300
-        run: bash scripts/ci/wasm32-build-std.sh
-      - name: '冒烟：wasm 运行时 import Std'
-        if: env.BUILD_EXTENSIONS == 'true'
-        run: |
-          mkdir -p work/std-src
-          printf 'import Std\nexample : 1 + 1 = 2 := rfl\n' > work/std-src/Test.lean
-          node wasm-llvm/producer/lean-browser/scripts/run-lean.mjs \
-            work/dist/lean.mjs work/std-src work/std-olean32 -- \
-            -j1 -R /src -o /src/Test.olean /src/Test.lean
-          test -s work/std-src/Test.olean
-      - name: '打包 Std 扩展 pack'
-        if: env.BUILD_EXTENSIONS == 'true'
-        run: |
-          node scripts/package-runtime-extension.mjs \
-            --oleans work/std-olean32 --prefix Std --name lean-std --out work/extensions/std
-          ls -lh work/extensions/std
-      - name: '上传 Std 扩展 pack'
-        if: env.BUILD_EXTENSIONS == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: wasm32-std-pack
-          path: wasm-foundry/work/extensions/std/**
-          if-no-files-found: warn
-      - name: '缓存 Batteries 源码'
-        if: env.BUILD_EXTENSIONS == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: wasm-foundry/work/batteries
-          key: batteries-v4.36.0
-      - name: '拉取 Batteries 4.36.0'
-        if: env.BUILD_EXTENSIONS == 'true'
-        run: |
-          if [ ! -d work/batteries/.git ]; then
-            rm -rf work/batteries
-            git clone --depth 1 --branch "$BATTERIES_TAG" https://github.com/leanprover-community/batteries.git work/batteries
-          fi
-          actual="$(git -C work/batteries rev-parse HEAD)"
-          test "$actual" = "$BATTERIES_COMMIT" || { echo "Batteries commit $actual != $BATTERIES_COMMIT"; exit 1; }
-      - name: '缓存 Batteries oleans'
-        if: env.BUILD_EXTENSIONS == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: wasm-foundry/work/batteries-olean32
-          key: wasm436-batteries-olean32-v2-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm32.sh') }}
-      - name: '准备并编译 Batteries 无 Lean 子集'
-        if: env.BUILD_EXTENSIONS == 'true'
-        timeout-minutes: 300
-        run: bash scripts/ci/wasm32-build-batteries.sh all
-      - name: '保存 Batteries oleans（失败也保留进度）'
-        if: always() && env.BUILD_EXTENSIONS == 'true'
-        continue-on-error: true
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: wasm-foundry/work/batteries-olean32
-          key: wasm436-batteries-olean32-v2-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm32.sh') }}
-      - name: '冒烟：wasm 运行时 import Batteries'
-        if: env.BUILD_EXTENSIONS == 'true'
-        run: |
-          mkdir -p work/batteries-src
-          printf 'import Batteries\nexample : 1 + 1 = 2 := rfl\n' > work/batteries-src/Test.lean
-          node wasm-llvm/producer/lean-browser/scripts/run-lean.mjs \
-            work/dist/lean.mjs work/batteries-src work/batteries-olean32 -- \
-            -j1 -R /src -o /src/Test.olean /src/Test.lean
-          test -s work/batteries-src/Test.olean
-      - name: '打包 Batteries 扩展 pack'
-        if: env.BUILD_EXTENSIONS == 'true'
-        run: |
-          node scripts/package-runtime-extension.mjs \
-            --oleans work/batteries-olean32 --prefix Batteries --name lean-batteries --out work/extensions/batteries
-          ls -lh work/extensions/batteries
-      - name: '上传 Batteries 扩展 pack'
-        if: env.BUILD_EXTENSIONS == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: wasm32-batteries-pack
-          path: wasm-foundry/work/extensions/batteries/**
-          if-no-files-found: warn
       - name: '记录构建参数'
         if: always()
         run: |
@@ -326,16 +296,192 @@ jobs:
             wasm-foundry/work/build-flags.txt
           if-no-files-found: warn
 
+  build-std:
+    name: 编译并打包 4.36 Std 扩展
+    needs: build-core
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/runtime-v')) ||
+      (github.event_name == 'workflow_dispatch' && (inputs.mode != 'publish' || inputs.source_run_id == '') && inputs.build_extensions)
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    defaults:
+      run:
+        working-directory: wasm-foundry
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+      - name: '安装 zstd'
+        run: sudo apt-get update && sudo apt-get install -y zstd
+      - name: '拉取 wasm-llvm 脚本'
+        run: bash scripts/ci/wasm32-setup-llvm.sh
+      - name: '下载核心链接产物'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: wasm32-core-dist
+          path: wasm-foundry/work
+      - name: '恢复官方 4.36 引导包'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: wasm-foundry/work/lean-*-linux
+          key: wasm436-boot-v1-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts') }}
+      - name: '恢复 4.36 Init oleans'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: wasm-foundry/work/olean32
+          key: wasm436-olean32-v3-${{ env.LEAN_VERSION }}-${{ env.LEAN_COMMIT }}-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'src/Init.lean', 'src/Init/**/*.lean') }}
+      - name: '缓存 4.36 Std 扩展 oleans（按 .lean 源码与版本哈希）'
+        id: std_olean_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: wasm-foundry/work/std-olean32
+          key: wasm436-std-olean32-v3-${{ env.LEAN_VERSION }}-${{ env.LEAN_COMMIT }}-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'src/Init.lean', 'src/Init/**/*.lean', 'src/Std.lean', 'src/Std/**/*.lean') }}
+      - name: '编译 4.36 Std 扩展 oleans（缓存未命中时）'
+        id: build_std_oleans
+        timeout-minutes: 300
+        env:
+          CACHE_HIT: ${{ steps.std_olean_cache.outputs.cache-hit }}
+        run: |
+          if [ "$CACHE_HIT" = "true" ] && [ -f "$GITHUB_WORKSPACE/wasm-foundry/work/std-olean32/Std.olean" ]; then
+            echo "命中 Std oleans 缓存，跳过重编"
+          else
+            bash scripts/ci/wasm32-build-std.sh
+          fi
+      - name: '立即保存 Std oleans 缓存'
+        if: always() && steps.std_olean_cache.outputs.cache-hit != 'true' && steps.build_std_oleans.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: wasm-foundry/work/std-olean32
+          key: wasm436-std-olean32-v3-${{ env.LEAN_VERSION }}-${{ env.LEAN_COMMIT }}-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'src/Init.lean', 'src/Init/**/*.lean', 'src/Std.lean', 'src/Std/**/*.lean') }}
+      - name: '冒烟：wasm 运行时 import Std'
+        run: |
+          mkdir -p work/std-src
+          printf 'import Std\nexample : 1 + 1 = 2 := rfl\n' > work/std-src/Test.lean
+          node wasm-llvm/producer/lean-browser/scripts/run-lean.mjs \
+            work/dist/lean.mjs work/std-src work/std-olean32 -- \
+            -j1 -R /src -o /src/Test.olean /src/Test.lean
+          test -s work/std-src/Test.olean
+      - name: '打包 Std 扩展 pack'
+        run: |
+          node scripts/package-runtime-extension.mjs \
+            --oleans work/std-olean32 --prefix Std --name lean-std --out work/extensions/std
+          ls -lh work/extensions/std
+      - name: '上传 Std 扩展 pack'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: wasm32-std-pack
+          path: wasm-foundry/work/extensions/std/**
+          if-no-files-found: error
+
+  build-batteries:
+    name: 编译并打包 4.36 Batteries 扩展
+    needs: [build-core, build-std]
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/runtime-v')) ||
+      (github.event_name == 'workflow_dispatch' && (inputs.mode != 'publish' || inputs.source_run_id == '') && inputs.build_extensions)
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    defaults:
+      run:
+        working-directory: wasm-foundry
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+      - name: '安装 zstd'
+        run: sudo apt-get update && sudo apt-get install -y zstd
+      - name: '拉取 wasm-llvm 脚本'
+        run: bash scripts/ci/wasm32-setup-llvm.sh
+      - name: '下载核心链接产物'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: wasm32-core-dist
+          path: wasm-foundry/work
+      - name: '恢复官方 4.36 引导包'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: wasm-foundry/work/lean-*-linux
+          key: wasm436-boot-v1-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts') }}
+      - name: '恢复 4.36 Std 扩展 oleans'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: wasm-foundry/work/std-olean32
+          key: wasm436-std-olean32-v3-${{ env.LEAN_VERSION }}-${{ env.LEAN_COMMIT }}-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'src/Init.lean', 'src/Init/**/*.lean', 'src/Std.lean', 'src/Std/**/*.lean') }}
+      - name: '缓存 Batteries 源码'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: wasm-foundry/work/batteries
+          key: batteries-${{ env.BATTERIES_TAG }}-${{ env.BATTERIES_COMMIT }}
+      - name: '拉取 Batteries 4.36.0'
+        run: |
+          if [ ! -d work/batteries/.git ]; then
+            rm -rf work/batteries
+            git clone --depth 1 --branch "$BATTERIES_TAG" https://github.com/leanprover-community/batteries.git work/batteries
+          fi
+          actual="$(git -C work/batteries rev-parse HEAD)"
+          test "$actual" = "$BATTERIES_COMMIT" || { echo "Batteries commit $actual != $BATTERIES_COMMIT"; exit 1; }
+      - name: '缓存 Batteries oleans（按 .lean 源码与版本哈希）'
+        id: batteries_olean_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: wasm-foundry/work/batteries-olean32
+          key: wasm436-batteries-olean32-v3-${{ env.LEAN_VERSION }}-${{ env.LEAN_COMMIT }}-${{ env.BATTERIES_COMMIT }}-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/prepare-batteries-extension.mjs', 'src/Init.lean', 'src/Init/**/*.lean', 'src/Std.lean', 'src/Std/**/*.lean') }}
+      - name: '准备并编译 Batteries 无 Lean 子集（缓存未命中时）'
+        timeout-minutes: 300
+        env:
+          CACHE_HIT: ${{ steps.batteries_olean_cache.outputs.cache-hit }}
+        run: |
+          if [ "$CACHE_HIT" = "true" ] && [ -f "$GITHUB_WORKSPACE/wasm-foundry/work/batteries-olean32/Batteries.olean" ]; then
+            echo "命中 Batteries oleans 缓存，跳过重编"
+          else
+            bash scripts/ci/wasm32-build-batteries.sh all
+          fi
+      - name: '保存 Batteries oleans（失败也保留进度）'
+        if: always() && steps.batteries_olean_cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: wasm-foundry/work/batteries-olean32
+          key: wasm436-batteries-olean32-v3-${{ env.LEAN_VERSION }}-${{ env.LEAN_COMMIT }}-${{ env.BATTERIES_COMMIT }}-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/prepare-batteries-extension.mjs', 'src/Init.lean', 'src/Init/**/*.lean', 'src/Std.lean', 'src/Std/**/*.lean') }}
+      - name: '冒烟：wasm 运行时 import Batteries'
+        run: |
+          mkdir -p work/batteries-src
+          printf 'import Batteries\nexample : 1 + 1 = 2 := rfl\n' > work/batteries-src/Test.lean
+          node wasm-llvm/producer/lean-browser/scripts/run-lean.mjs \
+            work/dist/lean.mjs work/batteries-src work/batteries-olean32 -- \
+            -j1 -R /src -o /src/Test.olean /src/Test.lean
+          test -s work/batteries-src/Test.olean
+      - name: '打包 Batteries 扩展 pack'
+        run: |
+          node scripts/package-runtime-extension.mjs \
+            --oleans work/batteries-olean32 --prefix Batteries --name lean-batteries --out work/extensions/batteries
+          ls -lh work/extensions/batteries
+      - name: '上传 Batteries 扩展 pack'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: wasm32-batteries-pack
+          path: wasm-foundry/work/extensions/batteries/**
+          if-no-files-found: error
+
   publish:
     name: 发布 4.36 运行时资产
-    needs: finish
+    needs: [finish, build-std, build-batteries]
     environment: production-assets
     if: >-
       !cancelled() && (
-        (needs.finish.result == 'success' && (
-          (github.event_name == 'workflow_dispatch' && inputs.publish != 'none' && inputs.mode != 'publish') ||
-          (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/runtime-v'))
-        )) ||
+        (needs.finish.result == 'success' &&
+          (needs.build-std.result == 'success' || needs.build-std.result == 'skipped') &&
+          (needs.build-batteries.result == 'success' || needs.build-batteries.result == 'skipped') && (
+            (github.event_name == 'workflow_dispatch' && inputs.publish != 'none' && inputs.mode != 'publish') ||
+            (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/runtime-v'))
+          )) ||
         (github.event_name == 'workflow_dispatch' && inputs.mode == 'publish' && inputs.source_run_id != '' && inputs.publish != 'none')
       )
     runs-on: ubuntu-latest
@@ -396,9 +542,9 @@ jobs:
         run: |
           mkdir -p public/wasm-lean4
           cp work/artifact/lean.mjs work/artifact/producer-receipt.json work/artifact/lean-init.index.json work/artifact/*.gz.bin scripts/assets/runner-worker.js public/wasm-lean4/
-          cp config/lean4-runtime.json work/manifest-base.json
-          cp work/artifact/runtime-manifest.json config/lean4-runtime.json
-          node -e "const fs=require('fs');const base=JSON.parse(fs.readFileSync('work/manifest-base.json'));const m=JSON.parse(fs.readFileSync('config/lean4-runtime.json'));if(base.extensions)m.extensions=base.extensions;fs.writeFileSync('config/lean4-runtime.json',JSON.stringify(m,null,2)+'\n')"
+          node scripts/sync-runtime-manifest.ts \
+            --source work/artifact/runtime-manifest.json \
+            --target config/lean4-runtime.json
       - name: '下载 Std 扩展包'
         if: env.BUILD_EXTENSIONS == 'true' && (github.event_name != 'workflow_dispatch' || inputs.mode != 'publish' || inputs.source_run_id == '')
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -490,6 +636,18 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
         run: bash scripts/ci/wasm32-publish-release.sh
-      - name: '发布摘要'
+      - name: '发布摘要与跨仓清单同步指引'
         run: |
           node -e "const m=require('./config/lean4-runtime.json'); console.log('runtime:', m.runtime, m.cacheKey, m.assets.length, 'assets', (m.extensions??[]).length, 'extensions')"
+          {
+            echo "## Manifest Sync"
+            echo ""
+            echo "Download artifact \`runtime-manifest-4.36.0\` and sync idempotently to \`Qedium/lean-init-ide\`:"
+            echo ""
+            echo '```bash'
+            echo "pnpm --dir wasm-foundry run sync:manifest -- \\"
+            echo "  --source lean4-runtime.json \\"
+            echo "  --target ../lean-init-ide/config/lean4-runtime.json \\"
+            echo "  --exclude-local-assets"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
