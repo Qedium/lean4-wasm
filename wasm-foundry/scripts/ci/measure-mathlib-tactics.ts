@@ -1,7 +1,7 @@
 // 摸底完整 Mathlib 依赖树：对核心战术模块计算传递闭包、相对当前 wasm64 基线的增量、
 // 原始解压体积与 zstd 压缩体积，并导出全量 mathlib-deps.json。
 //
-// 仅用于手动 workflow（spike-mathlib-tactic-sizing.yml）；不打包、不上传任何发布资产。
+// 用于本地/离线摸底（pnpm run measure:mathlib；一次性实验 workflow spike-mathlib-tactic-sizing.yml 已退役）；不打包、不上传任何发布资产。
 // 统计保留 .olean / .olean.server / .olean.private / .ir / .ir.sig / .ilean，不做 private 剔除。
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';

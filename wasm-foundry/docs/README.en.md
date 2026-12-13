@@ -16,6 +16,24 @@ This directory maintains the architectural decisions, intentional divergence reg
 | [ON-DEMAND.en.md](ON-DEMAND.en.md) | Full Mathlib on-demand chunk planning, core-tactic closure sizing, and browser loader design |
 | [MATHLIB-PUBLISH.en.md](MATHLIB-PUBLISH.en.md) | Runbook for publishing Mathlib extension artifacts to Cloudflare R2 and ModelScope (`gh` CLI & Web UI approval flow) |
 
+## Active Workflow Map (`.github/workflows/`)
+
+| Workflow | Category | Responsibility |
+| --- | --- | --- |
+| [ci.yml](../../.github/workflows/ci.yml) | Gate | `wasm-foundry` static checks (`actionlint`, dependency audit, anti-tamper, PR body, format/lint/typecheck/manifest/docs/narrative) and Vitest coverage |
+| [cpp-gate.yml](../../.github/workflows/cpp-gate.yml) | Gate | Soft-fork C++ ASan/UBSan memory safety and `clang-tidy` gate |
+| [native-consistency-gate.yml](../../.github/workflows/native-consistency-gate.yml) | Gate | Native side of the 5-layer behavioral consistency gate and dual independent kernel checks |
+| [codeql.yml](../../.github/workflows/codeql.yml) | Security | CodeQL static security analysis |
+| [runtime-wasm32.yml](../../.github/workflows/runtime-wasm32.yml) | Release | Production wasm32 runtime build (`.lean`-hash `.olean` caching + parallel `finish`/`build-std`/`build-batteries`) and R2/ModelScope/Release publishing |
+| [spike-wasm64.yml](../../.github/workflows/spike-wasm64.yml) | Release/Gate | wasm64 build, 5-layer consistency gate, single-link `deep` release LSP packaging, `core-tactics` extension build, and publishing |
+| [mathlib-full-pack.yml](../../.github/workflows/mathlib-full-pack.yml) | Extension | Full Mathlib 4 packaging (all 6 compiler artifact suffixes + on-demand chunk index) |
+| [publish-mathlib-r2.yml](../../.github/workflows/publish-mathlib-r2.yml) | Publish | Idempotent publishing of `mathlib-full` / `mathlib-core-tactics` artifacts to R2 and ModelScope |
+| [mathlib-ondemand-plan.yml](../../.github/workflows/mathlib-ondemand-plan.yml) | Planning | Source-only `.lean` import-graph and on-demand chunk planning for full Mathlib |
+| [modelscope.yml](../../.github/workflows/modelscope.yml) | Mirror Ops | Standalone ModelScope mirror verification, sync, and legacy directory pruning (`--prune`) |
+| [sync-issue-checklist.yml](../../.github/workflows/sync-issue-checklist.yml) | Collaboration | Automatically checks off Issue checklist items from `Check: #<id> <keyword>` commit trailers |
+
+> Retired / consolidated workflows: `spike-mathlib-tactic-sizing.yml` (one-off sizing experiment completed; CLI remains available via `pnpm run measure:mathlib`) and `mathlib-core-tactics-build.yml` (consolidated into `spike-wasm64.yml` `mode=core-tactics`).
+
 ## Archived Experiments
 
 | Document | Notes |
