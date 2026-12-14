@@ -492,6 +492,8 @@ jobs:
     permissions:
       contents: write
       actions: read
+      id-token: write
+      attestations: write
     env:
       PUBLISH_TARGET: ${{ github.event_name == 'push' && 'both' || inputs.publish }}
       PUBLISH_SCOPE: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_scope || 'all' }}
@@ -630,6 +632,44 @@ jobs:
           else
             pnpm run upload:modelscope -- --extensions work/extensions/upload --metadata
           fi
+      - name: '准备并校验 Release 产物与 SHA256SUMS'
+        if: env.VERIFY_ONLY != 'true'
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          rm -rf work/release-stage
+          mkdir -p work/release-stage
+          if [ "$PUBLISH_SCOPE" = "all" ]; then
+            cp \
+              work/artifact/lean.mjs \
+              work/artifact/producer-receipt.json \
+              work/artifact/lean-init.index.json \
+              work/artifact/*.gz \
+              work/artifact/*.gz.bin \
+              work/artifact/runtime-manifest.json \
+              scripts/assets/runner-worker.js \
+              work/release-stage/
+          fi
+          if [ -d work/extensions/upload ]; then
+            for f in work/extensions/upload/lean-*; do
+              [ -f "$f" ] && cp "$f" work/release-stage/
+            done
+          fi
+          (
+            cd work/release-stage
+            FILES=()
+            for f in *; do
+              [ -f "$f" ] && [ "$f" != "SHA256SUMS" ] && FILES+=("$f")
+            done
+            [ "${#FILES[@]}" -gt 0 ] || { echo "未找到可校验的 Release 产物" >&2; exit 1; }
+            LC_ALL=C printf '%s\n' "${FILES[@]}" | sort | xargs sha256sum > SHA256SUMS
+            sha256sum -c SHA256SUMS
+          )
+      - name: '生成 SLSA Build Provenance Attestation'
+        if: env.VERIFY_ONLY != 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: 'wasm-foundry/work/release-stage/*'
       - name: '可选归档发布 GitHub Release'
         if: env.VERIFY_ONLY != 'true'
         timeout-minutes: 15

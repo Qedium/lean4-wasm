@@ -9,6 +9,19 @@ if ! gh release view "$TAG" >/dev/null 2>&1; then
     --title "Lean ${LEAN_VERSION} wasm32 runtime" \
     --notes "wasm32 runtime + Init oleans, packaged by GitHub Actions."
 fi
+
+if [ -d work/release-stage ]; then
+  (cd work/release-stage && sha256sum -c SHA256SUMS)
+  shopt -s nullglob
+  FILES=(work/release-stage/*)
+  [ "${#FILES[@]}" -gt 0 ] || {
+    echo "未找到可上传的 Release 文件" >&2
+    exit 1
+  }
+  gh release upload "$TAG" "${FILES[@]}" --clobber
+  exit 0
+fi
+
 if [ "$PUBLISH_SCOPE" = "all" ]; then
   gh release upload "$TAG" \
     work/artifact/lean.mjs \
