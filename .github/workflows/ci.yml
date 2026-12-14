@@ -62,6 +62,8 @@ jobs:
         run: pnpm run verify:docs
       - name: '叙事与契约不变量（旧组织名 / Issue 分流 / DIV-ID）'
         run: pnpm run verify:narrative
+      - name: '上游锁定契约校验'
+        run: pnpm run verify:upstream
 
   test:
     name: 单元测试与覆盖率

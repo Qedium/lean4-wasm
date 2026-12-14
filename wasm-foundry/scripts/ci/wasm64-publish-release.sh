@@ -19,11 +19,19 @@ if ! gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
 else
   gh release edit "$TAG" -R "$REPO" --prerelease --latest=false
 fi
+
 shopt -s nullglob
 FILES=()
-for f in runtime/* runtime/extensions/*/*; do
-  [ -f "$f" ] && FILES+=("$f")
-done
+if [ -d runtime/release-stage ]; then
+  (cd runtime/release-stage && sha256sum -c SHA256SUMS)
+  for f in runtime/release-stage/*; do
+    [ -f "$f" ] && FILES+=("$f")
+  done
+else
+  for f in runtime/* runtime/extensions/*/*; do
+    [ -f "$f" ] && FILES+=("$f")
+  done
+fi
 [ "${#FILES[@]}" -gt 0 ] || {
   echo "未找到可上传的 Release 文件"
   exit 1

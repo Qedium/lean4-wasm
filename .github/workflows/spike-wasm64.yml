@@ -648,6 +648,8 @@ jobs:
     permissions:
       contents: write
       actions: read
+      id-token: write
+      attestations: write
     runs-on: ubuntu-latest
     timeout-minutes: 60
     defaults:
@@ -693,6 +695,31 @@ jobs:
           MODELSCOPE_REPO: HQZMSu/lean4-assets
           MODELSCOPE_REPO_TYPE: dataset
         run: bash scripts/ci/wasm64-publish-modelscope.sh
+      - name: '准备并校验 wasm64 Release 产物与 SHA256SUMS'
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          rm -rf runtime/release-stage
+          mkdir -p runtime/release-stage
+          for f in runtime/* runtime/extensions/*/*; do
+            if [ -f "$f" ] && [ "$(basename "$f")" != "SHA256SUMS" ]; then
+              cp "$f" runtime/release-stage/
+            fi
+          done
+          (
+            cd runtime/release-stage
+            FILES=()
+            for f in *; do
+              [ -f "$f" ] && [ "$f" != "SHA256SUMS" ] && FILES+=("$f")
+            done
+            [ "${#FILES[@]}" -gt 0 ] || { echo "未找到可校验的 wasm64 Release 产物" >&2; exit 1; }
+            LC_ALL=C printf '%s\n' "${FILES[@]}" | sort | xargs sha256sum > SHA256SUMS
+            sha256sum -c SHA256SUMS
+          )
+      - name: '生成 SLSA Build Provenance Attestation'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: 'wasm-foundry/runtime/release-stage/*'
       - name: '可选归档发布 GitHub Release（runtime-v<lean>-wasm64）'
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
