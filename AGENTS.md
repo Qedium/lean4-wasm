@@ -74,3 +74,15 @@
   1. 严禁用 PowerShell 重定向（`>` / `Out-File` / `Set-Content`）写入含中文或 UTF-8 的文档/脚本（默认 CP936/BOM 极易乱码），一律使用文件编辑工具或 `node` 显式 `utf8` 写入；
   2. 输出含中文前先切换 UTF-8：`[Console]::OutputEncoding = [System.Text.Encoding]::UTF8`；
   3. 复杂引号、多行字符串或 JSON 解析（如 `gh api --jq`、JSON 传参）避免硬拼 Bash 风格引号，改用 `ConvertFrom-Json`、单引号 here-string（`@'...'@`）或独立 `.mjs` 脚本执行。
+
+---
+
+## 6. Doc Tavern v3（组织共用圆桌 + `lean4-wasm` 专属小圆桌）
+
+本仓直接挂载 Qedium 组织级 **Doc Tavern v3** 对抗式评审控制面，**禁止在本仓复制底座角色提示词文件**（所有共用角色、动态路由与「无数据不发言」预检规程均以组织唯一真相源为准）：
+
+- **组织底座与插件规范**：[Qedium/.github/governance/doc-tavern](https://github.com/Qedium/.github/tree/main/governance/doc-tavern) · 领域插件挂载清单见 [DOMAIN_PLUGINS.md](https://github.com/Qedium/.github/blob/main/governance/doc-tavern/DOMAIN_PLUGINS.md)。
+- **`lean4-wasm` 专属小圆桌（Domain Plugins）**：在组织底座 `00` Dispatch Router 与 `07` Evidence Fact-Checker 之上，按需挂载以下 2 名领域评审员：
+  1. **Wasm / Memory64 Compiler Veteran**：聚焦 `-O3` / 8 GiB `MEMORY64` 线性内存边界、线程栈上限、Emscripten 编译/链接参数及软 Fork ABI 兼容风险。
+  2. **Artifact Chunking & Manifest Gatekeeper**：聚焦 `.olean`（含 `.olean.private` / `.ir` 等 6 类产物）分片策略、SHA-256 清单契约（`lean4-runtime.json` / `lean4-wasm64-runtime.json`）及跨仓向后兼容性。
+- **公开只读评审归档**：每轮对抗式评审的链式思考与裁决纪要统一归档至组织公开只读讨论区 [Qedium/lean-init-ide · doc-tavern-文档酒馆](https://github.com/Qedium/lean-init-ide/discussions/categories/doc-tavern-文档酒馆)。
