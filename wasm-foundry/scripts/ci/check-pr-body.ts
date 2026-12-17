@@ -2,11 +2,14 @@
  * PR 描述双语与防摆设门禁（PR Body Gate）：
  * 防止云端或本地 Agent 提 PR 时提交未填写的模板、空描述、全空复选框或单语描述；
  * 强制要求非机器人 PR 正文同时包含英文说明与简体中文说明；若使用 `<details><summary>简体中文</summary>` 折叠块，必须置顶在英文正文 / `## Summary` 之前。
+ * 带有 `human:fast-track` 标签的人类快速通道 PR 可豁免严格双语/复选框格式校验。
  */
 import { optionalString, parseArgs, runCli, type FlagSpec } from '../lib/cli.ts';
 import { isMainModule } from '../lib/entry.ts';
 
 const BOT_AUTHORS = new Set(['dependabot[bot]', 'renovate[bot]', 'github-actions[bot]']);
+
+export const FAST_TRACK_LABEL = 'human:fast-track';
 
 const TEMPLATE_PLACEHOLDERS = [
   '一段话说清楚：改了什么、为什么改、用户能感知到什么变化',
@@ -22,8 +25,42 @@ const TEMPLATE_PLACEHOLDERS = [
 export interface PrBodyVerdict {
   readonly ok: boolean;
   readonly skipped?: boolean;
+  readonly fastTrack?: boolean;
   readonly errors: readonly string[];
 }
+
+export const parsePrLabels = (rawJson?: string, rawCsv?: string): string[] => {
+  const labels: string[] = [];
+  const trimmedJson = (rawJson ?? '').trim();
+  if (trimmedJson) {
+    try {
+      const parsed = JSON.parse(trimmedJson) as unknown;
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (typeof item === 'string') {
+            if (item.trim()) labels.push(item.trim());
+          } else if (item && typeof item === 'object' && 'name' in item) {
+            const name = String((item as { name?: unknown }).name ?? '').trim();
+            if (name) labels.push(name);
+          }
+        }
+      }
+    } catch {
+      // Ignore malformed JSON and fall back to CSV parsing if provided.
+    }
+  }
+  const trimmedCsv = (rawCsv ?? '').trim();
+  if (trimmedCsv) {
+    for (const part of trimmedCsv.split(/[,\r\n]+/)) {
+      const label = part.trim();
+      if (label) labels.push(label);
+    }
+  }
+  return [...new Set(labels)];
+};
+
+const hasFastTrackLabel = (labels: readonly string[] | undefined): boolean =>
+  (labels ?? []).some((label) => label.trim().toLowerCase() === FAST_TRACK_LABEL);
 
 const stripHtmlComments = (raw: string): string => {
   let cur = raw;
@@ -70,10 +107,15 @@ const extractSummarySection = (strippedBody: string): string | null => {
 export const evaluatePrBody = (options: {
   readonly body: string;
   readonly author?: string;
+  readonly labels?: readonly string[];
 }): PrBodyVerdict => {
   const author = (options.author ?? '').trim().toLowerCase();
   if (author && BOT_AUTHORS.has(author)) {
     return { ok: true, skipped: true, errors: [] };
+  }
+
+  if (hasFastTrackLabel(options.labels)) {
+    return { ok: true, skipped: true, fastTrack: true, errors: [] };
   }
 
   const rawBody = options.body ?? '';
@@ -142,15 +184,27 @@ export const evaluatePrBody = (options: {
 
 const SPEC: Record<string, FlagSpec> = {
   author: { kind: 'string', valueName: 'login' },
+  'labels-json': { kind: 'string', valueName: 'json' },
+  labels: { kind: 'string', valueName: 'csv' },
 };
 
 const main = (): void => {
   const parsed = parseArgs(process.argv.slice(2), SPEC);
   const body = process.env.PR_BODY ?? '';
   const author = optionalString(parsed, 'author') ?? process.env.PR_AUTHOR ?? '';
-  const verdict = evaluatePrBody({ body, author });
+  const labels = parsePrLabels(
+    optionalString(parsed, 'labels-json') ?? process.env.PR_LABELS_JSON,
+    optionalString(parsed, 'labels') ?? process.env.PR_LABELS,
+  );
+  const verdict = evaluatePrBody({ body, author, labels });
 
   if (verdict.skipped) {
+    if (verdict.fastTrack) {
+      process.stdout.write(
+        `PR Body Gate: 已检测到 \`${FAST_TRACK_LABEL}\` 标签，放行快速通道 PR 描述格式检查。\n`,
+      );
+      return;
+    }
     process.stdout.write(`PR Body Gate: 已跳过自动化机器人（${author}）。\n`);
     return;
   }

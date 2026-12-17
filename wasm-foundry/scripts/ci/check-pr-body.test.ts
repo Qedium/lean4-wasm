@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { evaluatePrBody } from './check-pr-body.ts';
+import { evaluatePrBody, FAST_TRACK_LABEL, parsePrLabels } from './check-pr-body.ts';
 
 describe('PR 描述双语与防摆设门禁（check-pr-body）', () => {
   it('已如实填写中文折叠置顶 + 英文摘要与勾选验证项的 PR 描述应当放行', () => {
@@ -131,5 +131,44 @@ describe('PR 描述双语与防摆设门禁（check-pr-body）', () => {
     });
     expect(evaluatePrBody({ body: '', author: 'renovate[bot]' }).skipped).toBe(true);
     expect(evaluatePrBody({ body: '', author: 'github-actions[bot]' }).skipped).toBe(true);
+  });
+
+  it('带有 human:fast-track 标签的人类 PR 豁免双语与复选框格式校验', () => {
+    const verdict = evaluatePrBody({
+      body: 'Quick hotfix for CI typo.',
+      author: 'alice',
+      labels: [FAST_TRACK_LABEL],
+    });
+    expect(verdict).toEqual({
+      ok: true,
+      skipped: true,
+      fastTrack: true,
+      errors: [],
+    });
+
+    const caseInsensitive = evaluatePrBody({
+      body: '',
+      author: 'alice',
+      labels: ['  Human:Fast-Track  '],
+    });
+    expect(caseInsensitive.ok).toBe(true);
+    expect(caseInsensitive.fastTrack).toBe(true);
+  });
+
+  it('parsePrLabels 同时支持 JSON 字符串数组、GitHub 标签对象数组与逗号分隔文本', () => {
+    expect(parsePrLabels('["human:fast-track","review:fast"]')).toEqual([
+      'human:fast-track',
+      'review:fast',
+    ]);
+    expect(parsePrLabels('[{"name":"human:fast-track"},{"name":"allow-gate-edit"}]')).toEqual([
+      'human:fast-track',
+      'allow-gate-edit',
+    ]);
+    expect(parsePrLabels(undefined, 'human:fast-track, impact:tcb\nreview:deep')).toEqual([
+      'human:fast-track',
+      'impact:tcb',
+      'review:deep',
+    ]);
+    expect(parsePrLabels('not-json', 'human:fast-track')).toEqual(['human:fast-track']);
   });
 });

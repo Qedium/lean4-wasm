@@ -1,0 +1,153 @@
+import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import {
+  CI_ROUTES_SCHEMA,
+  evaluateCiRoutes,
+  formatGitHubOutputs,
+  loadCiRoutesManifest,
+  validateCiRoutesManifest,
+} from './ci-router.ts';
+
+const REPO_ROOT = resolve(import.meta.dirname, '../../..');
+const MANIFEST_PATH = resolve(REPO_ROOT, '.github/ci-routes.json');
+
+describe('显式 Fail-Closed CI 路由决策器（ci-router）', () => {
+  const manifest = loadCiRoutesManifest(MANIFEST_PATH);
+
+  it('仓库 .github/ci-routes.json 符合 qedium-ci-routes-v1 契约', () => {
+    expect(manifest.schema).toBe(CI_ROUTES_SCHEMA);
+    expect(manifest.always_full_events).toEqual(
+      expect.arrayContaining(['push', 'merge_group', 'workflow_dispatch']),
+    );
+    expect(manifest.always_full_paths).toEqual(
+      expect.arrayContaining([
+        '.github/ci-routes.json',
+        '.github/workflows/ci.yml',
+        'wasm-foundry/scripts/ci/ci-router.ts',
+      ]),
+    );
+  });
+
+  it('push / merge_group / workflow_dispatch 事件一律触发全量 CI', () => {
+    for (const eventName of ['push', 'merge_group', 'workflow_dispatch']) {
+      const decision = evaluateCiRoutes({
+        manifest,
+        eventName,
+        changedPaths: ['README.md'],
+      });
+      expect(decision.full).toBe(true);
+      expect(decision.failClosed).toBe(false);
+      expect(decision.lanes).toEqual({
+        foundry_static: true,
+        foundry_test: true,
+        cpp_wasm: true,
+        docs_only: false,
+      });
+    }
+  });
+
+  it('纯文档变更仅触发 foundry_static 与 docs_only，跳过重型车道', () => {
+    const decision = evaluateCiRoutes({
+      manifest,
+      eventName: 'pull_request',
+      changedPaths: ['README.md', 'AGENTS.md', 'wasm-foundry/docs/CONTRACT-SYNC.md'],
+    });
+    expect(decision.full).toBe(false);
+    expect(decision.failClosed).toBe(false);
+    expect(decision.lanes).toEqual({
+      foundry_static: true,
+      foundry_test: false,
+      cpp_wasm: false,
+      docs_only: true,
+    });
+  });
+
+  it('wasm-foundry 脚本变更触发 foundry_static 与 foundry_test，不触发 cpp_wasm', () => {
+    const decision = evaluateCiRoutes({
+      manifest,
+      eventName: 'pull_request',
+      changedPaths: ['wasm-foundry/scripts/ci/check-pr-body.ts'],
+    });
+    expect(decision.full).toBe(false);
+    expect(decision.lanes).toEqual({
+      foundry_static: true,
+      foundry_test: true,
+      cpp_wasm: false,
+      docs_only: false,
+    });
+  });
+
+  it('src/ 或 CMakeLists.txt 变更触发 cpp_wasm 车道', () => {
+    const decision = evaluateCiRoutes({
+      manifest,
+      eventName: 'pull_request',
+      changedPaths: ['src/kernel/replace_fn.cpp', 'CMakeLists.txt'],
+    });
+    expect(decision.full).toBe(false);
+    expect(decision.lanes).toEqual({
+      foundry_static: true,
+      foundry_test: false,
+      cpp_wasm: true,
+      docs_only: false,
+    });
+  });
+
+  it('命中 always_full_paths 时回退至全量 CI', () => {
+    const decision = evaluateCiRoutes({
+      manifest,
+      eventName: 'pull_request',
+      changedPaths: ['.github/workflows/ci.yml'],
+    });
+    expect(decision.full).toBe(true);
+    expect(decision.failClosed).toBe(false);
+    expect(decision.alwaysFullHits).toEqual(['.github/workflows/ci.yml']);
+  });
+
+  it('未知顶层路径或缺失 diff 边界时严格 fail-closed 回退全量 CI', () => {
+    const unknownPath = evaluateCiRoutes({
+      manifest,
+      eventName: 'pull_request',
+      changedPaths: ['README.md', 'unregistered-top-dir/foo.txt'],
+    });
+    expect(unknownPath.full).toBe(true);
+    expect(unknownPath.failClosed).toBe(true);
+    expect(unknownPath.unmatchedPaths).toEqual(['unregistered-top-dir/foo.txt']);
+
+    const missingBounds = evaluateCiRoutes({
+      manifest,
+      eventName: 'pull_request',
+      changedPaths: null,
+    });
+    expect(missingBounds.full).toBe(true);
+    expect(missingBounds.failClosed).toBe(true);
+
+    const emptyDiff = evaluateCiRoutes({
+      manifest,
+      eventName: 'pull_request',
+      changedPaths: [],
+    });
+    expect(emptyDiff.full).toBe(true);
+    expect(emptyDiff.failClosed).toBe(true);
+  });
+
+  it('formatGitHubOutputs 输出标准 key=value 键值对，且非法清单会被拒绝', () => {
+    const decision = evaluateCiRoutes({
+      manifest,
+      eventName: 'pull_request',
+      changedPaths: ['AGENTS.md'],
+    });
+    expect(formatGitHubOutputs(decision)).toContain('docs_only=true\n');
+    expect(formatGitHubOutputs(decision)).toContain('cpp_wasm=false\n');
+
+    expect(() => validateCiRoutesManifest({ schema: 'wrong-v0' })).toThrow(/Unsupported CI routes/);
+    expect(() =>
+      validateCiRoutesManifest({
+        schema: CI_ROUTES_SCHEMA,
+        lanes: ['unknown_lane'],
+        always_full_events: ['push'],
+        always_full_paths: ['.github/ci-routes.json'],
+        routes: [{ prefix: 'README.md', lanes: ['docs_only'] }],
+      }),
+    ).toThrow(/unknown lane/);
+  });
+});

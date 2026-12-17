@@ -6,6 +6,7 @@ on:
     types: [opened, synchronize, reopened, edited, labeled, unlabeled]
   push:
     branches: [main]
+  merge_group:
   workflow_dispatch:
 
 permissions:
@@ -34,6 +35,8 @@ jobs:
       - uses: Qedium/.github/.github/actions/audit-prod-deps@309c5eeb31e6b0029a1e72ef19c69bb10d4cf197
         with:
           working-directory: wasm-foundry
+      - name: 'CI 路由清单校验（Fail-Closed Manifest）'
+        run: node scripts/ci/ci-router.ts --validate-only --repo "$GITHUB_WORKSPACE"
       - name: '防篡改门禁（Anti-Tamper）'
         if: github.event_name == 'pull_request'
         env:
@@ -49,6 +52,7 @@ jobs:
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_LABELS_JSON: ${{ toJson(github.event.pull_request.labels.*.name) }}
         run: node scripts/ci/check-pr-body.ts
       - name: '代码格式'
         run: pnpm run format:check
