@@ -76,7 +76,18 @@ describe('adaptGlue', () => {
     expect(fdReadSnippet).toContain('__emscripten_check_mailbox');
     expect(fdReadSnippet).toContain('!ENVIRONMENT_IS_PTHREAD');
     expect(fdReadSnippet).toContain('throw e');
-    expect(fdReadSnippet).toMatch(/Atomics\.wait\(c,0,Atomics\.load\(c,0\),1\)/);
+    // 必须先快照写指针再传给 Atomics.wait，避免读两次 c[0] 造成丢唤醒竞态。
+    expect(fdReadSnippet).toMatch(/Atomics\.wait\(c,0,w,1\)/);
+    expect(fdReadSnippet).not.toContain('Atomics.wait(c,0,Atomics.load(c,0)');
+  });
+
+  it('fd0 读取按连续区间批量拷贝并单次发布读指针', () => {
+    const { fdReadSnippet } = adaptGlue(FIXTURE);
+    expect(fdReadSnippet).toContain('input.subarray(');
+    expect(fdReadSnippet).toContain('HEAPU8.set(');
+    expect(fdReadSnippet).not.toMatch(/Atomics\.store\(c,1,\(r\+1\)%range\)/);
+    // 循环内只在每个连续批次末尾发布一次读指针，而不是逐字节 store。
+    expect(fdReadSnippet.match(/Atomics\.store\(c,1,/g)).toHaveLength(1);
   });
 
   it('锚点缺失时直接失败，而不是静默产出坏 glue', () => {

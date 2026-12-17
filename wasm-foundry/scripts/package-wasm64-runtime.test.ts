@@ -67,7 +67,7 @@ describe('packageWasm64Runtime', () => {
     expect(sums).toContain('lean-lsp.wasm.zst');
     expect(sums).toContain('lean-init-64.index.json');
   });
-  it('合并扩展清单：复制扩展资产、校验哈希，且不改变基础包 cacheKey', () => {
+  it('合并扩展清单：复制扩展资产、校验哈希，并纳入实际发布资产 cacheKey', () => {
     const root = mkdtempSync(join(tmpdir(), 'pkg-w64-ext-'));
     dirs.push(root);
 
@@ -124,7 +124,8 @@ describe('packageWasm64Runtime', () => {
       extensionsDir: extDir,
     });
 
-    expect(withExtensions.cacheKey).toBe(plain.cacheKey);
+    expect(withExtensions.cacheKey).not.toBe(plain.cacheKey);
+    expect(withExtensions.cacheKey).toMatch(/^w64-[0-9a-f]{8}$/);
     expect(withExtensions.extensions?.[0]?.id).toBe('mathlib');
     expect(readFileSync(join(outDir, 'lean-mathlib-64.index.json'), 'utf8')).toContain('Mathlib');
     const sums = readFileSync(join(outDir, 'SHA256SUMS'), 'utf8');

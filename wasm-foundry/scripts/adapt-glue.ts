@@ -40,19 +40,26 @@ if(fd===0&&Module["lspStdin"]){
  // 诊断输出来自 dedicated 线程，_fd_write 会 proxy 回主线程；主线程若直接 Atomics.wait，
  // 代理永远没机会执行，表现为「帧都读了但一条 publishDiagnostics 都没有」。
  // 1ms 短等避免卡住 MEMFS 的大量同步代理 syscall（20ms 会把 import Init 拖过超时）。
- while(Atomics.load(c,0)===Atomics.load(c,1)&&!Atomics.load(c,2)){
+ while(true){
+  var w=Atomics.load(c,0),r=Atomics.load(c,1);
+  if(w!==r||Atomics.load(c,2))break;
   if(!ENVIRONMENT_IS_PTHREAD&&typeof __emscripten_check_mailbox==='function'){
    try{__emscripten_check_mailbox()}catch(e){console.error('[lsp] mailbox error:',e);throw e}
-   if(Atomics.load(c,0)!==Atomics.load(c,1)||Atomics.load(c,2))break;
-   Atomics.wait(c,0,Atomics.load(c,0),1);
+   w=Atomics.load(c,0);r=Atomics.load(c,1);
+   if(w!==r||Atomics.load(c,2))break;
+   Atomics.wait(c,0,w,1);
    try{__emscripten_check_mailbox()}catch(e){console.error('[lsp] mailbox error:',e);throw e}
   }else{
-   Atomics.wait(c,0,Atomics.load(c,0),100);
+   Atomics.wait(c,0,w,100);
   }
  }
  growMemViews();var total=0,stop=false;
  for(var k=0;k<iovcnt&&!stop;k++){growMemViews();var ptr=Number(HEAPU64[iov/8]),len=Number(HEAPU64[(iov+8)/8]);iov+=16;
-  for(var j=0;j<len;j++){var r=Atomics.load(c,1)>>>0,w=Atomics.load(c,0)>>>0;if(r===w){stop=true;break;}HEAPU8[ptr+j]=input[r%d.capacity];Atomics.store(c,1,(r+1)%range);total++;}
+  while(len>0){var r=Atomics.load(c,1)>>>0,w=Atomics.load(c,0)>>>0;if(r===w){stop=true;break;}
+   var avail=w>=r?w-r:range-r+w,slot=r%d.capacity,chunk=Math.min(len,avail,d.capacity-slot);
+   HEAPU8.set(input.subarray(slot,slot+chunk),ptr);ptr+=chunk;len-=chunk;total+=chunk;
+   Atomics.store(c,1,(r+chunk)%range);
+  }
  }
  growMemViews();HEAPU64[pnum/8]=BigInt(total);Atomics.notify(c,1);return 0;
 }`;

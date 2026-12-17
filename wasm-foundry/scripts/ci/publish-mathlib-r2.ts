@@ -62,6 +62,54 @@ export type CommandExecutor = (
 
 export type AwsExecutor = (args: readonly string[]) => string;
 
+export interface RetryOptions {
+  readonly attempts?: number;
+  readonly baseDelayMs?: number;
+  readonly maxDelayMs?: number;
+  readonly sleep?: (ms: number) => void;
+  readonly shouldRetry?: (error: unknown) => boolean;
+}
+
+const DEFAULT_NON_RETRYABLE =
+  /(^|\D)(400|401|403)(\D|$)|Forbidden|AccessDenied|InvalidAccessKeyId|SignatureDoesNotMatch/i;
+
+const defaultShouldRetry = (error: unknown): boolean => {
+  const message = error instanceof Error ? error.message : String(error);
+  return !DEFAULT_NON_RETRYABLE.test(message);
+};
+
+const defaultSleep = (ms: number): void => {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+};
+
+/** 指数退避重试（同步执行器版本），失败次数耗尽后抛出最后一次错误。 */
+export const withExponentialBackoff = <T>(
+  label: string,
+  fn: () => T,
+  options: RetryOptions = {},
+  log: (line: string) => void = (line) => console.log(line),
+): T => {
+  const attempts = options.attempts ?? 5;
+  const baseDelayMs = options.baseDelayMs ?? 500;
+  const maxDelayMs = options.maxDelayMs ?? 8000;
+  const sleep = options.sleep ?? defaultSleep;
+  const shouldRetry = options.shouldRetry ?? defaultShouldRetry;
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      return fn();
+    } catch (error) {
+      lastError = error;
+      if (attempt === attempts || !shouldRetry(error)) break;
+      const delay = Math.min(maxDelayMs, baseDelayMs * 2 ** (attempt - 1));
+      const message = error instanceof Error ? error.message : String(error);
+      log(`${label} 第 ${attempt}/${attempts} 次失败：${message}，${delay}ms 后重试`);
+      sleep(delay);
+    }
+  }
+  throw lastError;
+};
+
 const sha256File = (filePath: string): { bytes: number; sha256: string } => {
   const buf = readFileSync(filePath);
   return {
@@ -182,11 +230,52 @@ export const uploadPlanToR2 = (options: {
   readonly dryRun?: boolean;
   readonly execAws?: AwsExecutor;
   readonly log?: (line: string) => void;
+  readonly retry?: RetryOptions;
 }): { readonly uploaded: number; readonly skipped: number } => {
   const execAws = options.execAws ?? defaultAwsExecutor;
   const log = options.log ?? ((line: string) => console.log(line));
+  const retry = options.retry ?? {};
   let uploaded = 0;
   let skipped = 0;
+
+  const headObject = (key: string) =>
+    withExponentialBackoff(
+      `S3 head-object ${key}`,
+      () => {
+        try {
+          const headRaw = execAws([
+            '--endpoint-url',
+            options.endpoint,
+            's3api',
+            'head-object',
+            '--bucket',
+            options.bucket,
+            '--key',
+            key,
+            '--output',
+            'json',
+          ]);
+          return JSON.parse(headRaw) as {
+            ContentLength?: number;
+            Metadata?: { sha256?: string };
+          };
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          if (/404|NoSuchKey|Not Found/i.test(message)) return null;
+          throw new Error(`${key} S3 head-object 失败: ${message}`, { cause: error });
+        }
+      },
+      retry,
+      log,
+    );
+
+  const matches = (
+    meta: { ContentLength?: number; Metadata?: { sha256?: string } } | null,
+    entry: UploadEntry,
+  ): boolean =>
+    meta !== null &&
+    Number(meta.ContentLength) === entry.bytes &&
+    meta.Metadata?.sha256 === entry.sha256;
 
   for (const entry of options.entries) {
     if (options.dryRun) {
@@ -194,35 +283,7 @@ export const uploadPlanToR2 = (options: {
       skipped += 1;
       continue;
     }
-    let alreadyPresent = false;
-    try {
-      const headRaw = execAws([
-        '--endpoint-url',
-        options.endpoint,
-        's3api',
-        'head-object',
-        '--bucket',
-        options.bucket,
-        '--key',
-        entry.key,
-        '--output',
-        'json',
-      ]);
-      const meta = JSON.parse(headRaw) as {
-        ContentLength?: number;
-        Metadata?: { sha256?: string };
-      };
-      if (Number(meta.ContentLength) === entry.bytes && meta.Metadata?.sha256 === entry.sha256) {
-        alreadyPresent = true;
-      }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (/404|NoSuchKey|Not Found/i.test(message)) {
-        alreadyPresent = false;
-      } else {
-        throw new Error(`${entry.key} S3 head-object 失败: ${message}`, { cause: error });
-      }
-    }
+    const alreadyPresent = matches(headObject(entry.key), entry);
 
     if (alreadyPresent) {
       log(`skip   s3://${options.bucket}/${entry.key} (${entry.bytes} bytes)`);
@@ -232,27 +293,50 @@ export const uploadPlanToR2 = (options: {
 
     const checksumSha256 = Buffer.from(entry.sha256, 'hex').toString('base64');
     log(`upload s3://${options.bucket}/${entry.key} (${entry.bytes} bytes)`);
-    execAws([
-      '--endpoint-url',
-      options.endpoint,
-      's3api',
-      'put-object',
-      '--bucket',
-      options.bucket,
-      '--key',
-      entry.key,
-      '--body',
-      entry.filePath,
-      '--content-type',
-      entry.contentType,
-      '--cache-control',
-      'public,max-age=31536000,immutable',
-      '--checksum-sha256',
-      checksumSha256,
-      '--metadata',
-      `sha256=${entry.sha256},bytes=${entry.bytes}`,
-    ]);
+    withExponentialBackoff(
+      `S3 put-object ${entry.key}`,
+      () => {
+        execAws([
+          '--endpoint-url',
+          options.endpoint,
+          's3api',
+          'put-object',
+          '--bucket',
+          options.bucket,
+          '--key',
+          entry.key,
+          '--body',
+          entry.filePath,
+          '--content-type',
+          entry.contentType,
+          '--cache-control',
+          'public,max-age=31536000,immutable',
+          '--checksum-sha256',
+          checksumSha256,
+          '--metadata',
+          `sha256=${entry.sha256},bytes=${entry.bytes}`,
+        ]);
+      },
+      retry,
+      log,
+    );
     uploaded += 1;
+
+    withExponentialBackoff(
+      `S3 verify ${entry.key}`,
+      () => {
+        const after = headObject(entry.key);
+        if (!matches(after, entry)) {
+          throw new Error(
+            `${entry.key} 上传后远程校验失败：${JSON.stringify({ bytes: entry.bytes, sha256: entry.sha256, remote: after })}`,
+          );
+        }
+        return after;
+      },
+      retry,
+      log,
+    );
+    log(`verify s3://${options.bucket}/${entry.key} (${entry.bytes} bytes, sha256 ok)`);
   }
 
   return { uploaded, skipped };
@@ -288,9 +372,11 @@ export const uploadPlanToModelScope = (options: {
   readonly dryRun?: boolean;
   readonly execCmd?: CommandExecutor;
   readonly log?: (line: string) => void;
+  readonly retry?: RetryOptions;
 }): { readonly copied: number; readonly pushed: boolean } => {
   const execCmd = options.execCmd ?? defaultCmdExecutor;
   const log = options.log ?? ((line: string) => console.log(line));
+  const retry = options.retry ?? {};
   const seenNames = new Set<string>();
   for (const entry of options.entries) {
     if (seenNames.has(entry.name)) {
@@ -323,20 +409,26 @@ export const uploadPlanToModelScope = (options: {
     '!f() { test "$1" = get && printf "username=%s\\npassword=%s\\n" "oauth2" "$MODELSCOPE_TOKEN"; }; f';
 
   rmSync(options.workDir, { recursive: true, force: true });
-  execCmd(
-    'git',
-    [
-      '-c',
-      'credential.helper=',
-      '-c',
-      `credential.helper=${helper}`,
-      'clone',
-      '--depth',
-      '1',
-      repoUrl,
-      options.workDir,
-    ],
-    { env },
+  withExponentialBackoff(
+    'modelscope clone',
+    () =>
+      execCmd(
+        'git',
+        [
+          '-c',
+          'credential.helper=',
+          '-c',
+          `credential.helper=${helper}`,
+          'clone',
+          '--depth',
+          '1',
+          repoUrl,
+          options.workDir,
+        ],
+        { env },
+      ),
+    retry,
+    log,
   );
   execCmd('git', ['config', 'user.name', 'github-actions[bot]'], { cwd: options.workDir, env });
   execCmd(
@@ -349,7 +441,12 @@ export const uploadPlanToModelScope = (options: {
   );
   execCmd('git', ['config', 'credential.helper', ''], { cwd: options.workDir, env });
   execCmd('git', ['config', '--add', 'credential.helper', helper], { cwd: options.workDir, env });
-  execCmd('git', ['lfs', 'install', '--local'], { cwd: options.workDir, env });
+  withExponentialBackoff(
+    'modelscope git-lfs install',
+    () => execCmd('git', ['lfs', 'install', '--local'], { cwd: options.workDir, env }),
+    retry,
+    log,
+  );
 
   const attrPath = path.join(options.workDir, '.gitattributes');
   let attrs = existsSync(attrPath) ? readFileSync(attrPath, 'utf8') : '';
@@ -377,23 +474,69 @@ export const uploadPlanToModelScope = (options: {
     copyFileSync(entry.filePath, target);
   }
 
-  execCmd('git', ['add', '-A'], { cwd: options.workDir, env });
+  withExponentialBackoff(
+    'modelscope git add',
+    () => execCmd('git', ['add', '-A'], { cwd: options.workDir, env }),
+    retry,
+    log,
+  );
   const status = execCmd('git', ['status', '--porcelain'], { cwd: options.workDir, env });
   if (!status.trim()) {
     log(`modelscope: ${options.prefix} (${options.extensionId}) 已最新，无需提交`);
     return { copied: options.entries.length, pushed: false };
   }
 
-  execCmd(
-    'git',
-    [
-      'commit',
-      '-m',
-      `assets: ${options.prefix} ${options.extensionId} (${options.entries.length} files)`,
-    ],
-    { cwd: options.workDir, env },
+  withExponentialBackoff(
+    'modelscope git commit',
+    () =>
+      execCmd(
+        'git',
+        [
+          'commit',
+          '-m',
+          `assets: ${options.prefix} ${options.extensionId} (${options.entries.length} files)`,
+        ],
+        { cwd: options.workDir, env },
+      ),
+    retry,
+    log,
   );
-  execCmd('git', ['push', 'origin', 'master'], { cwd: options.workDir, env });
+  withExponentialBackoff(
+    'modelscope git push',
+    () => execCmd('git', ['push', 'origin', 'master'], { cwd: options.workDir, env }),
+    retry,
+    log,
+  );
+
+  const localHead = execCmd('git', ['rev-parse', 'HEAD'], { cwd: options.workDir, env }).trim();
+  withExponentialBackoff(
+    'modelscope remote verify',
+    () => {
+      const remote = execCmd('git', ['ls-remote', 'origin', 'refs/heads/master'], {
+        cwd: options.workDir,
+        env,
+      });
+      const remoteHead = remote.trim().split(/\s+/)[0] ?? '';
+      if (remoteHead !== localHead) {
+        throw new Error(`远程 master HEAD ${remoteHead || '(空)'} != 本地 ${localHead}`);
+      }
+      return remoteHead;
+    },
+    retry,
+    log,
+  );
+  for (const entry of options.entries) {
+    const pointer = execCmd('git', ['show', `HEAD:${options.prefix}/${entry.name}`], {
+      cwd: options.workDir,
+      env,
+    });
+    if (
+      pointer.startsWith('version https://git-lfs.github.com/spec/v1') &&
+      !pointer.includes(`oid sha256:${entry.sha256}`)
+    ) {
+      throw new Error(`${entry.name} LFS pointer sha256 与清单不一致`);
+    }
+  }
   log(
     `modelscope: uploaded ${options.repo}/${options.prefix} (${options.extensionId}, ${options.entries.length} files)`,
   );

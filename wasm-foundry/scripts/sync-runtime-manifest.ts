@@ -14,6 +14,7 @@ import {
   runCli,
   type FlagSpec,
 } from './lib/cli.ts';
+import { computeRuntimeCacheKey } from './lib/cache-key.ts';
 import { isMainModule } from './lib/entry.ts';
 import { requireFile } from './lib/fs-guards.ts';
 
@@ -183,6 +184,8 @@ export const mergeRuntimeManifest = (
   } else {
     delete merged.extensions;
   }
+  const cacheKey = computeRuntimeCacheKey(sourceArch, filteredAssets, mergedExtensions);
+  merged.cacheKey = cacheKey;
 
   const serialized = `${JSON.stringify(merged, null, 2)}\n`;
   const previousSerialized = target === undefined ? null : `${JSON.stringify(target, null, 2)}\n`;
@@ -194,7 +197,7 @@ export const mergeRuntimeManifest = (
     changed,
     arch: sourceArch,
     oldCacheKey: target?.cacheKey ?? null,
-    newCacheKey: source.cacheKey,
+    newCacheKey: cacheKey,
     assetCount: filteredAssets.length,
     updatedExtensions,
     preservedExtensions,

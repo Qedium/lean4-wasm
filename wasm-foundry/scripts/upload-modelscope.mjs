@@ -116,6 +116,30 @@ const fail = (message) => {
   process.exit(1);
 };
 
+const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+const retryDelayMs = (attempt, baseMs = 1000, maxMs = 30000) =>
+  Math.min(maxMs, baseMs * 2 ** (attempt - 1));
+
+/** 同步命令的指数退避重试；用于 git 上传链路。 */
+const withRetry = (label, fn, { attempts = 5, baseMs = 1000, maxMs = 30000 } = {}) => {
+  let lastError;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      return fn();
+    } catch (error) {
+      lastError = error;
+      if (attempt === attempts) break;
+      const delay = retryDelayMs(attempt, baseMs, maxMs);
+      console.warn(
+        `modelscope: ${label} 第 ${attempt}/${attempts} 次失败：${error instanceof Error ? error.message : String(error)}，${delay}ms 后重试`,
+      );
+      sleepSync(delay);
+    }
+  }
+  throw lastError;
+};
+
 // Windows 上 git 对象文件是只读的，rmSync 会报 EPERM；先清掉只读位再删。
 const removeTree = (dir) => {
   try {
@@ -224,6 +248,13 @@ const verifyRemoteAsset = async (asset) => {
         `${asset.name} 远端 ${body.byteLength} 字节，清单要求 ${asset.bytes}`,
       );
     }
+    const digest = createHash('sha256').update(new Uint8Array(body)).digest('hex');
+    if (digest !== asset.sha256) {
+      throw taggedError(
+        NOT_READY,
+        `${asset.name} 远端 SHA-256 ${digest} 与清单 ${asset.sha256} 不一致`,
+      );
+    }
   }
 
   if (!response.headers.get('access-control-allow-origin')) {
@@ -276,10 +307,11 @@ const verifyRemote = async () => {
           corsStreak = 0;
         }
         if (attempt < VERIFY_ATTEMPTS) {
+          const delay = retryDelayMs(attempt, 1000, 30000);
           console.log(
-            `modelscope: ${asset.name} 尚未就绪（${attempt}/${VERIFY_ATTEMPTS}）：${error.message}，5 秒后重试`,
+            `modelscope: ${asset.name} 尚未就绪（${attempt}/${VERIFY_ATTEMPTS}）：${error.message}，${delay}ms 后重试`,
           );
-          await new Promise((resolve) => setTimeout(resolve, 5000));
+          await new Promise((resolve) => setTimeout(resolve, delay));
         }
       }
     }
@@ -416,25 +448,7 @@ const upload = async () => {
   const work = mkdtempSync(join(tmpdir(), 'modelscope-upload-'));
   try {
     console.log(`modelscope: 检查远端 ${repoPrefix}/${repo} 分支状态`);
-    const remoteHeads = execFileSync(
-      'git',
-      [
-        '-c',
-        'credential.helper=',
-        '-c',
-        `credential.helper=${credentialHelper}`,
-        'ls-remote',
-        '--heads',
-        repoUrl,
-      ],
-      {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-        env: gitEnv,
-      },
-    ).trim();
-    if (remoteHeads) {
-      console.log(`modelscope: 克隆 ${repoPrefix}/${repo} 到临时目录`);
+    const remoteHeads = withRetry('ls-remote', () =>
       execFileSync(
         'git',
         [
@@ -442,17 +456,39 @@ const upload = async () => {
           'credential.helper=',
           '-c',
           `credential.helper=${credentialHelper}`,
-          'clone',
-          '--depth',
-          '1',
+          'ls-remote',
+          '--heads',
           repoUrl,
-          work,
         ],
         {
-          stdio: 'pipe',
-          // 仓库里的 LFS 文件不会被改写，跳过 smudge 以免每次上传都重新下载 100MB。
-          env: { ...gitEnv, GIT_LFS_SKIP_SMUDGE: '1' },
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+          env: gitEnv,
         },
+      ).trim(),
+    );
+    if (remoteHeads) {
+      console.log(`modelscope: 克隆 ${repoPrefix}/${repo} 到临时目录`);
+      withRetry('clone', () =>
+        execFileSync(
+          'git',
+          [
+            '-c',
+            'credential.helper=',
+            '-c',
+            `credential.helper=${credentialHelper}`,
+            'clone',
+            '--depth',
+            '1',
+            repoUrl,
+            work,
+          ],
+          {
+            stdio: 'pipe',
+            // 仓库里的 LFS 文件不会被改写，跳过 smudge 以免每次上传都重新下载 100MB。
+            env: { ...gitEnv, GIT_LFS_SKIP_SMUDGE: '1' },
+          },
+        ),
       );
     } else {
       console.log(`modelscope: 远端仓库为空，初始化 master 分支`);
@@ -467,7 +503,9 @@ const upload = async () => {
     }
     // push 与 git-lfs 子进程共用仓库内的 helper 配置；helper 只读环境变量，不含密钥。
     configureCredentials(work);
-    execFileSync('git', ['lfs', 'install', '--local'], { cwd: work, stdio: 'pipe' });
+    withRetry('lfs install', () =>
+      execFileSync('git', ['lfs', 'install', '--local'], { cwd: work, stdio: 'pipe' }),
+    );
 
     if (prune) {
       let removed = 0;
@@ -508,7 +546,9 @@ const upload = async () => {
       copyFileSync(localFileOf(asset), join(target, asset.name));
     }
 
-    execFileSync('git', ['add', '-A'], { cwd: work, stdio: 'pipe', env: gitEnv });
+    withRetry('git add', () =>
+      execFileSync('git', ['add', '-A'], { cwd: work, stdio: 'pipe', env: gitEnv }),
+    );
     const status = execFileSync('git', ['status', '--porcelain'], {
       cwd: work,
       encoding: 'utf8',
@@ -518,20 +558,62 @@ const upload = async () => {
       console.log('modelscope: 没有新变更需要提交');
       return;
     }
-    execFileSync(
-      'git',
-      ['commit', '-m', `assets: ${rootDir}${metadata ? ' + dataset card' : ''}`],
-      {
-        cwd: work,
-        stdio: 'pipe',
-        env: gitEnv,
-      },
+    withRetry('git commit', () =>
+      execFileSync(
+        'git',
+        ['commit', '-m', `assets: ${rootDir}${metadata ? ' + dataset card' : ''}`],
+        {
+          cwd: work,
+          stdio: 'pipe',
+          env: gitEnv,
+        },
+      ),
     );
-    execFileSync('git', ['push', 'origin', 'master'], {
+    withRetry('git push', () =>
+      execFileSync('git', ['push', 'origin', 'master'], {
+        cwd: work,
+        stdio: 'inherit',
+        env: gitEnv,
+      }),
+    );
+    const localHead = execFileSync('git', ['rev-parse', 'HEAD'], {
       cwd: work,
-      stdio: 'inherit',
+      encoding: 'utf8',
       env: gitEnv,
+    }).trim();
+    withRetry('remote HEAD verify', () => {
+      const remote = execFileSync(
+        'git',
+        [
+          '-c',
+          'credential.helper=',
+          '-c',
+          `credential.helper=${credentialHelper}`,
+          'ls-remote',
+          'origin',
+          'refs/heads/master',
+        ],
+        { cwd: work, encoding: 'utf8', env: gitEnv },
+      ).trim();
+      const remoteHead = remote.split(/\s+/)[0] ?? '';
+      if (remoteHead !== localHead) {
+        throw new Error(`远程 master HEAD ${remoteHead || '(空)'} != 本地 ${localHead}`);
+      }
+      return remoteHead;
     });
+    for (const asset of selectedAssets) {
+      const pointer = execFileSync('git', ['show', `HEAD:${rootDir}/${asset.name}`], {
+        cwd: work,
+        encoding: 'utf8',
+        env: gitEnv,
+      });
+      if (
+        pointer.startsWith('version https://git-lfs.github.com/spec/v1') &&
+        !pointer.includes(`oid sha256:${asset.sha256}`)
+      ) {
+        throw new Error(`${asset.name} LFS pointer sha256 与清单不一致`);
+      }
+    }
   } finally {
     if (keep) {
       console.log(`modelscope: 临时目录保留在 ${work}`);
@@ -552,17 +634,7 @@ const main = async () => {
     return;
   }
   if (!verifyOnly) await upload();
-  try {
-    await verifyRemote();
-  } catch (error) {
-    // 上传已经成功，镜像校验失败不该阻塞 R2 主源与可选归档 GitHub Release 的发布；
-    // --verify-only 仍然保持严格模式，用来单独检查镜像健康度。
-    if (verifyOnly) throw error;
-    console.warn(`modelscope: 远端校验未通过，但资产已 push：${error.message}`);
-    console.warn(
-      'modelscope: 可用 --verify-only 单独复查；不影响 R2 主源与可选归档 GitHub Release',
-    );
-  }
+  await verifyRemote();
   console.log(
     'modelscope: 完成；把 config/lean4-runtime.json 的 mirror.baseUrl 指向上面的目录即可',
   );

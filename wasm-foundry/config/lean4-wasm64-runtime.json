@@ -3,7 +3,7 @@
   "experimental": true,
   "arch": "wasm64",
   "leanVersion": "4.36.0",
-  "cacheKey": "w64-9a4c8e2e",
+  "cacheKey": "w64-daa8b4b1",
   "runtime": "Lean 4.36.0 Init (wasm64 experimental)",
   "bucket": "lean4-ide-releases",
   "primary": {

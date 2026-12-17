@@ -1,6 +1,9 @@
 {
+  "schemaVersion": 1,
+  "arch": "wasm32",
+  "leanVersion": "4.36.0",
   "revision": "14ea5ecbc514b0c87338aebf8f2b567020be5750",
-  "cacheKey": "zd4dca292",
+  "cacheKey": "z95e59062",
   "runtime": "Lean 4.36.0 Init",
   "bucket": "lean4-ide-releases",
   "primary": {

@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { computeRuntimeCacheKey } from './lib/cache-key.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const manifestPath = path.join(root, 'config/lean4-runtime.json');
@@ -33,8 +34,11 @@ for (let index = 0; index < argv.length; index += 1) {
 }
 const dirOf = (name) => args.get(name) ?? process.env[`LEAN_${name.toUpperCase()}_DIR`] ?? '';
 
-const version = /(\d+\.\d+\.\d+)/.exec(manifest.mirror?.prefix ?? manifest.runtime ?? '')?.[1];
-if (!version) throw new Error('无法从 mirror.prefix / runtime 推导 Lean 版本');
+const version =
+  (typeof manifest.leanVersion === 'string' && manifest.leanVersion.trim() !== ''
+    ? manifest.leanVersion
+    : undefined) ?? /(\d+\.\d+\.\d+)/.exec(manifest.mirror?.prefix ?? manifest.runtime ?? '')?.[1];
+if (!version) throw new Error('无法从 leanVersion / mirror.prefix / runtime 推导 Lean 版本');
 const keyPrefix = `wasm-lean4/${version}/extensions`;
 const sha256 = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
 
@@ -73,6 +77,8 @@ manifest.extensions = [
     dir: dirOf('batteries'),
   }),
 ];
+
+manifest.cacheKey = computeRuntimeCacheKey('wasm32', manifest.assets, manifest.extensions);
 
 writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 for (const extension of manifest.extensions) {

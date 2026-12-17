@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { computeRuntimeCacheKey } from './lib/cache-key.ts';
 import {
   mergeRuntimeManifest,
   syncRuntimeManifestFile,
@@ -59,7 +60,13 @@ describe('sync-runtime-manifest', () => {
     const result = mergeRuntimeManifest(source, target);
     expect(result.changed).toBe(true);
     expect(result.oldCacheKey).toBe('w64-old00000');
-    expect(result.newCacheKey).toBe('w64-new00001');
+    const expectedCacheKey = computeRuntimeCacheKey(
+      'wasm64',
+      result.manifest.assets,
+      result.manifest.extensions,
+    );
+    expect(result.newCacheKey).toBe(expectedCacheKey);
+    expect(result.newCacheKey).not.toBe('w64-new00001');
     expect(result.updatedExtensions).toEqual(['std']);
     expect(result.preservedExtensions).toEqual(['mathlib-full']);
     expect(result.addedExtensions).toEqual([]);
@@ -72,6 +79,7 @@ describe('sync-runtime-manifest', () => {
     // 再次合并应完全幂等
     const second = mergeRuntimeManifest(source, result.manifest);
     expect(second.changed).toBe(false);
+    expect(second.newCacheKey).toBe(result.newCacheKey);
   });
 
   it('支持排除仓库本地资产与显式移除旧扩展', () => {
@@ -107,6 +115,11 @@ describe('sync-runtime-manifest', () => {
     expect(result.manifest.extensions?.map((e) => e.id)).toEqual(['std', 'batteries']);
     expect(result.droppedExtensions).toEqual(['legacy']);
     expect(result.addedExtensions).toEqual(['batteries']);
+    // 裁剪本地资产后必须按实际发布资产重算 cacheKey，避免跨仓缓存键碰撞。
+    expect(result.newCacheKey).toBe(
+      computeRuntimeCacheKey('wasm32', result.manifest.assets, result.manifest.extensions),
+    );
+    expect(result.newCacheKey).not.toBe('z-new');
   });
 
   it('拒绝跨架构合并（wasm32 vs wasm64）', () => {
@@ -140,7 +153,8 @@ describe('sync-runtime-manifest', () => {
       const applied = syncRuntimeManifestFile({ sourcePath, targetPath });
       expect(applied.changed).toBe(true);
       const written = JSON.parse(readFileSync(targetPath, 'utf8')) as RuntimeManifest;
-      expect(written.cacheKey).toBe('w64-next');
+      expect(written.cacheKey).toBe(applied.newCacheKey);
+      expect(written.cacheKey).not.toBe('w64-next');
       expect(written.extensions?.map((e) => e.id)).toEqual(['std', 'mathlib-full']);
 
       const noop = syncRuntimeManifestFile({ sourcePath, targetPath });

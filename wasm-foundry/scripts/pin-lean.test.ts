@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { CliError } from './lib/cli.ts';
-import { LEAN_PIN, cropEventLoopPatch, pinLean, resolveLeanPin } from './pin-lean.ts';
+import { LEAN_PIN, cropEventLoopPatch, leanTag, pinLean, resolveLeanPin } from './pin-lean.ts';
 
 const PATCH = [
   'diff --git a/src/runtime/uv/event_loop.cpp b/src/runtime/uv/event_loop.cpp',
@@ -61,6 +61,11 @@ describe('cropEventLoopPatch', () => {
 describe('resolveLeanPin', () => {
   it('没有 LEAN_PIN_* 时使用默认 pin', () => {
     expect(resolveLeanPin({})).toEqual(LEAN_PIN);
+  });
+
+  it('leanTag 从单一版本号推导官方 tag，且兼容自带 v 前缀', () => {
+    expect(leanTag(LEAN_PIN)).toBe('v4.36.0');
+    expect(leanTag({ ...LEAN_PIN, version: 'v9.9.9' })).toBe('v9.9.9');
   });
 
   it('四个环境变量齐全时整体覆盖', () => {
