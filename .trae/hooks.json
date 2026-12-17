@@ -1,6 +1,17 @@
 {
   "version": 1,
   "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node wasm-foundry/scripts/ci/trae-hook-guard.mjs --event SessionStart",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": ".*",
