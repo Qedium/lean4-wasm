@@ -1,10 +1,10 @@
 name: Auto-Merge Eligible Agent PRs
 
 # Fail-closed caller for Qedium/.github reusable auto-merge workflow.
-# Uses pull_request_target safely: the called workflow never checks out PR code,
-# and only evaluates whitelisted same-repo branches + labels.
+# Uses pull_request (never pull_request_target) with a same-repo guard; the
+# called workflow never checks out PR code and only evaluates branch + labels.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, ready_for_review, edited, labeled, unlabeled, synchronize]
 
 permissions:
