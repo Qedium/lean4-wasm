@@ -7,6 +7,13 @@
  */
 import { isRetryableCrossDiffFailure } from './lib/cross-diff-retry.ts';
 import { FrameDecoder, RING_CONTROL_BYTES, RingWriter, encodeFrame } from './lib/frames.ts';
+import {
+  DEFAULT_GOOD_BODY,
+  FALLBACK_TZIF,
+  RING_BYTES,
+  type Diagnostic,
+  type LspMessage,
+} from './lib/wasm64-lsp-protocol.ts';
 
 // compile 模式在页面主线程跑 wasm；V8 默认只保留 10 帧，看不到爆栈的完整调用环。
 Error.stackTraceLimit = 200;
@@ -35,7 +42,7 @@ interface EnvironmentReport {
 
 interface CrossDiffBrowserOutcome {
   readonly id: string;
-  readonly diagnostics: readonly LspDiagnostic[];
+  readonly diagnostics: readonly Diagnostic[];
   readonly elapsedMs: number;
   readonly peakMemoryBytes?: number;
   readonly workerError?: string;
@@ -118,17 +125,8 @@ const finish = (value: ProbeReport): void => {
   window.__probeResult = value;
 };
 
-const DEFAULT_GOOD_BODY = 'example : 1 + 1 = 2 := rfl\n';
 const DEFAULT_BAD_BODY = 'example : 1 + 1 = 3 := rfl\n';
-const RING_BYTES = 8 * 1024 * 1024 + 8192;
 const FETCH_CONCURRENCY = 16;
-
-const FALLBACK_TZIF = Uint8Array.from([
-  84, 90, 105, 102, 50, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 85, 84, 67, 0, 84, 90, 105,
-  102, 50, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-  0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 85, 84, 67, 0, 10, 85, 84, 67, 48, 10,
-]);
 
 interface QueryConfig {
   readonly mode: string;
@@ -232,18 +230,6 @@ const mountOleans = async (lean: LeanInstance, config: QueryConfig): Promise<str
   return files;
 };
 
-interface LspDiagnostic {
-  readonly range?: { readonly start?: { readonly line?: number; readonly character?: number } };
-  readonly severity?: number;
-  readonly message?: string;
-}
-
-interface LspMessage {
-  readonly id?: number | string;
-  readonly method?: string;
-  readonly params?: Record<string, unknown>;
-}
-
 const initializeParams = {
   processId: null,
   rootUri: 'file:///workspace',
@@ -263,7 +249,7 @@ const runLspDoc = async (
   config: QueryConfig,
   nudgeLine: number,
   preloaded?: PreloadedBundle,
-): Promise<{ diagnostics: LspDiagnostic[]; elapsedMs: number; peakMemoryBytes: number }> => {
+): Promise<{ diagnostics: Diagnostic[]; elapsedMs: number; peakMemoryBytes: number }> => {
   const startedAt = performance.now();
   const uri = `file:///workspace/${name}`;
   const ringBuffer = new SharedArrayBuffer(RING_CONTROL_BYTES + RING_BYTES);
@@ -417,7 +403,7 @@ const runLspDoc = async (
       }),
     );
 
-    const collected: LspDiagnostic[][] = [];
+    const collected: Diagnostic[][] = [];
     const nudgeTimer = setTimeout(() => {
       writer.write(
         encodeFrame({
@@ -452,7 +438,7 @@ const runLspDoc = async (
             peakMemoryBytes,
           };
         }
-        const diagnostics = (msg.params?.diagnostics ?? []) as LspDiagnostic[];
+        const diagnostics = (msg.params?.diagnostics ?? []) as Diagnostic[];
         collected.push(diagnostics);
         if (waitUntilFinal) {
           // 期望完整求值时仅遇到 error/warning 才提前结束；info（#eval 输出）需等到 ileanInfoFinal 收齐。

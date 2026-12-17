@@ -23,25 +23,20 @@ import {
 import { isMainModule } from './lib/entry.ts';
 import { FrameDecoder, RingWriter, encodeFrame } from './lib/frames.ts';
 import { requireDir, requireFile } from './lib/fs-guards.ts';
+import {
+  DEFAULT_GOOD_BODY,
+  FALLBACK_TZIF,
+  RING_BYTES,
+  type Diagnostic,
+  type LspMessage,
+} from './lib/wasm64-lsp-protocol.ts';
 
-// watchdogMain 解析 /etc/localtime，合成数据会被 forceExit，直接用宿主时区文件。
-// 没有 tzdata（比如本地 Windows）时退回 SDK 内置的 123 字节 UTC TZif。
-const FALLBACK_TZIF = Uint8Array.from([
-  84, 90, 105, 102, 50, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 85, 84, 67, 0, 84, 90, 105,
-  102, 50, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-  0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 85, 84, 67, 0, 10, 85, 84, 67, 48, 10,
-]);
-
-// 与 SDK 的 LeanStdin 一致：16 字节控制区 + 环形负载。
-const RING_BYTES = 8 * 1024 * 1024 + 8192;
+export type { Diagnostic, LspMessage } from './lib/wasm64-lsp-protocol.ts';
 
 export interface DocumentSet {
   readonly documents: Record<string, string>;
   readonly exampleLine: number;
 }
-
-const DEFAULT_GOOD_BODY = 'example : 1 + 1 = 2 := rfl\n';
 
 /** import 行占掉第 0 行，示例在第 1 行；nudge 的 hover 位置要落在示例上。 */
 export const buildDocuments = (moduleName?: string, goodBody?: string): DocumentSet => {
@@ -56,23 +51,6 @@ export const buildDocuments = (moduleName?: string, goodBody?: string): Document
     exampleLine: moduleName ? 1 : 0,
   };
 };
-
-export interface Diagnostic {
-  readonly range?: { readonly start?: { readonly line?: number; readonly character?: number } };
-  readonly severity?: number;
-  readonly message?: string;
-}
-
-export interface LspMessage {
-  readonly jsonrpc?: string;
-  readonly id?: number | string;
-  readonly method?: string;
-  readonly params?: Record<string, unknown>;
-  readonly result?: {
-    readonly capabilities?: unknown;
-    readonly serverInfo?: { readonly name?: string };
-  };
-}
 
 export const describeDiagnostic = (diagnostic: Diagnostic): string => {
   const range = diagnostic.range?.start ?? {};
@@ -262,7 +240,8 @@ export const createSession = ({
   });
   worker.on('error', (error) => {
     stopIdle();
-    console.error(`[worker] ${error.stack ?? error}`);
+    const detail = error instanceof Error ? (error.stack ?? error.message) : String(error);
+    console.error(`[worker] ${detail}`);
     failWaiters(error instanceof Error ? error : new Error(String(error)));
   });
   worker.on('exit', (code) => {
