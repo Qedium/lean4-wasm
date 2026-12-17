@@ -7,7 +7,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node wasm-foundry/scripts/ci/trae-hook-guard.mjs --event PreToolUse"
+            "command": "node wasm-foundry/scripts/ci/trae-hook-guard.mjs --event PreToolUse",
+            "timeout": 10
           }
         ]
       }
@@ -18,7 +19,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node wasm-foundry/scripts/ci/trae-hook-guard.mjs --event Stop"
+            "command": "node wasm-foundry/scripts/ci/trae-hook-guard.mjs --event Stop",
+            "timeout": 120
           }
         ]
       }
