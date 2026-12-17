@@ -4,8 +4,18 @@ run-name: Security CodeQL · ${{ github.ref_name }}
 on:
   push:
     branches: [main]
+    paths:
+      - 'wasm-foundry/**/*.{ts,js,mjs,cjs}'
+      - 'wasm-foundry/package.json'
+      - 'wasm-foundry/pnpm-lock.yaml'
+      - '.github/workflows/codeql.yml'
   pull_request:
     branches: [main]
+    paths:
+      - 'wasm-foundry/**/*.{ts,js,mjs,cjs}'
+      - 'wasm-foundry/package.json'
+      - 'wasm-foundry/pnpm-lock.yaml'
+      - '.github/workflows/codeql.yml'
   schedule:
     - cron: '17 3 * * 1'
   workflow_dispatch:
