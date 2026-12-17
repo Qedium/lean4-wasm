@@ -27,6 +27,10 @@ export const LEAN_PIN: LeanPin = {
   bootstrapSha256: '2b7ab1ed8b92d2e6abfaf41344823b510064dbc9c0260cac73eb496ab2dea6eb',
 };
 
+/** 官方 Lean 的 Git tag（例如 `v4.36.0`）；允许 `LEAN_PIN_VERSION` 已自带 `v` 前缀。 */
+export const leanTag = (pin: LeanPin = LEAN_PIN): string =>
+  pin.version.startsWith('v') ? pin.version : `v${pin.version}`;
+
 /**
  * 解析实际使用的 pin：默认取 `LEAN_PIN`，允许用 `LEAN_PIN_*` 环境变量整体覆盖。
  *

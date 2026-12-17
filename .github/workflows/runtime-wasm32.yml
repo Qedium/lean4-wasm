@@ -53,21 +53,53 @@ concurrency:
 env:
   WASM_LLVM_REV: 14ea5ecbc514b0c87338aebf8f2b567020be5750
   EMSDK_VERSION: 6.0.0
-  LEAN_VERSION: 4.36.0
-  LEAN_TAG: v4.36.0
-  LEAN_COMMIT: 611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9
-  BATTERIES_TAG: v4.36.0
   BATTERIES_COMMIT: b4b25a3886a16daacaf6615c2eea7170a6e8f458
 
 jobs:
+  pin:
+    name: 读取 Lean 版本 Pin
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.pin.outputs.version }}
+      tag: ${{ steps.pin.outputs.tag }}
+      commit: ${{ steps.pin.outputs.commit }}
+    defaults:
+      run:
+        working-directory: wasm-foundry
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+      - id: pin
+        name: '从 scripts/pin-lean.ts 读取单一真源'
+        run: |
+          node -e '
+            import("./scripts/pin-lean.ts").then((m) => {
+              const pin = m.resolveLeanPin();
+              console.log("version=" + pin.version);
+              console.log("tag=" + m.leanTag(pin));
+              console.log("commit=" + pin.commit);
+            });
+          ' >> "$GITHUB_OUTPUT"
+
   prepare:
     name: 准备 4.36 源码与 C 代码
+    needs: pin
     if: github.event_name != 'workflow_dispatch' || inputs.mode != 'publish' || inputs.source_run_id == ''
     runs-on: ubuntu-latest
     timeout-minutes: 360
     defaults:
       run:
         working-directory: wasm-foundry
+    env:
+      LEAN_VERSION: ${{ needs.pin.outputs.version }}
+      LEAN_TAG: ${{ needs.pin.outputs.tag }}
+      LEAN_COMMIT: ${{ needs.pin.outputs.commit }}
+      BATTERIES_TAG: ${{ needs.pin.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -118,13 +150,18 @@ jobs:
 
   build-core:
     name: 编译 4.36 objects、link 与 Init oleans
-    needs: prepare
+    needs: [pin, prepare]
     if: github.event_name != 'workflow_dispatch' || inputs.mode != 'publish' || inputs.source_run_id == ''
     runs-on: ubuntu-latest
     timeout-minutes: 360
     defaults:
       run:
         working-directory: wasm-foundry
+    env:
+      LEAN_VERSION: ${{ needs.pin.outputs.version }}
+      LEAN_TAG: ${{ needs.pin.outputs.tag }}
+      LEAN_COMMIT: ${{ needs.pin.outputs.commit }}
+      BATTERIES_TAG: ${{ needs.pin.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -231,13 +268,18 @@ jobs:
 
   finish:
     name: 打包 4.36 运行时与 Init 资产
-    needs: build-core
+    needs: [pin, build-core]
     if: github.event_name != 'workflow_dispatch' || inputs.mode != 'publish' || inputs.source_run_id == ''
     runs-on: ubuntu-latest
     timeout-minutes: 60
     defaults:
       run:
         working-directory: wasm-foundry
+    env:
+      LEAN_VERSION: ${{ needs.pin.outputs.version }}
+      LEAN_TAG: ${{ needs.pin.outputs.tag }}
+      LEAN_COMMIT: ${{ needs.pin.outputs.commit }}
+      BATTERIES_TAG: ${{ needs.pin.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -298,7 +340,7 @@ jobs:
 
   build-std:
     name: 编译并打包 4.36 Std 扩展
-    needs: build-core
+    needs: [pin, build-core]
     if: >-
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/runtime-v')) ||
       (github.event_name == 'workflow_dispatch' && (inputs.mode != 'publish' || inputs.source_run_id == '') && inputs.build_extensions)
@@ -307,6 +349,11 @@ jobs:
     defaults:
       run:
         working-directory: wasm-foundry
+    env:
+      LEAN_VERSION: ${{ needs.pin.outputs.version }}
+      LEAN_TAG: ${{ needs.pin.outputs.tag }}
+      LEAN_COMMIT: ${{ needs.pin.outputs.commit }}
+      BATTERIES_TAG: ${{ needs.pin.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -379,7 +426,7 @@ jobs:
 
   build-batteries:
     name: 编译并打包 4.36 Batteries 扩展
-    needs: [build-core, build-std]
+    needs: [pin, build-core, build-std]
     if: >-
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/runtime-v')) ||
       (github.event_name == 'workflow_dispatch' && (inputs.mode != 'publish' || inputs.source_run_id == '') && inputs.build_extensions)
@@ -388,6 +435,11 @@ jobs:
     defaults:
       run:
         working-directory: wasm-foundry
+    env:
+      LEAN_VERSION: ${{ needs.pin.outputs.version }}
+      LEAN_TAG: ${{ needs.pin.outputs.tag }}
+      LEAN_COMMIT: ${{ needs.pin.outputs.commit }}
+      BATTERIES_TAG: ${{ needs.pin.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -472,7 +524,7 @@ jobs:
 
   publish:
     name: 发布 4.36 运行时资产
-    needs: [finish, build-std, build-batteries]
+    needs: [pin, finish, build-std, build-batteries]
     environment: production-assets
     if: >-
       !cancelled() && (
@@ -495,6 +547,10 @@ jobs:
       id-token: write
       attestations: write
     env:
+      LEAN_VERSION: ${{ needs.pin.outputs.version }}
+      LEAN_TAG: ${{ needs.pin.outputs.tag }}
+      LEAN_COMMIT: ${{ needs.pin.outputs.commit }}
+      BATTERIES_TAG: ${{ needs.pin.outputs.tag }}
       PUBLISH_TARGET: ${{ github.event_name == 'push' && 'both' || inputs.publish }}
       PUBLISH_SCOPE: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_scope || 'all' }}
       VERIFY_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_only || 'false' }}

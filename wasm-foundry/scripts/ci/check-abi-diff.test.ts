@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { leanTag, LEAN_PIN } from '../pin-lean.ts';
 import {
   PINNED_PRIVATE_ABI_SYMBOLS,
   collectExternalSymbolRefs,
@@ -159,6 +160,7 @@ describe('check-abi-diff (Layer 4)', () => {
       '--timeout',
       '60000',
     ]);
+    expect(parsed.baseRef).toBe(leanTag(LEAN_PIN));
     expect(parsed.baseRef).toBe('v4.36.0');
     expect(parsed.strictInternal).toBe(true);
     expect(parsed.timeoutMs).toBe(60_000);

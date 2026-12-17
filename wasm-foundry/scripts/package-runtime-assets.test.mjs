@@ -45,9 +45,20 @@ describe('package-runtime-assets', () => {
     run();
 
     const manifest = JSON.parse(readFileSync(join(artifact, 'runtime-manifest.json'), 'utf8'));
+    expect(manifest.schemaVersion).toBe(1);
+    expect(manifest.arch).toBe('wasm32');
+    expect(manifest.leanVersion).toBe('9.9.9');
     expect(manifest.runtime).toBe('Lean 9.9.9 Init');
     expect(manifest.cacheKey).toMatch(/^z[0-9a-f]{8}$/);
     expect(manifest.assets).toHaveLength(6);
+
+    const assetManifest = JSON.parse(readFileSync(join(artifact, 'asset-manifest.json'), 'utf8'));
+    expect(assetManifest).toMatchObject({
+      schemaVersion: 1,
+      arch: 'wasm32',
+      leanVersion: '9.9.9',
+      cacheKey: manifest.cacheKey,
+    });
 
     const byName = (name) => manifest.assets.find((asset) => asset.name === name);
     const wasm = byName('lean.wasm.gz.bin');
@@ -88,6 +99,26 @@ describe('package-runtime-assets', () => {
     expect(idx0).toBeLessThan(idx45);
     expect(idx45).toBeLessThan(idx95);
     expect(idx95).toBeLessThan(idxRunner);
+  });
+
+  it('fails when --lean-version is omitted instead of falling back to 4.35.0', () => {
+    let error;
+    try {
+      execFileSync(
+        process.execPath,
+        [
+          script,
+          `--artifact=${artifact}`,
+          '--revision=abc123',
+          `--manifest-out=${join(artifact, 'runtime-manifest.json')}`,
+        ],
+        { cwd: process.cwd(), stdio: 'pipe' },
+      );
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toBeTruthy();
+    expect(String(error?.stderr ?? error?.message ?? '')).toContain('--lean-version');
   });
 
   it('fails when a required asset is missing', () => {

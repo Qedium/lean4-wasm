@@ -14,6 +14,8 @@ Error.stackTraceLimit = 200;
 interface EmscriptenFS {
   mkdirTree(path: string): void;
   writeFile(path: string, data: Uint8Array): void;
+  readFile(path: string): Uint8Array;
+  analyzePath(path: string): { exists: boolean; object?: { contents?: Uint8Array } };
 }
 
 interface LeanInstance {
@@ -217,16 +219,12 @@ const mountOleans = async (lean: LeanInstance, config: QueryConfig): Promise<str
   );
   lean.FS.writeFile('/src/Probe.lean', new TextEncoder().encode(probeSource));
   // 自检：确认关键文件确实落在 MEMFS 的预期路径上。
-  const fsAny = lean.FS as unknown as {
-    analyzePath(path: string): { exists: boolean; object?: { contents?: Uint8Array } };
-    readFile(path: string): Uint8Array;
-  };
   for (const probe of ['/lean/lib/lean/Init.olean', '/lean/lib/lean/Init.olean.server']) {
     try {
-      const info = fsAny.analyzePath(probe);
+      const info = lean.FS.analyzePath(probe);
       const size = info.object?.contents?.length ?? -1;
       log.push(`fs check ${probe} exists=${info.exists} size=${size}`);
-      if (info.exists) log.push(`fs read ${probe} bytes=${fsAny.readFile(probe).length}`);
+      if (info.exists) log.push(`fs read ${probe} bytes=${lean.FS.readFile(probe).length}`);
     } catch (error) {
       log.push(`fs check ${probe} threw ${String(error)}`);
     }
@@ -356,29 +354,36 @@ const runLspDoc = async (
     });
 
   const readyPromise = new Promise<number>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`${name}: worker ready 超时`)), 180_000);
-    const onReady = (event: MessageEvent<Record<string, unknown>>) => {
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error(`${name}: worker ready 超时`));
+    }, 180_000);
+    function cleanup() {
+      clearTimeout(timer);
+      worker.removeEventListener('message', onReady);
+      worker.removeEventListener('error', onError);
+    }
+    function onReady(event: MessageEvent<Record<string, unknown>>) {
       const msg = event.data;
       if (typeof msg.failure === 'string') {
-        clearTimeout(timer);
-        worker.removeEventListener('message', onReady);
+        cleanup();
         reject(new Error(`${name}: ${msg.failure}`));
       } else if (msg.ready === true) {
-        clearTimeout(timer);
-        worker.removeEventListener('message', onReady);
+        cleanup();
         if (typeof msg.memoryBytes === 'number' && msg.memoryBytes > peakMemoryBytes) {
           peakMemoryBytes = msg.memoryBytes;
         }
         resolve(typeof msg.assets === 'number' ? msg.assets : 0);
       }
-    };
-    worker.addEventListener('message', onReady);
-    worker.addEventListener('error', (event) => {
+    }
+    function onError(event: ErrorEvent) {
       event.preventDefault();
-      clearTimeout(timer);
+      cleanup();
       const detail = (event.error as Error | undefined)?.stack ?? event.message;
       reject(new Error(`${name}: worker error ${detail}`));
-    });
+    }
+    worker.addEventListener('message', onReady);
+    worker.addEventListener('error', onError);
   });
 
   worker.postMessage({
@@ -725,11 +730,7 @@ const run = async (): Promise<void> => {
     }
     log.push(`callMain code=${code}`);
     if (compile) {
-      const output = (
-        lean.FS as unknown as {
-          analyzePath(p: string): { exists: boolean; object?: { contents?: Uint8Array } };
-        }
-      ).analyzePath('/src/Probe.olean');
+      const output = lean.FS.analyzePath('/src/Probe.olean');
       log.push(`probe.olean exists=${output.exists} size=${output.object?.contents?.length ?? -1}`);
     }
     finish({ ok: code === 0, stage, code, oleanCount: oleans.length, environment, log });

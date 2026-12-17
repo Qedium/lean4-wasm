@@ -15,6 +15,7 @@ import {
   runCli,
   type FlagSpec,
 } from './lib/cli.ts';
+import { computeRuntimeCacheKey } from './lib/cache-key.ts';
 import { isMainModule } from './lib/entry.ts';
 import { requireDir, requireFile } from './lib/fs-guards.ts';
 import { packLibrary } from './pack-lean-lib.ts';
@@ -165,11 +166,6 @@ export const packageWasm64Runtime = (options: PackageWasm64Options): Wasm64Runti
     })),
   ];
 
-  // 扩展包不参与 cacheKey：否则新增 Mathlib 会让用户把 100MB 基础包全部重下。
-  // 扩展资产 URL 自带 `h=<sha256前12位>`，内容变化自然失效。
-  const cacheSeed = assets.map((asset) => `${asset.name}:${asset.sha256}`).join('\n');
-  const cacheKey = `w64-${sha256(Buffer.from(cacheSeed)).slice(0, 8)}`;
-
   let extensions: Wasm64ExtensionEntry[] | undefined;
   if (options.extensionsPath) {
     const specPath = requireFile(options.extensionsPath, 'extensions');
@@ -197,6 +193,8 @@ export const packageWasm64Runtime = (options: PackageWasm64Options): Wasm64Runti
       }
     }
   }
+
+  const cacheKey = computeRuntimeCacheKey('wasm64', assets, extensions ?? []);
 
   const mirrorBaseUrl =
     options.mirrorBaseUrl ?? 'https://modelscope.cn/datasets/HQZMSu/lean4-assets/resolve/master/';

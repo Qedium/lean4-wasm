@@ -10,11 +10,11 @@
  * 用法：
  *   node scripts/package-runtime-assets.mjs \
  *     --artifact=work/artifact \
- *     --lean-version=4.35.0 \
+ *     --lean-version=4.36.0 \
  *     --revision=14ea5ecbc514b0c87338aebf8f2b567020be5750 \
- *     --key-prefix=wasm-lean4/4.35.0 \
- *     --mirror-prefix=wasm-lean4/4.35.0 \
- *     --fallback-base=https://github.com/OWNER/REPO/releases/download/runtime-v4.35.0/ \
+ *     --key-prefix=wasm-lean4/4.36.0 \
+ *     --mirror-prefix=wasm-lean4/4.36.0 \
+ *     --fallback-base=https://github.com/OWNER/REPO/releases/download/runtime-v4.36.0/ \
  *     --manifest-out=work/artifact/runtime-manifest.json
  */
 import { createHash } from 'node:crypto';
@@ -22,6 +22,7 @@ import { copyFileSync, existsSync, readFileSync, readdirSync, writeFileSync } fr
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { constants as zlibConstants, gunzipSync, zstdCompressSync } from 'node:zlib';
+import { computeRuntimeCacheKey } from './lib/cache-key.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -48,7 +49,10 @@ const manifestOut = path.resolve(
   args.get('manifest-out') ?? path.join(artifactDir, 'runtime-manifest.json'),
 );
 
-const leanVersion = args.get('lean-version') ?? '4.35.0';
+const leanVersion = args.get('lean-version');
+if (!leanVersion || leanVersion.trim() === '') {
+  throw new Error('缺少必需参数 --lean-version');
+}
 const revision = args.get('revision') ?? '14ea5ecbc514b0c87338aebf8f2b567020be5750';
 const bucket = args.get('bucket') ?? 'lean4-ide-releases';
 const keyPrefix = (args.get('key-prefix') ?? `wasm-lean4/${leanVersion}`).replace(/^\/+|\/+$/g, '');
@@ -156,10 +160,12 @@ const assets = [...zstdAssets, ...plainAssets, runnerAsset].sort((left, right) =
   return lg - rg || li - ri || left.name.localeCompare(right.name);
 });
 
-const fingerprint = assets.map((asset) => `${asset.name}:${asset.sha256}`).join('\n');
-const cacheKey = args.get('cache-key') ?? `z${sha256(fingerprint).slice(0, 8)}`;
+const cacheKey = computeRuntimeCacheKey('wasm32', assets);
 
 const manifest = {
+  schemaVersion: 1,
+  arch: 'wasm32',
+  leanVersion,
   revision,
   cacheKey,
   runtime: `Lean ${leanVersion} Init`,
@@ -176,7 +182,7 @@ const manifest = {
 writeFileSync(manifestOut, `${JSON.stringify(manifest, null, 2)}\n`);
 writeFileSync(
   path.join(artifactDir, 'asset-manifest.json'),
-  `${JSON.stringify({ revision, cacheKey, assets }, null, 2)}\n`,
+  `${JSON.stringify({ schemaVersion: 1, arch: 'wasm32', leanVersion, revision, cacheKey, assets }, null, 2)}\n`,
 );
 writeFileSync(
   path.join(artifactDir, 'SHA256SUMS'),

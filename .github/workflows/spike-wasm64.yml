@@ -252,15 +252,16 @@ jobs:
           grep -qE 'LEAN_EXPORT.*l___private_Lean_Meta_WHNF_0__Lean_Meta_whnfCore_go\(' "$WHNF_C"
       - name: '第 4 层 · 全模块 C 导出符号表 ABI 静态 Diff'
         run: |
-          if ! git -C "$GITHUB_WORKSPACE" rev-parse --verify -q refs/tags/v4.36.0 > /dev/null; then
-            git -C "$GITHUB_WORKSPACE" fetch --no-tags --depth 1 origin refs/tags/v4.36.0:refs/tags/v4.36.0
+          LEAN_TAG="$(node -e 'import("./scripts/pin-lean.ts").then((m) => process.stdout.write(m.leanTag(m.resolveLeanPin())))')"
+          if ! git -C "$GITHUB_WORKSPACE" rev-parse --verify -q "refs/tags/$LEAN_TAG" > /dev/null; then
+            git -C "$GITHUB_WORKSPACE" fetch --no-tags --depth 1 origin "refs/tags/$LEAN_TAG:refs/tags/$LEAN_TAG"
           fi
           BOOT="$(node scripts/ci/boot-dir.ts)"
           node scripts/ci/check-abi-diff.ts \
             --boot-lean "$BOOT/bin/lean" \
             --boot-lib "$BOOT/lib/lean" \
             --repo "$GITHUB_WORKSPACE" \
-            --base-ref v4.36.0 \
+            --base-ref "$LEAN_TAG" \
             --cgen-dir "$GITHUB_WORKSPACE/wasm-foundry/work/cgen" \
             --timeout 180000
 

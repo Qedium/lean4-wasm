@@ -8,6 +8,7 @@ import {
   deriveModelScopePrefix,
   uploadPlanToModelScope,
   uploadPlanToR2,
+  withExponentialBackoff,
 } from './publish-mathlib-r2.ts';
 
 const sha256 = (data: Uint8Array): string => createHash('sha256').update(data).digest('hex');
@@ -119,6 +120,8 @@ describe('publish-mathlib-r2', () => {
     expect(dry).toEqual({ uploaded: 0, skipped: 2 });
 
     const first = plan.uploadEntries[0]!;
+    const second = plan.uploadEntries[1]!;
+    const uploadedKeys = new Set<string>();
     const execAws = vi.fn((args: readonly string[]) => {
       const cmd = args[3];
       const keyIdx = args.indexOf('--key');
@@ -130,7 +133,16 @@ describe('publish-mathlib-r2', () => {
             Metadata: { sha256: first.sha256 },
           });
         }
+        if (key === second.key && uploadedKeys.has(second.key)) {
+          return JSON.stringify({
+            ContentLength: second.bytes,
+            Metadata: { sha256: second.sha256 },
+          });
+        }
         throw new Error('404');
+      }
+      if (cmd === 'put-object' && key) {
+        uploadedKeys.add(key);
       }
       return '';
     });
@@ -141,9 +153,9 @@ describe('publish-mathlib-r2', () => {
       endpoint: 'https://r2.example.test',
       execAws,
       log: () => {},
+      retry: { sleep: () => {} },
     });
     expect(res).toEqual({ uploaded: 1, skipped: 1 });
-    const second = plan.uploadEntries[1]!;
     const expectedChecksum = Buffer.from(second.sha256, 'hex').toString('base64');
     expect(execAws).toHaveBeenCalledWith(
       expect.arrayContaining([
@@ -153,6 +165,39 @@ describe('publish-mathlib-r2', () => {
         expectedChecksum,
       ]),
     );
+    expect(uploadedKeys.has(second.key)).toBe(true);
+  });
+
+  it('withExponentialBackoff 对瞬时失败按指数退避重试，对 403 立即失败', () => {
+    const delays: number[] = [];
+    let attempts = 0;
+    const value = withExponentialBackoff(
+      'transient',
+      () => {
+        attempts += 1;
+        if (attempts < 3) throw new Error('network timeout');
+        return 'ok';
+      },
+      { attempts: 4, baseDelayMs: 100, maxDelayMs: 1000, sleep: (ms) => delays.push(ms) },
+      () => {},
+    );
+    expect(value).toBe('ok');
+    expect(attempts).toBe(3);
+    expect(delays).toEqual([100, 200]);
+
+    let forbiddenAttempts = 0;
+    expect(() =>
+      withExponentialBackoff(
+        'forbidden',
+        () => {
+          forbiddenAttempts += 1;
+          throw new Error('An error occurred (403): Forbidden');
+        },
+        { attempts: 4, sleep: () => {} },
+        () => {},
+      ),
+    ).toThrow(/403/);
+    expect(forbiddenAttempts).toBe(1);
   });
 
   it('S3 head-object 遇到非 404 错误（如鉴权或网络异常）时直接抛出而非静默覆盖', () => {
@@ -170,6 +215,7 @@ describe('publish-mathlib-r2', () => {
         endpoint: 'https://r2.example.test',
         execAws,
         log: () => {},
+        retry: { sleep: () => {} },
       }),
     ).toThrow(/S3 head-object 失败.*403/);
   });
@@ -225,6 +271,7 @@ describe('publish-mathlib-r2', () => {
       token: 'secret-token',
       execCmd,
       log: () => {},
+      retry: { sleep: () => {} },
     });
     expect(pushed).toEqual({ copied: 3, pushed: true });
     expect(

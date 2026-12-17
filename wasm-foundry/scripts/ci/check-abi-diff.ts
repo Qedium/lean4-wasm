@@ -1,4 +1,4 @@
-// 第 4 层门禁：C 导出符号表 ABI 静态 Diff（对比官方基准 v4.36.0 与软 Fork 改动 `.lean` 模块）。
+// 第 4 层门禁：C 导出符号表 ABI 静态 Diff（对比 pin-lean.ts 锁定的官方基准 tag 与软 Fork 改动 `.lean` 模块）。
 // 目的：确保对内核或策略 `.lean` 的改造不删除、不改变任何公开导出符号（或跨模块引用的内部符号）
 // 的名称、返回类型或参数签名，守住「软 Fork 复用官方全量 Mathlib .olean」的底线。
 //
@@ -29,6 +29,7 @@ import {
 } from '../lib/cli.ts';
 import { isMainModule } from '../lib/entry.ts';
 import { requireDir, requireFile } from '../lib/fs-guards.ts';
+import { leanTag, resolveLeanPin } from '../pin-lean.ts';
 
 export interface ExportedSymbol {
   readonly name: string;
@@ -334,7 +335,7 @@ export const parseAbiDiffOptions = (argv: readonly string[]): AbiDiffOptions => 
     bootLean: requireFile(requireString(parsed, 'boot-lean'), 'boot-lean'),
     bootLib: requireDir(requireString(parsed, 'boot-lib'), 'boot-lib'),
     repo: requireDir(requireString(parsed, 'repo'), 'repo'),
-    baseRef: optionalString(parsed, 'base-ref') ?? 'v4.36.0',
+    baseRef: optionalString(parsed, 'base-ref') ?? leanTag(resolveLeanPin()),
     ...(cgenDir === undefined ? {} : { cgenDir: requireDir(cgenDir, 'cgen-dir') }),
     ...(files === undefined ? {} : { files }),
     strictInternal: Boolean(parsed.flags['strict-internal']),
