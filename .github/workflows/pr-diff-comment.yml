@@ -1,0 +1,115 @@
+name: PR Diff Commenter
+
+on:
+  workflow_run:
+    workflows: ['PR Diff Summary']
+    types: [completed]
+
+permissions:
+  pull-requests: write
+  issues: write
+  actions: read
+
+concurrency:
+  group: pr-diff-comment-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  upsert-pr-comment:
+    name: Upsert Sticky PR Summary Comment
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Download PR diff report artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pr-diff-report
+          path: pr-diff-report
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Validate artifact, upsert sticky PR comment, and sync review/impact labels
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          PR_NUMBER="$(tr -d '[:space:]' < pr-diff-report/pr_number.txt)"
+          if ! [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "error: invalid PR number in artifact: '${PR_NUMBER}'" >&2
+            exit 1
+          fi
+          SUMMARY_FILE="pr-diff-report/pr-diff-summary.md"
+          if [ ! -s "$SUMMARY_FILE" ] || ! grep -qF "<!-- qedium-pr-diff-summary -->" "$SUMMARY_FILE"; then
+            echo "error: missing or invalid PR summary markdown artifact" >&2
+            exit 1
+          fi
+          COMMENT_ID="$(gh api --paginate "repos/${REPO}/issues/${PR_NUMBER}/comments" \
+            --jq '.[] | select(.body | contains("<!-- qedium-pr-diff-summary -->")) | .id' \
+            | head -n 1 || true)"
+          if [ -n "$COMMENT_ID" ]; then
+            gh api --method PATCH "repos/${REPO}/issues/comments/${COMMENT_ID}" \
+              -F "body=@${SUMMARY_FILE}" > /dev/null
+          else
+            gh api --method POST "repos/${REPO}/issues/${PR_NUMBER}/comments" \
+              -F "body=@${SUMMARY_FILE}" > /dev/null
+          fi
+
+          REPORT_FILE="pr-diff-report/pr-diff-report.json"
+          if [ -s "$REPORT_FILE" ]; then
+            python3 - "$REPORT_FILE" "$REPO" "$PR_NUMBER" <<'PY'
+          import json
+          import subprocess
+          import sys
+
+          report_path, repo, pr_number = sys.argv[1], sys.argv[2], sys.argv[3]
+          MANAGED_LABELS = {
+              "review:fast": ("0E8A16", "Low-risk docs/tests or small bounded change; fast-track review"),
+              "review:standard": ("1D76DB", "Standard wasm-foundry or tooling review"),
+              "review:deep": ("B60205", "High-risk runtime, TCB, large-churn, or assertion-drop change; deep review required"),
+              "impact:runtime": ("D93F0B", "Touches upstream Lean C++/Wasm runtime, CMake, Nix, or toolchain boundary"),
+              "impact:tcb": ("E99695", "Touches CI workflows, actions, route manifest, or CI gate scripts"),
+          }
+          with open(report_path, encoding="utf-8") as fh:
+              data = json.load(fh)
+          raw_labels = data.get("labels", {}).get("all", [])
+          desired = sorted({lbl for lbl in raw_labels if isinstance(lbl, str) and lbl in MANAGED_LABELS})
+          if not desired:
+              sys.exit(0)
+
+          proc = subprocess.run(
+              ["gh", "api", f"repos/{repo}/issues/{pr_number}/labels", "--jq", ".[].name"],
+              capture_output=True,
+              text=True,
+              check=False,
+          )
+          current = {line.strip() for line in proc.stdout.splitlines() if line.strip()} if proc.returncode == 0 else set()
+
+          for lbl in desired:
+              color, desc = MANAGED_LABELS[lbl]
+              subprocess.run(
+                  ["gh", "label", "create", lbl, "--repo", repo, "--color", color, "--description", desc, "--force"],
+                  capture_output=True,
+                  text=True,
+                  check=False,
+              )
+
+          to_remove = sorted((current & set(MANAGED_LABELS)) - set(desired))
+          to_add = sorted(set(desired) - current)
+          for lbl in to_remove:
+              subprocess.run(
+                  ["gh", "pr", "edit", pr_number, "--repo", repo, "--remove-label", lbl],
+                  capture_output=True,
+                  text=True,
+                  check=False,
+              )
+          if to_add:
+              cmd = ["gh", "pr", "edit", pr_number, "--repo", repo]
+              for lbl in to_add:
+                  cmd.extend(["--add-label", lbl])
+              subprocess.run(cmd, check=True)
+          PY
+          fi

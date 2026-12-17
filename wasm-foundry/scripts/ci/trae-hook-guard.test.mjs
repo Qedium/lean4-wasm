@@ -1,4 +1,5 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,8 +13,14 @@ afterEach(() => {
 
 describe('lean4-wasm Trae 无人值守监工 Hook', () => {
   it('`.trae/hooks.json` 符合官方 schema（含顶层 version: 1 与 Stop group 级 loop_limit: 20）', () => {
-    const hooksPath = resolve(dirname(fileURLToPath(import.meta.url)), '../../../.trae/hooks.json');
-    const config = JSON.parse(readFileSync(hooksPath, 'utf8'));
+    const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
+    const hooksPath = resolve(repoRoot, '.trae/hooks.json');
+    const rawHooks = existsSync(hooksPath)
+      ? readFileSync(hooksPath, 'utf8')
+      : execFileSync('git', ['-C', repoRoot, 'show', 'HEAD:.trae/hooks.json'], {
+          encoding: 'utf8',
+        });
+    const config = JSON.parse(rawHooks);
     expect(config.version).toBe(1);
     expect(config.hooks.PreToolUse[0].matcher).toBe('.*');
     expect(config.hooks.Stop[0].loop_limit).toBe(20);
