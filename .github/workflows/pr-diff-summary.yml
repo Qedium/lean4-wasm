@@ -13,46 +13,10 @@ concurrency:
 
 jobs:
   pr-diff-summary:
-    name: Compute L1/L2/L3 PR Diff Report
+    name: Signal Zero-Checkout PR Diff Control Plane
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          # lean4-wasm 含 15 年上游历史，禁止全量 fetch-depth: 0；仅浅克隆 HEAD，按需浅拉 BASE。
-          fetch-depth: 1
-          persist-credentials: false
-
-      - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: '24'
-
-      - name: Generate L1/L2/L3 PR diff report
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+      - name: No-op trusted trigger (never checks out or executes PR code)
         run: |
-          set -euo pipefail
-          if ! git rev-parse --verify -q "${BASE}^{commit}" > /dev/null; then
-            git fetch --no-tags --filter=blob:none --depth=1 origin "$BASE"
-          fi
-          node wasm-foundry/scripts/ci/pr-diff-summary.ts \
-            --base "$BASE" \
-            --head HEAD \
-            --repo "$GITHUB_WORKSPACE" \
-            --json-out pr-diff-report.json \
-            --markdown > pr-diff-summary.md
-          printf '%s\n' "${PR_NUMBER}" > pr_number.txt
-          cat pr-diff-summary.md >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload PR diff report artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: pr-diff-report
-          path: |
-            pr-diff-report.json
-            pr-diff-summary.md
-            pr_number.txt
-          retention-days: 7
+          echo "PR diff classification is computed by the trusted Qedium control-plane workflow via GitHub API only (head_sha -> commits/{sha}/pulls -> pulls/{num}/files)."
