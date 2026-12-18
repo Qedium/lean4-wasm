@@ -20,12 +20,28 @@ if [ -z "${R2_ENDPOINT:-}" ] || [ -z "${AWS_ACCESS_KEY_ID:-}" ] || [ -z "${AWS_S
   echo "::error::缺少 R2 secrets（R2_ENDPOINT / AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY）；仅显式 --allow-skip 允许跳过" >&2
   exit 1
 fi
+# 分支硬门禁：仅 refs/heads/main 可写生产桶，refs/heads/exp/* 路由到独立 staging 前缀；其余分支直接失败。
+# shellcheck disable=SC2016  # JS template literals are intentionally single-quoted.
+node --input-type=module -e '
+  import { resolveReleaseRoute } from "./scripts/lib/release-paths.ts";
+  const route = resolveReleaseRoute(process.env.GITHUB_REF ?? "");
+  console.log(`wasm64 R2 release route: channel=${route.channel} ref=${route.ref || "local"}`);
+'
 command -v aws >/dev/null || (sudo apt-get update && sudo apt-get install -y awscli)
-node -e '
-  const crypto = require("crypto");
-  const fs = require("fs");
-  const path = require("path");
-  const { execFileSync } = require("child_process");
+# shellcheck disable=SC2016  # JS template literals are intentionally single-quoted.
+node --input-type=module -e '
+  import crypto from "node:crypto";
+  import fs from "node:fs";
+  import path from "node:path";
+  import { execFileSync } from "node:child_process";
+  import {
+    classifyExistingObject,
+    immutableReleasePrefix,
+    isPreconditionFailed,
+    orderAssetsPointerLast,
+    resolveImmutableAssetKey,
+    resolveReleaseRoute,
+  } from "./scripts/lib/release-paths.ts";
 
   const sleep = (ms) =>
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -40,7 +56,7 @@ node -e '
         return fn();
       } catch (error) {
         lastError = error;
-        if (attempt === attempts) break;
+        if (attempt === attempts || isPreconditionFailed(error)) break;
         const delay = backoff(attempt, baseMs, maxMs);
         console.warn(
           `${label} 第 ${attempt}/${attempts} 次失败：${errorText(error)}，${delay}ms 后重试`,
@@ -52,15 +68,31 @@ node -e '
   };
 
   const manifest = JSON.parse(fs.readFileSync("./runtime/wasm64-runtime-manifest.json", "utf8"));
-  const bucket = process.env.R2_BUCKET || manifest.bucket || "lean4-ide-releases";
+  const releaseRef = process.env.GITHUB_REF ?? "";
+  const route = resolveReleaseRoute(releaseRef);
+  const prefix = immutableReleasePrefix({
+    leanVersion: manifest.leanVersion,
+    cacheKey: manifest.cacheKey,
+    ref: releaseRef,
+  });
+  const configuredBucket = process.env.R2_BUCKET || manifest.bucket || "lean4-ide-releases";
+  const bucket =
+    route.channel === "staging"
+      ? (process.env.R2_BUCKET_STAGING || process.env.R2_STAGING_BUCKET || configuredBucket)
+      : configuredBucket;
   const endpoint = process.env.R2_ENDPOINT;
-  const allAssets = [
-    ...manifest.assets,
-    ...(manifest.extensions || []).flatMap((extension) => [
-      ...(extension.assets || []),
-      ...(extension.depIndexAsset ? [extension.depIndexAsset] : []),
-    ]),
-  ];
+  const allAssets = orderAssetsPointerLast(
+    [
+      ...manifest.assets,
+      ...(manifest.extensions || []).flatMap((extension) => [
+        ...(extension.assets || []),
+        ...(extension.depIndexAsset ? [extension.depIndexAsset] : []),
+      ]),
+    ].map((asset) => ({
+      ...asset,
+      key: resolveImmutableAssetKey({ key: asset.key, name: asset.name, prefix }),
+    })),
+  );
 
   const headObject = (key) =>
     withRetry(`head ${key}`, () => {
@@ -87,6 +119,18 @@ node -e '
         throw error;
       }
     });
+  const assess = (meta, asset) =>
+    classifyExistingObject(
+      meta
+        ? {
+            exists: true,
+            bytes: Number(meta.ContentLength ?? 0),
+            sha256: meta.Metadata?.sha256 ?? "",
+            etag: meta.ETag ?? "",
+          }
+        : null,
+      { bytes: asset.bytes, sha256: asset.sha256 },
+    );
 
   let uploaded = 0;
   let skipped = 0;
@@ -102,55 +146,68 @@ node -e '
     }
 
     const existing = headObject(asset.key);
-    if (
-      existing &&
-      Number(existing.ContentLength) === asset.bytes &&
-      existing.Metadata?.sha256 === asset.sha256
-    ) {
+    const verdict = assess(existing, asset);
+    if (verdict === "skip") {
       console.log(`skip   s3://${bucket}/${asset.key} (${asset.bytes} bytes)`);
       skipped += 1;
       continue;
     }
+    if (verdict === "conflict") {
+      throw new Error(
+        `${asset.key} 已存在且字节/哈希不一致，拒绝原地覆盖不可变对象；请更新 cacheKey 后发布`,
+      );
+    }
 
     const checksumSha256 = Buffer.from(localSha256, "hex").toString("base64");
     console.log(`upload s3://${bucket}/${asset.key} (${asset.bytes} bytes)`);
-    withRetry(`put ${asset.key}`, () => {
-      execFileSync(
-        "aws",
-        [
-          "--endpoint-url",
-          endpoint,
-          "s3api",
-          "put-object",
-          "--bucket",
-          bucket,
-          "--key",
-          asset.key,
-          "--body",
-          filePath,
-          "--content-type",
-          asset.contentType,
-          "--cache-control",
-          "public,max-age=31536000,immutable",
-          "--checksum-sha256",
-          checksumSha256,
-          "--metadata",
-          `sha256=${asset.sha256},bytes=${asset.bytes}`,
-        ],
-        { stdio: "inherit" },
+    try {
+      withRetry(`put ${asset.key}`, () => {
+        execFileSync(
+          "aws",
+          [
+            "--endpoint-url",
+            endpoint,
+            "s3api",
+            "put-object",
+            "--bucket",
+            bucket,
+            "--key",
+            asset.key,
+            "--body",
+            filePath,
+            "--content-type",
+            asset.contentType,
+            "--cache-control",
+            "public,max-age=31536000,immutable",
+            "--checksum-sha256",
+            checksumSha256,
+            "--metadata",
+            `sha256=${asset.sha256},bytes=${asset.bytes}`,
+            "--if-none-match",
+            "*",
+          ],
+          { stdio: "inherit" },
+        );
+      });
+    } catch (error) {
+      if (!isPreconditionFailed(error)) throw error;
+      const raced = headObject(asset.key);
+      if (assess(raced, asset) === "skip") {
+        console.log(`skip   s3://${bucket}/${asset.key} (并发写入已存在且内容一致)`);
+        skipped += 1;
+        continue;
+      }
+      throw new Error(
+        `${asset.key} 条件写入冲突（If-None-Match: *）：远端内容不一致，拒绝覆盖`,
       );
-    });
+    }
     uploaded += 1;
 
     let verified = false;
     let lastMeta = null;
     for (let attempt = 1; attempt <= 5; attempt += 1) {
       lastMeta = headObject(asset.key);
-      if (
-        lastMeta &&
-        Number(lastMeta.ContentLength) === asset.bytes &&
-        lastMeta.Metadata?.sha256 === asset.sha256
-      ) {
+      if (assess(lastMeta, asset) === "skip") {
         verified = true;
         break;
       }
@@ -161,5 +218,7 @@ node -e '
     }
     console.log(`verify s3://${bucket}/${asset.key} (${asset.bytes} bytes, sha256 ok)`);
   }
-  console.log(`r2: uploaded ${uploaded}, skipped ${skipped}, total ${allAssets.length}`);
+  console.log(
+    `r2: channel=${route.channel} prefix=${prefix} bucket=${bucket} uploaded ${uploaded}, skipped ${skipped}, total ${allAssets.length}`,
+  );
 '

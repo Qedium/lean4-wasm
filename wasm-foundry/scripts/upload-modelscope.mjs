@@ -31,8 +31,18 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  STAGING_KEY_ROOT,
+  classifyExistingReleaseFile,
+  immutableReleasePrefix,
+  orderAssetsPointerLast,
+  releaseRelativePath,
+  resolveModelScopeRepoForRoute,
+  selectPrunableReleaseDirs,
+  resolveReleaseRoute,
+} from './lib/release-paths.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -68,9 +78,38 @@ for (let index = 0; index < argv.length; index += 1) {
   }
 }
 
-const repo = args.get('repo') ?? process.env.MODELSCOPE_REPO ?? '';
+const releaseRoute = resolveReleaseRoute(process.env.GITHUB_REF ?? '');
+const releasePrefix = immutableReleasePrefix({
+  leanVersion,
+  cacheKey: String(manifest.cacheKey ?? ''),
+  ref: process.env.GITHUB_REF ?? '',
+});
+const configuredRepo = args.get('repo') ?? process.env.MODELSCOPE_REPO ?? '';
+const stagingRepoEnv = (process.env.MODELSCOPE_STAGING_REPO ?? '').trim();
+const repo =
+  releaseRoute.channel === 'staging'
+    ? (args.get('repo') ??
+      (stagingRepoEnv ||
+        (configuredRepo && configuredRepo !== 'HQZMSu/lean4-assets'
+          ? configuredRepo
+          : resolveModelScopeRepoForRoute(releaseRoute))))
+    : configuredRepo;
 const repoType = args.get('type') ?? process.env.MODELSCOPE_REPO_TYPE ?? 'dataset';
-const rootDir = args.get('root') ?? manifest.mirror?.prefix ?? manifest.cacheKey;
+const requestedRoot = args.get('root');
+if (releaseRoute.channel === 'production' && requestedRoot?.startsWith(`${STAGING_KEY_ROOT}/`)) {
+  throw new Error('生产发布禁止使用 staging 前缀');
+}
+const rootDir =
+  releaseRoute.channel === 'staging'
+    ? requestedRoot?.startsWith(`${releaseRoute.keyRoot}/`)
+      ? requestedRoot
+      : `${releaseRoute.keyRoot}/${
+          requestedRoot
+            ? releaseRelativePath(requestedRoot, `${leanVersion}-${manifest.cacheKey}`)
+            : `${leanVersion}-${manifest.cacheKey}`
+        }`
+    : (requestedRoot ?? releasePrefix);
+const repoBranch = releaseRoute.branch;
 const token = process.env.MODELSCOPE_TOKEN ?? '';
 // ModelScope 的 Git 认证用户名固定是 oauth2，不是账号名。
 const gitUsername = 'oauth2';
@@ -94,7 +133,7 @@ const repoPrefix = repoType === 'model' ? 'models' : 'datasets';
 const sha256 = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
 
 const remoteUrl = (name) =>
-  `https://modelscope.cn/${repoPrefix}/${repo}/resolve/master/${rootDir}/${name}`;
+  `https://modelscope.cn/${repoPrefix}/${repo}/resolve/${repoBranch}/${rootDir}/${name}`;
 const repoUrl = `https://www.modelscope.cn/${repoPrefix}/${repo}.git`;
 
 // token 只通过环境变量交给 git 的临时 credential helper，不拼进 URL，
@@ -409,14 +448,14 @@ ${extensionRows}
 ## 使用
 
 \`\`\`text
-https://modelscope.cn/${repoPrefix}/${repo}/resolve/master/${rootDir}/<name>
+https://modelscope.cn/${repoPrefix}/${repo}/resolve/${repoBranch}/${rootDir}/<name>
 \`\`\`
 
 ## 完整性
 
 - 所有交付字节都是 zstd；上游 gzip 在 GitHub Release，不在此镜像重复存放
 - 每个文件在 \`SHA256SUMS\` 中固定 SHA-256
-- 资产只追加新版本目录；已有版本的字节不原地替换
+- 资产只追加不可变版本目录（\`wasm-lean4/<version>-<cacheKey>/\`）；已有版本的字节不原地替换
 
 ## 许可证
 
@@ -426,8 +465,8 @@ https://modelscope.cn/${repoPrefix}/${repo}/resolve/master/${rootDir}/<name>
 
 ## 维护
 
-- 新运行时版本使用新的 \`wasm-lean4/<version>/\` 目录
-- 旧版本目录保留用于回滚；重复 revision 目录（如 \`14ea5ec/\`）由 \`--prune\` 清理
+- 新运行时版本使用新的 \`wasm-lean4/<version>-<cacheKey>/\` 目录
+- 旧版本目录至少保留 1 个作为回滚窗口；更早目录由 \`--prune\` 清理
 - 删除目录不会回收 Git LFS 历史对象；如需彻底回收存储，需要重建数据集或改写历史
 `;
   writeFileSync(join(work, 'README.md'), card);
@@ -499,23 +538,47 @@ const upload = async () => {
         stdio: 'pipe',
         env: gitEnv,
       });
-      execFileSync('git', ['checkout', '-b', 'master'], { cwd: work, stdio: 'pipe', env: gitEnv });
+      execFileSync('git', ['checkout', '-b', repoBranch], {
+        cwd: work,
+        stdio: 'pipe',
+        env: gitEnv,
+      });
     }
     // push 与 git-lfs 子进程共用仓库内的 helper 配置；helper 只读环境变量，不含密钥。
     configureCredentials(work);
+    if (releaseRoute.channel === 'staging') {
+      execFileSync('git', ['checkout', '-B', repoBranch], {
+        cwd: work,
+        stdio: 'pipe',
+        env: gitEnv,
+      });
+    }
     withRetry('lfs install', () =>
       execFileSync('git', ['lfs', 'install', '--local'], { cwd: work, stdio: 'pipe' }),
     );
 
     if (prune) {
       let removed = 0;
-      for (const entry of readdirSync(work, { withFileTypes: true })) {
-        if (!entry.isDirectory() || entry.name === '.git' || entry.name === rootDir) continue;
-        // 只清理旧 revision / cacheKey 目录（十六进制名），不碰 README 等仓库内容。
-        if (!/^[0-9a-f]{7,40}$/i.test(entry.name)) continue;
-        rmSync(join(work, entry.name), { recursive: true, force: true });
+      // 不可变版本按 wasm-lean4/<version>-<cacheKey>/ 存放；始终保留当前版本与至少 1 个历史版本作为回滚窗口。
+      const releaseParent = join(work, dirname(rootDir));
+      if (existsSync(releaseParent) && rootDir.includes('/')) {
+        const currentName = basename(rootDir);
+        const candidates = readdirSync(releaseParent, { withFileTypes: true })
+          .filter((entry) => entry.isDirectory() && entry.name !== '.git')
+          .map((entry) => entry.name);
+        for (const name of selectPrunableReleaseDirs(candidates, currentName, 1)) {
+          rmSync(join(releaseParent, name), { recursive: true, force: true });
+          removed += 1;
+          console.log(`modelscope: 清理旧不可变版本 ${dirname(rootDir)}/${name}/`);
+        }
+      }
+      const legacyDirs = readdirSync(work, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory() && /^[0-9a-f]{7,40}$/i.test(entry.name))
+        .map((entry) => entry.name);
+      for (const name of selectPrunableReleaseDirs(legacyDirs, '', 1)) {
+        rmSync(join(work, name), { recursive: true, force: true });
         removed += 1;
-        console.log(`modelscope: 清理旧目录 ${entry.name}/`);
+        console.log(`modelscope: 清理旧 revision 目录 ${name}/`);
       }
       if (removed === 0) console.log('modelscope: 没有需要清理的旧目录');
     }
@@ -538,13 +601,29 @@ const upload = async () => {
     }
     if (attributesText !== existing) writeFileSync(attributes, attributesText);
 
-    await writeMetadata(work);
-
     const target = join(work, rootDir);
     mkdirSync(target, { recursive: true });
-    for (const asset of selectedAssets) {
-      copyFileSync(localFileOf(asset), join(target, asset.name));
+    for (const asset of orderAssetsPointerLast(selectedAssets)) {
+      const destination = join(target, asset.name);
+      if (existsSync(destination)) {
+        const raw = readFileSync(destination);
+        const pointerText = raw.toString('utf8');
+        const existingState = pointerText.startsWith('version https://git-lfs.github.com/spec/v1')
+          ? { pointerText }
+          : { bytes: new Uint8Array(raw) };
+        const verdict = classifyExistingReleaseFile(existingState, {
+          bytes: asset.bytes,
+          sha256: asset.sha256,
+        });
+        if (verdict === 'skip') continue;
+        if (verdict === 'conflict') {
+          fail(`${rootDir}/${asset.name} 已存在且字节/哈希不一致，拒绝原地覆盖不可变对象`);
+        }
+      }
+      copyFileSync(localFileOf(asset), destination);
     }
+
+    await writeMetadata(work);
 
     withRetry('git add', () =>
       execFileSync('git', ['add', '-A'], { cwd: work, stdio: 'pipe', env: gitEnv }),
@@ -570,7 +649,7 @@ const upload = async () => {
       ),
     );
     withRetry('git push', () =>
-      execFileSync('git', ['push', 'origin', 'master'], {
+      execFileSync('git', ['push', 'origin', repoBranch], {
         cwd: work,
         stdio: 'inherit',
         env: gitEnv,
@@ -591,13 +670,13 @@ const upload = async () => {
           `credential.helper=${credentialHelper}`,
           'ls-remote',
           'origin',
-          'refs/heads/master',
+          `refs/heads/${repoBranch}`,
         ],
         { cwd: work, encoding: 'utf8', env: gitEnv },
       ).trim();
       const remoteHead = remote.split(/\s+/)[0] ?? '';
       if (remoteHead !== localHead) {
-        throw new Error(`远程 master HEAD ${remoteHead || '(空)'} != 本地 ${localHead}`);
+        throw new Error(`远程 ${repoBranch} HEAD ${remoteHead || '(空)'} != 本地 ${localHead}`);
       }
       return remoteHead;
     });

@@ -525,8 +525,9 @@ jobs:
   publish:
     name: 发布 4.36 运行时资产
     needs: [pin, finish, build-std, build-batteries]
-    environment: production-assets
+    environment: ${{ github.ref == 'refs/heads/main' && 'production-assets' || 'staging-assets' }}
     if: >-
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/exp/')) &&
       !cancelled() && (
         (needs.finish.result == 'success' &&
           (needs.build-std.result == 'success' || needs.build-std.result == 'skipped') &&
@@ -559,6 +560,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: '发布分支硬门禁（main 生产 / exp/* staging）'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            echo "RELEASE_CHANNEL=production" >> "$GITHUB_ENV"
+          elif [[ "$GITHUB_REF" == refs/heads/exp/* ]]; then
+            echo "RELEASE_CHANNEL=staging" >> "$GITHUB_ENV"
+          else
+            echo "::error::仅允许 refs/heads/main 发布生产，refs/heads/exp/* 显式路由 staging：$GITHUB_REF" >&2
+            exit 1
+          fi
       - uses: ./.github/actions/setup-foundry
         with:
           install: 'false'
@@ -642,6 +655,23 @@ jobs:
         if: env.PUBLISH_SCOPE == 'all' && env.BUILD_EXTENSIONS != 'true'
         run: |
           node -e "const fs=require('fs');const p='config/lean4-runtime.json';const m=JSON.parse(fs.readFileSync(p));delete m.extensions;fs.writeFileSync(p,JSON.stringify(m,null,2)+'\n')"
+      - name: '归一化不可变发布前缀（main 生产 / exp/* staging）'
+        run: |
+          node --input-type=module -e '
+            import fs from "node:fs";
+            import { computeRuntimeCacheKey } from "./scripts/lib/cache-key.ts";
+            import { applyImmutableManifestKeys, immutableReleasePrefix, resolveReleaseRoute } from "./scripts/lib/release-paths.ts";
+            const p = "config/lean4-runtime.json";
+            const m = JSON.parse(fs.readFileSync(p, "utf8"));
+            m.cacheKey = computeRuntimeCacheKey("wasm32", m.assets, m.extensions ?? []);
+            const ref = process.env.GITHUB_REF ?? "";
+            const route = resolveReleaseRoute(ref);
+            const prefix = immutableReleasePrefix({ leanVersion: m.leanVersion, cacheKey: m.cacheKey, ref });
+            applyImmutableManifestKeys(m, prefix);
+            fs.writeFileSync(p, JSON.stringify(m, null, 2) + "\n");
+            console.log(`runtime manifest route=${route.channel} prefix=${prefix} cacheKey=${m.cacheKey}`);
+          '
+          node scripts/verify-manifest.mjs
       - name: '保存候选清单'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -655,7 +685,8 @@ jobs:
         timeout-minutes: 15
         env:
           R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_BUCKET: ${{ github.ref == 'refs/heads/main' && (secrets.R2_BUCKET || 'lean4-ide-releases') || (secrets.R2_BUCKET_STAGING || 'lean4-ide-releases-staging') }}
+          R2_BUCKET_STAGING: ${{ github.ref == 'refs/heads/main' && '' || (secrets.R2_BUCKET_STAGING || 'lean4-ide-releases-staging') }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_REGION: auto
@@ -676,7 +707,8 @@ jobs:
         timeout-minutes: 20
         env:
           MODELSCOPE_TOKEN: ${{ secrets.MODELSCOPE_TOKEN }}
-          MODELSCOPE_REPO: HQZMSu/lean4-assets
+          MODELSCOPE_REPO: ${{ github.ref == 'refs/heads/main' && 'HQZMSu/lean4-assets' || 'HQZMSu/lean4-assets-staging' }}
+          MODELSCOPE_STAGING_REPO: ${{ secrets.MODELSCOPE_STAGING_REPO || 'HQZMSu/lean4-assets-staging' }}
           MODELSCOPE_REPO_TYPE: dataset
         run: |
           [ -n "$MODELSCOPE_TOKEN" ] || { echo "缺少 MODELSCOPE_TOKEN secret"; exit 1; }
@@ -727,7 +759,7 @@ jobs:
         with:
           subject-path: 'wasm-foundry/work/release-stage/*'
       - name: '可选归档发布 GitHub Release'
-        if: env.VERIFY_ONLY != 'true'
+        if: env.VERIFY_ONLY != 'true' && github.ref == 'refs/heads/main'
         timeout-minutes: 15
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}

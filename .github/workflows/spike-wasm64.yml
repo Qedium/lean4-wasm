@@ -637,8 +637,9 @@ jobs:
 
   publish-wasm64:
     needs: [lint, deep]
-    environment: production-assets
+    environment: ${{ github.ref == 'refs/heads/main' && 'production-assets' || 'staging-assets' }}
     if: >-
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/exp/')) &&
       !cancelled() && needs.lint.result == 'success' && (
         (needs.deep.result == 'success' && (
           (github.event_name == 'workflow_dispatch' && github.event.inputs.mode == 'deep') ||
@@ -660,6 +661,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: '发布分支硬门禁（main 生产 / exp/* staging）'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            echo "RELEASE_CHANNEL=production" >> "$GITHUB_ENV"
+          elif [[ "$GITHUB_REF" == refs/heads/exp/* ]]; then
+            echo "RELEASE_CHANNEL=staging" >> "$GITHUB_ENV"
+          else
+            echo "::error::仅允许 refs/heads/main 发布生产，refs/heads/exp/* 显式路由 staging：$GITHUB_REF" >&2
+            exit 1
+          fi
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24
@@ -682,10 +695,11 @@ jobs:
           name: wasm64-runtime-manifest
           path: wasm-foundry/runtime/wasm64-runtime-manifest.json
           if-no-files-found: error
-      - name: '上传 R2（wasm-lean4/<ver>-wasm64/）'
+      - name: '上传 R2（wasm-lean4/<ver>-<cacheKey>/）'
         env:
           R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_BUCKET: ${{ github.ref == 'refs/heads/main' && (secrets.R2_BUCKET || 'lean4-ide-releases') || (secrets.R2_BUCKET_STAGING || 'lean4-ide-releases-staging') }}
+          R2_BUCKET_STAGING: ${{ github.ref == 'refs/heads/main' && '' || (secrets.R2_BUCKET_STAGING || 'lean4-ide-releases-staging') }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_REGION: auto
@@ -693,7 +707,8 @@ jobs:
       - name: '上传魔搭镜像（ModelScope）'
         env:
           MODELSCOPE_TOKEN: ${{ secrets.MODELSCOPE_TOKEN }}
-          MODELSCOPE_REPO: HQZMSu/lean4-assets
+          MODELSCOPE_REPO: ${{ github.ref == 'refs/heads/main' && 'HQZMSu/lean4-assets' || 'HQZMSu/lean4-assets-staging' }}
+          MODELSCOPE_STAGING_REPO: ${{ secrets.MODELSCOPE_STAGING_REPO || 'HQZMSu/lean4-assets-staging' }}
           MODELSCOPE_REPO_TYPE: dataset
         run: bash scripts/ci/wasm64-publish-modelscope.sh
       - name: '准备并校验 wasm64 Release 产物与 SHA256SUMS'
@@ -722,6 +737,7 @@ jobs:
         with:
           subject-path: 'wasm-foundry/runtime/release-stage/*'
       - name: '可选归档发布 GitHub Release（runtime-v<lean>-wasm64）'
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
           SOURCE_RUN_ID: ${{ github.event.inputs.source_run_id }}

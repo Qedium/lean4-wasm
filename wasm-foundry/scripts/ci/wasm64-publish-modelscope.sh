@@ -20,12 +20,30 @@ if [ -z "${MODELSCOPE_TOKEN:-}" ]; then
   echo "::error::缺少 MODELSCOPE_TOKEN；仅显式 --allow-skip 允许跳过魔搭镜像上传" >&2
   exit 1
 fi
+# 分支硬门禁：仅 refs/heads/main 可写生产 ModelScope master，refs/heads/exp/* 路由到 staging 仓库/分支；其余分支直接失败。
+# shellcheck disable=SC2016  # JS template literals are intentionally single-quoted.
+node --input-type=module -e '
+  import { resolveReleaseRoute } from "./scripts/lib/release-paths.ts";
+  const route = resolveReleaseRoute(process.env.GITHUB_REF ?? "");
+  console.log(`wasm64 ModelScope release route: channel=${route.channel} ref=${route.ref || "local"} branch=${route.branch}`);
+'
 command -v git-lfs >/dev/null || (sudo apt-get update && sudo apt-get install -y git-lfs)
-node -e '
-  const crypto = require("crypto");
-  const fs = require("fs");
-  const path = require("path");
-  const { execFileSync } = require("child_process");
+# shellcheck disable=SC2016  # JS template literals are intentionally single-quoted.
+node --input-type=module -e '
+  import crypto from "node:crypto";
+  import fs from "node:fs";
+  import path from "node:path";
+  import { execFileSync } from "node:child_process";
+  import {
+    DEFAULT_MODELSCOPE_REPO,
+    DEFAULT_STAGING_MODELSCOPE_REPO,
+    classifyExistingReleaseFile,
+    immutableReleasePrefix,
+    isPreconditionFailed,
+    orderAssetsPointerLast,
+    resolveImmutableAssetKey,
+    resolveReleaseRoute,
+  } from "./scripts/lib/release-paths.ts";
 
   const sleep = (ms) =>
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -39,7 +57,7 @@ node -e '
         return fn();
       } catch (error) {
         lastError = error;
-        if (attempt === attempts) break;
+        if (attempt === attempts || isPreconditionFailed(error)) break;
         const delay = backoff(attempt, baseMs, maxMs);
         console.warn(
           `${label} 第 ${attempt}/${attempts} 次失败：${errorText(error)}，${delay}ms 后重试`,
@@ -51,10 +69,20 @@ node -e '
   };
 
   const manifest = JSON.parse(fs.readFileSync("./runtime/wasm64-runtime-manifest.json", "utf8"));
-  const repo = process.env.MODELSCOPE_REPO || "HQZMSu/lean4-assets";
+  const releaseRef = process.env.GITHUB_REF ?? "";
+  const route = resolveReleaseRoute(releaseRef);
+  const prefix = immutableReleasePrefix({
+    leanVersion: manifest.leanVersion,
+    cacheKey: manifest.cacheKey,
+    ref: releaseRef,
+  });
+  const repo =
+    route.channel === "staging"
+      ? process.env.MODELSCOPE_STAGING_REPO || DEFAULT_STAGING_MODELSCOPE_REPO
+      : process.env.MODELSCOPE_REPO || manifest.mirror?.repo || DEFAULT_MODELSCOPE_REPO;
+  const branch = route.branch;
   const user = "oauth2";
   const repoUrl = `https://www.modelscope.cn/datasets/${repo}.git`;
-  const prefix = manifest.mirror?.prefix || `wasm-lean4/${manifest.leanVersion}-wasm64`;
   const work = path.resolve("ms-repo");
   fs.rmSync(work, { recursive: true, force: true });
   const env = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_LFS_SKIP_SMUDGE: "1" };
@@ -80,6 +108,7 @@ node -e '
   execFileSync("git", ["config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com"], { cwd: work, env });
   execFileSync("git", ["config", "credential.helper", ""], { cwd: work, env });
   execFileSync("git", ["config", "--add", "credential.helper", helper], { cwd: work, env });
+  execFileSync("git", ["checkout", "-B", branch], { cwd: work, env, stdio: "inherit" });
   withRetry("modelscope git-lfs install", () => {
     execFileSync("git", ["lfs", "install", "--local"], { cwd: work, env });
   });
@@ -98,13 +127,18 @@ node -e '
   }
   fs.writeFileSync(attrPath, attrs);
 
-  const allAssets = [
-    ...manifest.assets,
-    ...(manifest.extensions || []).flatMap((extension) => [
-      ...(extension.assets || []),
-      ...(extension.depIndexAsset ? [extension.depIndexAsset] : []),
-    ]),
-  ];
+  const allAssets = orderAssetsPointerLast(
+    [
+      ...manifest.assets,
+      ...(manifest.extensions || []).flatMap((extension) => [
+        ...(extension.assets || []),
+        ...(extension.depIndexAsset ? [extension.depIndexAsset] : []),
+      ]),
+    ].map((asset) => ({
+      ...asset,
+      key: resolveImmutableAssetKey({ key: asset.key, name: asset.name, prefix }),
+    })),
+  );
   const seenNames = new Set();
   for (const asset of allAssets) {
     if (seenNames.has(asset.name)) {
@@ -122,6 +156,24 @@ node -e '
     }
     const target = path.join(work, prefix, asset.name);
     fs.mkdirSync(path.dirname(target), { recursive: true });
+    if (fs.existsSync(target)) {
+      const raw = fs.readFileSync(target);
+      const pointerText = raw.toString("utf8");
+      const existing =
+        pointerText.startsWith("version https://git-lfs.github.com/spec/v1")
+          ? { pointerText }
+          : { bytes: new Uint8Array(raw) };
+      const verdict = classifyExistingReleaseFile(existing, {
+        bytes: asset.bytes,
+        sha256: asset.sha256,
+      });
+      if (verdict === "skip") continue;
+      if (verdict === "conflict") {
+        throw new Error(
+          `${prefix}/${asset.name} 已存在且字节/哈希不一致，拒绝原地覆盖不可变对象；请更新 cacheKey 后发布`,
+        );
+      }
+    }
     fs.copyFileSync(sourcePath, target);
   }
   if (fs.existsSync("./runtime/SHA256SUMS")) {
@@ -140,7 +192,7 @@ node -e '
     execFileSync("git", ["commit", "-m", `assets: ${prefix} (${manifest.cacheKey})`], { cwd: work, stdio: "inherit", env });
   });
   withRetry("modelscope git push", () => {
-    execFileSync("git", ["push", "origin", "master"], { cwd: work, stdio: "inherit", env });
+    execFileSync("git", ["push", "origin", branch], { cwd: work, stdio: "inherit", env });
   });
 
   const localHead = execFileSync("git", ["rev-parse", "HEAD"], { cwd: work, encoding: "utf8", env }).trim();
@@ -154,13 +206,13 @@ node -e '
         `credential.helper=${helper}`,
         "ls-remote",
         "origin",
-        "refs/heads/master",
+        `refs/heads/${branch}`,
       ],
       { cwd: work, encoding: "utf8", env },
     );
     const head = raw.trim().split(/\s+/)[0] || "";
     if (head !== localHead) {
-      throw new Error(`远程 master HEAD ${head || "(空)"} != 本地 ${localHead}`);
+      throw new Error(`远程 ${branch} HEAD ${head || "(空)"} != 本地 ${localHead}`);
     }
     return head;
   });
@@ -176,5 +228,7 @@ node -e '
       }
     }
   }
-  console.log(`modelscope: uploaded ${prefix} (${allAssets.length} assets, head=${remoteHead.slice(0, 12)})`);
+  console.log(
+    `modelscope: channel=${route.channel} repo=${repo} branch=${branch} uploaded ${prefix} (${allAssets.length} assets, head=${remoteHead.slice(0, 12)})`,
+  );
 '

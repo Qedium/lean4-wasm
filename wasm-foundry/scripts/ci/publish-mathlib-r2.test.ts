@@ -84,8 +84,12 @@ describe('publish-mathlib-r2', () => {
     expect(plan.extension.id).toBe('mathlib-full');
     expect(plan.extension.mode).toBe('on-demand');
     expect(plan.extension.depIndexAsset?.name).toBe('mathlib-ondemand-index.json.zst');
+    expect(plan.keyPrefix).toMatch(/^wasm-lean4\/4\.36\.0-w64-[0-9a-f]{8}$/);
     expect(plan.extension.depIndexAsset?.key).toBe(
-      'wasm-lean4/4.36.0-wasm64/extensions/mathlib-ondemand-index.json.zst',
+      `${plan.keyPrefix}/extensions/mathlib-ondemand-index.json.zst`,
+    );
+    expect(plan.extension.assets.every((asset) => asset.key.startsWith(`${plan.keyPrefix}/`))).toBe(
+      true,
     );
     expect(plan.extension.assets[0]).not.toHaveProperty('source');
     expect(plan.uploadEntries).toHaveLength(3);
@@ -163,6 +167,8 @@ describe('publish-mathlib-r2', () => {
         '--cache-control',
         '--checksum-sha256',
         expectedChecksum,
+        '--if-none-match',
+        '*',
       ]),
     );
     expect(uploadedKeys.has(second.key)).toBe(true);
@@ -223,7 +229,7 @@ describe('publish-mathlib-r2', () => {
   it('推导出魔搭扁平前缀，并支持 dry-run 与 Git LFS 幂等推送', () => {
     const dir = makeArtifactDir(true);
     const plan = buildPublishPlan({ artifactDir: dir });
-    expect(deriveModelScopePrefix(plan.extension.assets)).toBe('wasm-lean4/4.36.0-wasm64');
+    expect(deriveModelScopePrefix(plan.extension.assets)).toBe(plan.keyPrefix);
     expect(
       deriveModelScopePrefix([
         {
@@ -243,7 +249,7 @@ describe('publish-mathlib-r2', () => {
       entries: plan.uploadEntries,
       extensionId: plan.extension.id,
       repo: 'HQZMSu/lean4-assets',
-      prefix: 'wasm-lean4/4.36.0-wasm64',
+      prefix: plan.keyPrefix,
       workDir,
       token: '',
       dryRun: true,
@@ -258,7 +264,7 @@ describe('publish-mathlib-r2', () => {
         mkdirSync(workDir, { recursive: true });
       }
       if (args[0] === 'status')
-        return '?? wasm-lean4/4.36.0-wasm64/lean-mathlib-full-64.index.json\n';
+        return `?? ${plan.keyPrefix}/extensions/lean-mathlib-full-64.index.json\n`;
       return '';
     });
 
@@ -266,7 +272,7 @@ describe('publish-mathlib-r2', () => {
       entries: plan.uploadEntries,
       extensionId: plan.extension.id,
       repo: 'HQZMSu/lean4-assets',
-      prefix: 'wasm-lean4/4.36.0-wasm64',
+      prefix: plan.keyPrefix,
       workDir,
       token: 'secret-token',
       execCmd,
@@ -274,12 +280,63 @@ describe('publish-mathlib-r2', () => {
       retry: { sleep: () => {} },
     });
     expect(pushed).toEqual({ copied: 3, pushed: true });
-    expect(
-      existsSync(path.join(workDir, 'wasm-lean4/4.36.0-wasm64/mathlib-ondemand-index.json.zst')),
-    ).toBe(true);
+    expect(existsSync(path.join(workDir, plan.keyPrefix, 'mathlib-ondemand-index.json.zst'))).toBe(
+      true,
+    );
     expect(readFileSync(path.join(workDir, '.gitattributes'), 'utf8')).toContain(
       '*.zst filter=lfs',
     );
     expect(calls.some((c) => c.args[0] === 'push')).toBe(true);
+  });
+
+  it('拒绝原地覆盖已存在但字节或哈希不一致的不可变对象', () => {
+    const dir = makeArtifactDir(false);
+    const plan = buildPublishPlan({ artifactDir: dir });
+    const putCalls: string[] = [];
+    const execAws = vi.fn((args: readonly string[]) => {
+      const cmd = args[3];
+      const keyIdx = args.indexOf('--key');
+      const key = args[keyIdx + 1] ?? '';
+      if (cmd === 'head-object') {
+        return JSON.stringify({ ContentLength: 1, Metadata: { sha256: 'f'.repeat(64) } });
+      }
+      if (cmd === 'put-object') putCalls.push(key);
+      return '';
+    });
+    expect(() =>
+      uploadPlanToR2({
+        entries: plan.uploadEntries,
+        bucket: 'lean4-ide-releases',
+        endpoint: 'https://r2.example.test',
+        execAws,
+        log: () => {},
+        retry: { sleep: () => {} },
+      }),
+    ).toThrow(/拒绝原地覆盖/);
+    expect(putCalls).toEqual([]);
+  });
+
+  it('exp/* 分支路由到 staging 前缀，任意其它分支拒绝发布', () => {
+    const dir = makeArtifactDir(false);
+    const staging = buildPublishPlan({ artifactDir: dir, ref: 'refs/heads/exp/audit-53' });
+    expect(staging.keyPrefix).toMatch(
+      /^wasm-lean4-staging\/exp-audit-53\/4\.36\.0-w64-[0-9a-f]{8}$/,
+    );
+    expect(staging.uploadEntries.every((entry) => entry.key.startsWith(staging.keyPrefix))).toBe(
+      true,
+    );
+    expect(() => buildPublishPlan({ artifactDir: dir, ref: 'refs/heads/feature/x' })).toThrow(
+      /refs\/heads\/main/,
+    );
+    expect(() =>
+      uploadPlanToR2({
+        entries: staging.uploadEntries,
+        bucket: 'staging-bucket',
+        endpoint: 'https://r2.example.test',
+        dryRun: true,
+        ref: 'refs/heads/feature/x',
+        log: () => {},
+      }),
+    ).toThrow(/refs\/heads\/main/);
   });
 });

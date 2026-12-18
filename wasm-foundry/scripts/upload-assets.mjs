@@ -5,6 +5,15 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assetSources } from './lib/manifest-sources.mjs';
+import {
+  classifyExistingObject,
+  immutableReleasePrefix,
+  isPreconditionFailed,
+  orderAssetsPointerLast,
+  resolveImmutableAssetKey,
+  resolveR2BucketForRoute,
+  resolveReleaseRoute,
+} from './lib/release-paths.ts';
 import { resolveUploadConfig } from './lib/upload-config.mjs';
 
 /**
@@ -20,14 +29,16 @@ import { resolveUploadConfig } from './lib/upload-config.mjs';
  * The AWS profile supplies AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY; the token
  * should be scoped to this bucket with Object Read & Write only.
  * Every local file is verified against the manifest's byte count and SHA-256
- * before upload; objects that are already identical are skipped unless
- * --force-upload is given.
+ * before upload. Immutable object keys are versioned as
+ * `wasm-lean4/<leanVersion>-<cacheKey>/<name>` (exp/* gets a staging prefix) and
+ * are written with `If-None-Match: *`; existing objects with different bytes
+ * are rejected instead of being overwritten in place.
  *
  *   npm run upload:assets                 # production, skip unchanged objects
  *   npm run upload:assets -- --dry-run    # print what would happen
  *   npm run upload:assets -- --verify-only
  *   npm run upload:assets -- --local      # local miniflare bucket instead
- *   npm run upload:assets -- --only lean.mjs --force-upload
+ *   npm run upload:assets -- --only lean.mjs   # immutable objects are never overwritten
  *   npm run upload:assets -- --s3         # bucket-scoped R2 S3 credentials
  */
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -62,12 +73,23 @@ const local = has('--local');
 const dryRun = has('--dry-run');
 const verifyOnly = has('--verify-only');
 const forceUpload = has('--force-upload');
+const releaseRef = process.env.GITHUB_REF ?? '';
+const releaseRoute = resolveReleaseRoute(releaseRef);
+const releasePrefix = immutableReleasePrefix({
+  leanVersion: String(manifest.leanVersion ?? ''),
+  cacheKey: String(manifest.cacheKey ?? ''),
+  ref: releaseRef,
+});
 const s3 = has('--s3') || process.env.R2_S3 === '1';
 // 扩展包不进入构建期下载目录；默认读 work/extensions，可用 --extensions 覆盖。
 const extensionDir =
   option('--extensions') ?? process.env.LEAN_EXTENSION_DIR ?? path.join(root, 'work', 'extensions');
 // 空字符串同样视为未设置：GitHub Actions 里缺失的 secret 会变成空串。
-const { profile, endpoint, bucket } = resolveUploadConfig({
+const {
+  profile,
+  endpoint,
+  bucket: configuredBucket,
+} = resolveUploadConfig({
   s3,
   local,
   cli: {
@@ -78,6 +100,15 @@ const { profile, endpoint, bucket } = resolveUploadConfig({
   env: process.env,
   manifest,
 });
+const bucket =
+  releaseRoute.channel === 'staging'
+    ? resolveR2BucketForRoute(releaseRoute, {
+        prodBucket: configuredBucket,
+        stagingBucket:
+          (process.env.R2_BUCKET_STAGING ?? process.env.R2_STAGING_BUCKET ?? '').trim() ||
+          configuredBucket,
+      })
+    : configuredBucket;
 // 主源是站点同源 /cdn/ 网关；探测时补一个可达的站点域名。
 const probeOrigin = process.env.LEAN_ASSET_ORIGIN?.trim() || 'https://criticalthinking.de5.net';
 
@@ -219,17 +250,23 @@ const probeRemote = async (asset, attempts = 1) => {
   throw lastError;
 };
 
-const assets = [
-  ...manifest.assets,
-  ...(manifest.extensions ?? []).flatMap((extension) =>
-    extension.assets.map((asset) => ({
+const assets = orderAssetsPointerLast(
+  [
+    ...manifest.assets,
+    ...(manifest.extensions ?? []).flatMap((extension) =>
+      extension.assets.map((asset) => ({
+        ...asset,
+        extension: true,
+      })),
+    ),
+  ]
+    .filter((asset) => only.length === 0 || only.includes(asset.name) || only.includes(asset.key))
+    .filter((asset) => !has('--extensions-only') || asset.extension === true)
+    .map((asset) => ({
       ...asset,
-      extension: true,
+      key: resolveImmutableAssetKey({ key: asset.key, name: asset.name, prefix: releasePrefix }),
     })),
-  ),
-]
-  .filter((asset) => only.length === 0 || only.includes(asset.name) || only.includes(asset.key))
-  .filter((asset) => !has('--extensions-only') || asset.extension === true);
+);
 if (assets.length === 0) throw new Error(`no manifest asset matches --only ${only.join(', ')}`);
 
 let uploaded = 0;
@@ -266,13 +303,24 @@ for (const asset of assets) {
       remote = { etag: '', total: 0, error: error.message ?? String(error) };
     }
   }
-  const matches = s3
-    ? remote?.total === asset.bytes &&
-      (remote?.sha256 === asset.sha256 || remote?.etag === localMd5)
-    : remote?.etag === localMd5 && remote?.total === asset.bytes;
+  const remoteState = remote
+    ? {
+        exists: !remote.notFound,
+        notFound: remote.notFound === true,
+        bytes: remote.total,
+        total: remote.total,
+        sha256: remote.sha256,
+        etag: remote.etag,
+      }
+    : null;
+  const decision = classifyExistingObject(remoteState, {
+    bytes: asset.bytes,
+    sha256: asset.sha256,
+    md5: localMd5,
+  });
 
   if (verifyOnly) {
-    if (matches) {
+    if (decision === 'skip') {
       skipped += 1;
       console.log(`ok     ${asset.key} (${s3 ? 'S3' : 'R2'} 已一致, ${size} bytes)`);
     } else if (remote?.notFound) {
@@ -297,9 +345,19 @@ for (const asset of assets) {
     continue;
   }
 
-  if (matches && !forceUpload) {
+  if (decision === 'skip') {
     skipped += 1;
-    console.log(`skip   ${asset.key} (${s3 ? 'S3' : 'R2'} 已一致, ${size} bytes)`);
+    console.log(
+      `skip   ${asset.key} (${s3 ? 'S3' : 'R2'} 已一致, ${size} bytes${forceUpload ? '；不可变对象禁止原地覆盖' : ''})`,
+    );
+    continue;
+  }
+
+  if (decision === 'conflict') {
+    failures += 1;
+    console.error(
+      `fail   ${asset.key} 已存在且字节/哈希不一致，拒绝原地覆盖不可变对象；请更新 cacheKey 后发布`,
+    );
     continue;
   }
 
@@ -322,6 +380,8 @@ for (const asset of assets) {
       checksumSha256,
       '--metadata',
       `sha256=${asset.sha256},bytes=${asset.bytes}`,
+      '--if-none-match',
+      '*',
     ];
 
     if (dryRun) {
@@ -330,7 +390,35 @@ for (const asset of assets) {
     }
 
     console.log(`upload ${asset.key} <- ${bodyPath} (${size} bytes)`);
-    aws(putArgs, { stdio: 'inherit', encoding: undefined });
+    try {
+      aws(putArgs, { stdio: 'inherit', encoding: undefined });
+    } catch (error) {
+      if (!isPreconditionFailed(error)) throw error;
+      const raced = headS3(asset);
+      const racedState = raced
+        ? {
+            exists: !raced.notFound,
+            notFound: raced.notFound === true,
+            bytes: raced.total,
+            sha256: raced.sha256,
+            etag: raced.etag,
+          }
+        : null;
+      if (
+        classifyExistingObject(racedState, {
+          bytes: asset.bytes,
+          sha256: asset.sha256,
+          md5: localMd5,
+        }) === 'skip'
+      ) {
+        skipped += 1;
+        console.log(`skip   ${asset.key} (并发写入已存在且内容一致)`);
+        continue;
+      }
+      failures += 1;
+      console.error(`fail   ${asset.key} 条件写入冲突（If-None-Match: *）：远端内容不一致`);
+      continue;
+    }
     uploaded += 1;
 
     const after = headS3(asset);
@@ -361,7 +449,7 @@ for (const asset of assets) {
     '--cache-control',
     'public,max-age=31536000,immutable',
     local ? '--local' : '--remote',
-    '--force',
+    ...(local ? ['--force'] : []),
   ];
 
   if (dryRun) {
@@ -370,7 +458,30 @@ for (const asset of assets) {
   }
 
   console.log(`upload ${asset.key} <- ${bodyPath} (${size} bytes)`);
-  wrangler(putArgs);
+  try {
+    wrangler(putArgs);
+  } catch (error) {
+    if (!local) {
+      const raced = await probeRemote(asset).catch(() => null);
+      if (
+        raced &&
+        classifyExistingObject(
+          {
+            exists: !raced.notFound,
+            notFound: raced.notFound,
+            bytes: raced.total,
+            etag: raced.etag,
+          },
+          { bytes: asset.bytes, sha256: asset.sha256, md5: localMd5 },
+        ) === 'skip'
+      ) {
+        skipped += 1;
+        console.log(`skip   ${asset.key} (并发写入已存在且内容一致)`);
+        continue;
+      }
+    }
+    throw error;
+  }
   uploaded += 1;
 
   if (!local) {

@@ -72,7 +72,10 @@ describe('sync-runtime-manifest', () => {
     expect(result.addedExtensions).toEqual([]);
     expect(result.manifest.extensions?.map((ext) => ext.id)).toEqual(['std', 'mathlib-full']);
     expect(result.manifest.extensions?.[0]?.assets[0]?.key).toBe(
-      'wasm-lean4/4.36.0-wasm64/new-std.json',
+      `wasm-lean4/4.36.0-${result.newCacheKey}/new-std.json`,
+    );
+    expect(result.manifest.assets[0]?.key).toBe(
+      `wasm-lean4/4.36.0-${result.newCacheKey}/lean-lsp-adapted.mjs`,
     );
     expect(result.manifest.extensions?.[1]?.mode).toBe('on-demand');
 

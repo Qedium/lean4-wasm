@@ -16,6 +16,17 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { computeRuntimeCacheKey } from '../lib/cache-key.ts';
+import {
+  classifyExistingObject,
+  classifyExistingReleaseFile,
+  immutableReleasePrefix,
+  isPreconditionFailed,
+  orderAssetsPointerLast,
+  resolveImmutableAssetKey,
+  resolveModelScopeRepoForRoute,
+  resolveReleaseRoute,
+} from '../lib/release-paths.ts';
 
 export type ExtensionAssetEntry = {
   readonly name: string;
@@ -52,6 +63,8 @@ export type PublishTarget = 'both' | 'r2' | 'modelscope';
 export type PublishPlan = {
   readonly extension: ExtensionManifestEntry;
   readonly uploadEntries: readonly UploadEntry[];
+  readonly keyPrefix: string;
+  readonly releaseCacheKey: string;
 };
 
 export type CommandExecutor = (
@@ -71,7 +84,7 @@ export interface RetryOptions {
 }
 
 const DEFAULT_NON_RETRYABLE =
-  /(^|\D)(400|401|403)(\D|$)|Forbidden|AccessDenied|InvalidAccessKeyId|SignatureDoesNotMatch/i;
+  /(^|\D)(400|401|403|412)(\D|$)|Forbidden|AccessDenied|InvalidAccessKeyId|SignatureDoesNotMatch|PreconditionFailed/i;
 
 const defaultShouldRetry = (error: unknown): boolean => {
   const message = error instanceof Error ? error.message : String(error);
@@ -127,6 +140,20 @@ const deriveKeyPrefix = (assets: readonly ExtensionAssetEntry[]): string => {
   return firstKey.slice(0, slash);
 };
 
+const deriveLeanVersionFromKeys = (assets: readonly ExtensionAssetEntry[]): string => {
+  for (const asset of assets) {
+    const parts = (asset.key ?? '').split('/');
+    const rootIndex = parts.findIndex(
+      (part) => part === 'wasm-lean4' || part === 'wasm-lean4-staging',
+    );
+    if (rootIndex < 0) continue;
+    const dirIndex = parts[rootIndex] === 'wasm-lean4-staging' ? rootIndex + 2 : rootIndex + 1;
+    const match = /^(\d+\.\d+\.\d+)/.exec(parts[dirIndex] ?? '');
+    if (match?.[1]) return match[1];
+  }
+  throw new Error('无法从扩展资产 key 推断 Lean 版本（需要 wasm-lean4/<version>/... 前缀）');
+};
+
 /** 魔搭镜像按 wasm64 扁平前缀存放（如 wasm-lean4/4.36.0-wasm64/<asset.name>），自动剥离 /extensions 或 /extensions/<id>。 */
 export const deriveModelScopePrefix = (assets: readonly ExtensionAssetEntry[]): string =>
   deriveKeyPrefix(assets).replace(/\/extensions(?:\/[^/]+)?$/, '');
@@ -135,6 +162,9 @@ export const deriveModelScopePrefix = (assets: readonly ExtensionAssetEntry[]): 
 export const buildPublishPlan = (options: {
   readonly artifactDir: string;
   readonly mode?: 'eager' | 'on-demand';
+  readonly leanVersion?: string;
+  readonly ref?: string;
+  readonly cacheKey?: string;
 }): PublishPlan => {
   const packDir = path.join(options.artifactDir, 'pack');
   const extensionsPath = path.join(packDir, 'extensions.json');
@@ -203,20 +233,33 @@ export const buildPublishPlan = (options: {
   }
 
   const resolvedMode = options.mode ?? (depIndexAsset ? 'on-demand' : 'eager');
+  const leanVersion = options.leanVersion ?? deriveLeanVersionFromKeys(base.assets);
+  const releaseCacheKey = options.cacheKey ?? computeRuntimeCacheKey('wasm64', uploadEntries);
+  const keyPrefix = immutableReleasePrefix({
+    leanVersion,
+    cacheKey: releaseCacheKey,
+    ref: options.ref ?? '',
+  });
+  const rewrite = (entry: { readonly name: string; readonly key: string }): string =>
+    resolveImmutableAssetKey({ key: entry.key, name: entry.name, prefix: keyPrefix });
+
+  const rewrittenEntries = orderAssetsPointerLast(
+    uploadEntries.map((entry) => ({ ...entry, key: rewrite(entry) })),
+  );
   const extension: ExtensionManifestEntry = {
     id: base.id,
     label: base.label,
     mode: resolvedMode,
     requires: base.requires,
-    ...(depIndexAsset ? { depIndexAsset } : {}),
+    ...(depIndexAsset ? { depIndexAsset: { ...depIndexAsset, key: rewrite(depIndexAsset) } } : {}),
     assets: base.assets.map((asset) => {
       const { source: _source, ...clean } = asset;
       void _source;
-      return clean;
+      return { ...clean, key: rewrite(asset) };
     }),
   };
 
-  return { extension, uploadEntries };
+  return { extension, uploadEntries: rewrittenEntries, keyPrefix, releaseCacheKey };
 };
 
 const defaultAwsExecutor: AwsExecutor = (args) =>
@@ -231,10 +274,12 @@ export const uploadPlanToR2 = (options: {
   readonly execAws?: AwsExecutor;
   readonly log?: (line: string) => void;
   readonly retry?: RetryOptions;
+  readonly ref?: string;
 }): { readonly uploaded: number; readonly skipped: number } => {
   const execAws = options.execAws ?? defaultAwsExecutor;
   const log = options.log ?? ((line: string) => console.log(line));
   const retry = options.retry ?? {};
+  const route = resolveReleaseRoute(options.ref ?? '');
   let uploaded = 0;
   let skipped = 0;
 
@@ -257,6 +302,7 @@ export const uploadPlanToR2 = (options: {
           ]);
           return JSON.parse(headRaw) as {
             ContentLength?: number;
+            ETag?: string;
             Metadata?: { sha256?: string };
           };
         } catch (error) {
@@ -269,64 +315,102 @@ export const uploadPlanToR2 = (options: {
       log,
     );
 
-  const matches = (
-    meta: { ContentLength?: number; Metadata?: { sha256?: string } } | null,
+  const assess = (
+    meta: {
+      ContentLength?: number;
+      ETag?: string;
+      Metadata?: { sha256?: string };
+    } | null,
     entry: UploadEntry,
-  ): boolean =>
-    meta !== null &&
-    Number(meta.ContentLength) === entry.bytes &&
-    meta.Metadata?.sha256 === entry.sha256;
+  ): 'upload' | 'skip' | 'conflict' =>
+    classifyExistingObject(
+      meta
+        ? {
+            exists: true,
+            bytes: Number(meta.ContentLength ?? 0),
+            sha256: meta.Metadata?.sha256 ?? '',
+            etag: meta.ETag ?? '',
+          }
+        : null,
+      { bytes: entry.bytes, sha256: entry.sha256 },
+    );
 
-  for (const entry of options.entries) {
+  for (const entry of orderAssetsPointerLast(options.entries)) {
+    if (!entry.key.startsWith(`${route.keyRoot}/`)) {
+      throw new Error(
+        `${entry.key} 不属于当前发布路由前缀 ${route.keyRoot}/（ref=${route.ref || 'local'}）`,
+      );
+    }
     if (options.dryRun) {
       log(`dry-run s3://${options.bucket}/${entry.key} (${entry.bytes} bytes)`);
       skipped += 1;
       continue;
     }
-    const alreadyPresent = matches(headObject(entry.key), entry);
+    const existing = headObject(entry.key);
+    const verdict = assess(existing, entry);
 
-    if (alreadyPresent) {
+    if (verdict === 'skip') {
       log(`skip   s3://${options.bucket}/${entry.key} (${entry.bytes} bytes)`);
       skipped += 1;
       continue;
     }
+    if (verdict === 'conflict') {
+      throw new Error(
+        `${entry.key} 已存在且字节/哈希不一致，拒绝原地覆盖不可变对象；请更新 cacheKey 后发布`,
+      );
+    }
 
     const checksumSha256 = Buffer.from(entry.sha256, 'hex').toString('base64');
     log(`upload s3://${options.bucket}/${entry.key} (${entry.bytes} bytes)`);
-    withExponentialBackoff(
-      `S3 put-object ${entry.key}`,
-      () => {
-        execAws([
-          '--endpoint-url',
-          options.endpoint,
-          's3api',
-          'put-object',
-          '--bucket',
-          options.bucket,
-          '--key',
-          entry.key,
-          '--body',
-          entry.filePath,
-          '--content-type',
-          entry.contentType,
-          '--cache-control',
-          'public,max-age=31536000,immutable',
-          '--checksum-sha256',
-          checksumSha256,
-          '--metadata',
-          `sha256=${entry.sha256},bytes=${entry.bytes}`,
-        ]);
-      },
-      retry,
-      log,
-    );
+    try {
+      withExponentialBackoff(
+        `S3 put-object ${entry.key}`,
+        () => {
+          execAws([
+            '--endpoint-url',
+            options.endpoint,
+            's3api',
+            'put-object',
+            '--bucket',
+            options.bucket,
+            '--key',
+            entry.key,
+            '--body',
+            entry.filePath,
+            '--content-type',
+            entry.contentType,
+            '--cache-control',
+            'public,max-age=31536000,immutable',
+            '--checksum-sha256',
+            checksumSha256,
+            '--metadata',
+            `sha256=${entry.sha256},bytes=${entry.bytes}`,
+            '--if-none-match',
+            '*',
+          ]);
+        },
+        retry,
+        log,
+      );
+    } catch (error) {
+      if (!isPreconditionFailed(error)) throw error;
+      const raced = headObject(entry.key);
+      if (assess(raced, entry) === 'skip') {
+        log(`skip   s3://${options.bucket}/${entry.key} (并发写入已存在且内容一致)`);
+        skipped += 1;
+        continue;
+      }
+      throw new Error(`${entry.key} 条件写入冲突（If-None-Match: *）：远端内容不一致，拒绝覆盖`, {
+        cause: error,
+      });
+    }
     uploaded += 1;
 
     withExponentialBackoff(
       `S3 verify ${entry.key}`,
       () => {
         const after = headObject(entry.key);
-        if (!matches(after, entry)) {
+        if (assess(after, entry) !== 'skip') {
           throw new Error(
             `${entry.key} 上传后远程校验失败：${JSON.stringify({ bytes: entry.bytes, sha256: entry.sha256, remote: after })}`,
           );
@@ -373,10 +457,14 @@ export const uploadPlanToModelScope = (options: {
   readonly execCmd?: CommandExecutor;
   readonly log?: (line: string) => void;
   readonly retry?: RetryOptions;
+  readonly ref?: string;
+  readonly branch?: string;
 }): { readonly copied: number; readonly pushed: boolean } => {
   const execCmd = options.execCmd ?? defaultCmdExecutor;
   const log = options.log ?? ((line: string) => console.log(line));
   const retry = options.retry ?? {};
+  const route = resolveReleaseRoute(options.ref ?? '');
+  const branch = options.branch ?? route.branch;
   const seenNames = new Set<string>();
   for (const entry of options.entries) {
     if (seenNames.has(entry.name)) {
@@ -441,6 +529,9 @@ export const uploadPlanToModelScope = (options: {
   );
   execCmd('git', ['config', 'credential.helper', ''], { cwd: options.workDir, env });
   execCmd('git', ['config', '--add', 'credential.helper', helper], { cwd: options.workDir, env });
+  if (branch !== 'master') {
+    execCmd('git', ['checkout', '-B', branch], { cwd: options.workDir, env });
+  }
   withExponentialBackoff(
     'modelscope git-lfs install',
     () => execCmd('git', ['lfs', 'install', '--local'], { cwd: options.workDir, env }),
@@ -468,9 +559,26 @@ export const uploadPlanToModelScope = (options: {
     rmSync(staleNestedDir, { recursive: true, force: true });
   }
 
-  for (const entry of options.entries) {
+  for (const entry of orderAssetsPointerLast(options.entries)) {
     const target = path.join(options.workDir, options.prefix, entry.name);
     mkdirSync(path.dirname(target), { recursive: true });
+    if (existsSync(target)) {
+      const raw = readFileSync(target);
+      const pointerText = raw.toString('utf8');
+      const existingState = pointerText.startsWith('version https://git-lfs.github.com/spec/v1')
+        ? { pointerText }
+        : { bytes: new Uint8Array(raw) };
+      const verdict = classifyExistingReleaseFile(existingState, {
+        bytes: entry.bytes,
+        sha256: entry.sha256,
+      });
+      if (verdict === 'skip') continue;
+      if (verdict === 'conflict') {
+        throw new Error(
+          `${options.prefix}/${entry.name} 已存在且字节/哈希不一致，拒绝原地覆盖不可变对象`,
+        );
+      }
+    }
     copyFileSync(entry.filePath, target);
   }
 
@@ -503,7 +611,7 @@ export const uploadPlanToModelScope = (options: {
   );
   withExponentialBackoff(
     'modelscope git push',
-    () => execCmd('git', ['push', 'origin', 'master'], { cwd: options.workDir, env }),
+    () => execCmd('git', ['push', 'origin', branch], { cwd: options.workDir, env }),
     retry,
     log,
   );
@@ -512,13 +620,13 @@ export const uploadPlanToModelScope = (options: {
   withExponentialBackoff(
     'modelscope remote verify',
     () => {
-      const remote = execCmd('git', ['ls-remote', 'origin', 'refs/heads/master'], {
+      const remote = execCmd('git', ['ls-remote', 'origin', `refs/heads/${branch}`], {
         cwd: options.workDir,
         env,
       });
       const remoteHead = remote.trim().split(/\s+/)[0] ?? '';
       if (remoteHead !== localHead) {
-        throw new Error(`远程 master HEAD ${remoteHead || '(空)'} != 本地 ${localHead}`);
+        throw new Error(`远程 ${branch} HEAD ${remoteHead || '(空)'} != 本地 ${localHead}`);
       }
       return remoteHead;
     },
@@ -549,7 +657,7 @@ const parseArgs = (argv: readonly string[]) => {
   let endpoint = process.env.R2_ENDPOINT || '';
   let mode: 'eager' | 'on-demand' | undefined;
   let target: PublishTarget = 'r2';
-  let modelScopeRepo = process.env.MODELSCOPE_REPO || 'HQZMSu/lean4-assets';
+  let modelScopeRepo = process.env.MODELSCOPE_REPO || '';
   let modelScopePrefix = '';
   let modelScopeWorkDir = path.resolve('work/ms-repo');
   let outJson = '';
@@ -605,12 +713,15 @@ const parseArgs = (argv: readonly string[]) => {
 
 const main = () => {
   const args = parseArgs(process.argv.slice(2));
+  const releaseRef = process.env.GITHUB_REF ?? '';
+  resolveReleaseRoute(releaseRef);
   if (!args.artifactDir) {
     throw new Error('缺少必需参数 --artifact-dir <dir>');
   }
   const plan = buildPublishPlan({
     artifactDir: args.artifactDir,
     ...(args.mode ? { mode: args.mode } : {}),
+    ref: releaseRef,
   });
 
   const doR2 = args.target === 'both' || args.target === 'r2';
@@ -626,20 +737,23 @@ const main = () => {
       bucket: args.bucket,
       endpoint: args.endpoint || 'https://dry-run.invalid',
       dryRun: args.dryRun,
+      ref: releaseRef,
     });
   }
 
   let msResult = { copied: 0, pushed: false };
   if (doModelScope) {
     const prefix = args.modelScopePrefix || deriveModelScopePrefix(plan.extension.assets);
+    const route = resolveReleaseRoute(releaseRef);
     msResult = uploadPlanToModelScope({
       entries: plan.uploadEntries,
       extensionId: plan.extension.id,
-      repo: args.modelScopeRepo,
+      repo: args.modelScopeRepo || resolveModelScopeRepoForRoute(route),
       prefix,
       workDir: args.modelScopeWorkDir,
       token: process.env.MODELSCOPE_TOKEN || '',
       dryRun: args.dryRun,
+      ref: releaseRef,
     });
   }
 
@@ -648,7 +762,7 @@ const main = () => {
     writeFileSync(args.outJson, snippet);
   }
   console.log(
-    `publish-mathlib-r2 done: id=${plan.extension.id} mode=${plan.extension.mode} target=${args.target} r2(uploaded=${r2Result.uploaded},skipped=${r2Result.skipped}) modelscope(copied=${msResult.copied},pushed=${msResult.pushed})`,
+    `publish-mathlib-r2 done: id=${plan.extension.id} mode=${plan.extension.mode} prefix=${plan.keyPrefix} target=${args.target} r2(uploaded=${r2Result.uploaded},skipped=${r2Result.skipped}) modelscope(copied=${msResult.copied},pushed=${msResult.pushed})`,
   );
 };
 

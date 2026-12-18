@@ -16,7 +16,7 @@
    - 核心战术子集：由 `mathlib-core-tactics` 产出，Artifact 名 `mathlib-core-tactics`。
 2. 仓库已配置相应 Secrets：
    - **R2**：`R2_ENDPOINT`、`R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`（可选 `R2_BUCKET`，默认 `lean4-ide-releases`）；
-   - **魔搭镜像**：`MODELSCOPE_TOKEN`（推送到 `HQZMSu/lean4-assets` 的扁平目录 `wasm-lean4/4.36.0-wasm64/<asset.name>`，与 `lean-init-ide` 前端 `assetSources()` 对齐）。
+   - **魔搭镜像**：`MODELSCOPE_TOKEN`（推送到 `HQZMSu/lean4-assets` 的不可变扁平目录 `wasm-lean4/<version>-<cacheKey>/<asset.name>`，与 `lean-init-ide` 前端 `assetSources()` 对齐；`exp/*` 路由至 `HQZMSu/lean4-assets-staging` 的 `staging` 分支与 `wasm-lean4-staging/<branch-slug>/<version>-<cacheKey>/` 前缀）。
 
 ---
 
