@@ -25,9 +25,22 @@ describe('extractSlotPrefixFromKey & classifySlotFamily', () => {
       'wasm-lean4-staging/exp-foo/4.36.0-w64-abc123',
     );
 
+    expect(classifySlotFamily('wasm-lean4/4.36.0')).toBe('wasm-lean4:wasm32');
     expect(classifySlotFamily('wasm-lean4/4.36.0-z95e59062')).toBe('wasm-lean4:wasm32');
     expect(classifySlotFamily('wasm-lean4/4.36.0-w64-daa8b4b1')).toBe('wasm-lean4:wasm64');
+    expect(classifySlotFamily('wasm-lean4/4.36.0-wasm64')).toBe('wasm-lean4:wasm64');
+    expect(classifySlotFamily('wasm-lean4/4.36.0-rc2-wasm64')).toBe('wasm-lean4:wasm64');
+    expect(classifySlotFamily('wasm-lean4/4.36.0-wasm64-abc12345')).toBe('wasm-lean4:wasm64');
     expect(classifySlotFamily('wasm-lean4/4.36.0-mathlib-11223344')).toBe('wasm-lean4:mathlib');
+    expect(classifySlotFamily('wasm-lean4-staging/exp-foo/4.36.0-wasm64')).toBe(
+      'wasm-lean4-staging:exp-foo:wasm64',
+    );
+    expect(classifySlotFamily('wasm-lean4-staging/exp-foo/4.36.0-w64-abc123')).toBe(
+      'wasm-lean4-staging:exp-foo:wasm64',
+    );
+    expect(classifySlotFamily('wasm-lean4-staging/exp-foo/4.36.0-z95e59062')).toBe(
+      'wasm-lean4-staging:exp-foo:wasm32',
+    );
   });
 });
 
@@ -112,6 +125,41 @@ describe('planSlotCleanup', () => {
     expect(plan.keepSlots).toBe(1);
     expect(plan.protected).toHaveLength(1);
     expect(plan.stale).toHaveLength(1);
+  });
+
+  it('混合旧版 -wasm64 与不可变 -w64- 槽位时归入 wasm64 族，不挤占 wasm32 回滚窗口', () => {
+    const plan = planSlotCleanup({
+      discoveredPrefixes: [
+        { prefix: 'wasm-lean4/4.36.0-z95e59062', lastModified: '2026-12-18T10:00:00Z' },
+        { prefix: 'wasm-lean4/4.35.0-z11111111', lastModified: '2026-12-12T10:00:00Z' },
+        { prefix: 'wasm-lean4/4.34.0-z00000000', lastModified: '2026-12-01T10:00:00Z' },
+        { prefix: 'wasm-lean4/4.36.0', lastModified: '2026-12-16T10:00:00Z' },
+        { prefix: 'wasm-lean4/4.36.0-w64-daa8b4b1', lastModified: '2026-12-18T12:00:00Z' },
+        { prefix: 'wasm-lean4/4.36.0-wasm64', lastModified: '2026-12-17T12:00:00Z' },
+        { prefix: 'wasm-lean4/4.36.0-rc2-wasm64', lastModified: '2026-12-14T12:00:00Z' },
+      ],
+      protectedPrefixes: ['wasm-lean4/4.36.0-z95e59062', 'wasm-lean4/4.36.0-w64-daa8b4b1'],
+      keepSlots: 2,
+    });
+
+    const familyByPrefix = new Map(plan.entries.map((e) => [e.prefix, e.family]));
+    expect(familyByPrefix.get('wasm-lean4/4.36.0-z95e59062')).toBe('wasm-lean4:wasm32');
+    expect(familyByPrefix.get('wasm-lean4/4.36.0')).toBe('wasm-lean4:wasm32');
+    expect(familyByPrefix.get('wasm-lean4/4.36.0-w64-daa8b4b1')).toBe('wasm-lean4:wasm64');
+    expect(familyByPrefix.get('wasm-lean4/4.36.0-wasm64')).toBe('wasm-lean4:wasm64');
+    expect(familyByPrefix.get('wasm-lean4/4.36.0-rc2-wasm64')).toBe('wasm-lean4:wasm64');
+
+    expect(plan.protected.map((e) => [e.prefix, e.family, e.reason])).toEqual([
+      ['wasm-lean4/4.36.0-z95e59062', 'wasm-lean4:wasm32', 'active-manifest'],
+      ['wasm-lean4/4.35.0-z11111111', 'wasm-lean4:wasm32', 'rollback-window'],
+      ['wasm-lean4/4.36.0-w64-daa8b4b1', 'wasm-lean4:wasm64', 'active-manifest'],
+      ['wasm-lean4/4.36.0-wasm64', 'wasm-lean4:wasm64', 'rollback-window'],
+    ]);
+    expect(plan.stale.map((e) => e.prefix).sort()).toEqual([
+      'wasm-lean4/4.34.0-z00000000',
+      'wasm-lean4/4.36.0',
+      'wasm-lean4/4.36.0-rc2-wasm64',
+    ]);
   });
 });
 

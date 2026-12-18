@@ -120,25 +120,24 @@ const extractSlotSegment = (rawPrefix: string): string => {
 export const isVersionedSlotPrefix = (rawPrefix: string): boolean =>
   VERSIONED_SLOT_RE.test(extractSlotSegment(rawPrefix));
 
+const WASM64_SLOT_TOKEN_RE = /(?:^|-)w(?:asm)?64(?:-|$)/;
+
+const classifySlotKind = (slotSegment: string): 'wasm64' | 'mathlib' | 'wasm32' => {
+  const slot = slotSegment.toLowerCase();
+  if (WASM64_SLOT_TOKEN_RE.test(slot)) return 'wasm64';
+  if (slot.includes('-mathlib')) return 'mathlib';
+  return 'wasm32';
+};
+
 /** 按通道与架构/产物族分组，保证 wasm32、wasm64、mathlib 各自独立计算回滚窗口。 */
 export const classifySlotFamily = (rawPrefix: string): string => {
   const clean = normalizeSlotPrefix(rawPrefix);
   const parts = clean.split('/');
   if (parts[0] === RELEASE_KEY_ROOT && parts[1]) {
-    const slot = parts[1].toLowerCase();
-    if (slot.includes('-w64-') || slot.endsWith('-w64')) return `${RELEASE_KEY_ROOT}:wasm64`;
-    if (slot.includes('-mathlib')) return `${RELEASE_KEY_ROOT}:mathlib`;
-    return `${RELEASE_KEY_ROOT}:wasm32`;
+    return `${RELEASE_KEY_ROOT}:${classifySlotKind(parts[1])}`;
   }
   if (parts[0] === STAGING_KEY_ROOT && parts[1] && parts[2]) {
-    const slot = parts[2].toLowerCase();
-    const kind =
-      slot.includes('-w64-') || slot.endsWith('-w64')
-        ? 'wasm64'
-        : slot.includes('-mathlib')
-          ? 'mathlib'
-          : 'wasm32';
-    return `${STAGING_KEY_ROOT}:${parts[1]}:${kind}`;
+    return `${STAGING_KEY_ROOT}:${parts[1]}:${classifySlotKind(parts[2])}`;
   }
   return parts[0] || 'other';
 };
