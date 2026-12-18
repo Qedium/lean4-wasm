@@ -16,7 +16,7 @@ This runbook explains how to idempotently publish built `mathlib-full` / `mathli
    - Core tactics pack: built by `mathlib-core-tactics`, artifact name `mathlib-core-tactics`.
 2. Required repository secrets configured:
    - **Cloudflare R2**: `R2_ENDPOINT`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` (optional `R2_BUCKET`, defaults to `lean4-ide-releases`);
-   - **ModelScope mirror**: `MODELSCOPE_TOKEN` (pushes flat files under `HQZMSu/lean4-assets` at `wasm-lean4/4.36.0-wasm64/<asset.name>`, matching `lean-init-ide`'s `assetSources()` layout).
+   - **ModelScope mirror**: `MODELSCOPE_TOKEN` (pushes flat immutable keys under `HQZMSu/lean4-assets` at `wasm-lean4/<version>-<cacheKey>/<asset.name>`, matching `lean-init-ide`'s `assetSources()` layout; `exp/*` routes to the `HQZMSu/lean4-assets-staging` `staging` branch with the `wasm-lean4-staging/<branch-slug>/<version>-<cacheKey>/` prefix).
 
 ---
 

@@ -17,6 +17,12 @@ import {
 import { computeRuntimeCacheKey } from './lib/cache-key.ts';
 import { isMainModule } from './lib/entry.ts';
 import { requireFile } from './lib/fs-guards.ts';
+import {
+  applyImmutableManifestKeys,
+  deriveLeanVersionFromManifest,
+  immutableReleasePrefix,
+  type ReleaseManifestLike,
+} from './lib/release-paths.ts';
 
 export interface ManifestAsset {
   readonly name: string;
@@ -186,6 +192,16 @@ export const mergeRuntimeManifest = (
   }
   const cacheKey = computeRuntimeCacheKey(sourceArch, filteredAssets, mergedExtensions);
   merged.cacheKey = cacheKey;
+  const leanVersion = deriveLeanVersionFromManifest(merged as ReleaseManifestLike);
+  if (leanVersion) {
+    applyImmutableManifestKeys(
+      merged as ReleaseManifestLike,
+      immutableReleasePrefix({
+        leanVersion,
+        cacheKey,
+      }),
+    );
+  }
 
   const serialized = `${JSON.stringify(merged, null, 2)}\n`;
   const previousSerialized = target === undefined ? null : `${JSON.stringify(target, null, 2)}\n`;

@@ -23,7 +23,8 @@ concurrency:
 jobs:
   upload:
     name: 上传运行时资产
-    environment: production-assets
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/exp/')
+    environment: ${{ github.ref == 'refs/heads/main' && 'production-assets' || 'staging-assets' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     defaults:
@@ -36,6 +37,18 @@ jobs:
       - uses: ./.github/actions/setup-foundry
         with:
           prefer-offline: 'false'
+      - name: '发布分支硬门禁（main 生产 / exp/* staging）'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            echo "RELEASE_CHANNEL=production" >> "$GITHUB_ENV"
+          elif [[ "$GITHUB_REF" == refs/heads/exp/* ]]; then
+            echo "RELEASE_CHANNEL=staging" >> "$GITHUB_ENV"
+          else
+            echo "::error::仅允许 refs/heads/main 发布生产，refs/heads/exp/* 显式路由 staging：$GITHUB_REF" >&2
+            exit 1
+          fi
       - name: '缓存 Lean 资产'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
@@ -51,7 +64,8 @@ jobs:
         env:
           MODELSCOPE_USERNAME: HQZMSu
           MODELSCOPE_TOKEN: ${{ secrets.MODELSCOPE_TOKEN }}
-          MODELSCOPE_REPO: HQZMSu/lean4-assets
+          MODELSCOPE_REPO: ${{ github.ref == 'refs/heads/main' && 'HQZMSu/lean4-assets' || 'HQZMSu/lean4-assets-staging' }}
+          MODELSCOPE_STAGING_REPO: ${{ secrets.MODELSCOPE_STAGING_REPO || 'HQZMSu/lean4-assets-staging' }}
           MODELSCOPE_REPO_TYPE: dataset
         run: |
           args=""

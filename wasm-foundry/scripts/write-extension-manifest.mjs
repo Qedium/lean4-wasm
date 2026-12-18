@@ -13,6 +13,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { computeRuntimeCacheKey } from './lib/cache-key.ts';
+import { applyImmutableManifestKeys, immutableReleasePrefix } from './lib/release-paths.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const manifestPath = path.join(root, 'config/lean4-runtime.json');
@@ -79,6 +80,11 @@ manifest.extensions = [
 ];
 
 manifest.cacheKey = computeRuntimeCacheKey('wasm32', manifest.assets, manifest.extensions);
+const releasePrefix = immutableReleasePrefix({
+  leanVersion: version,
+  cacheKey: manifest.cacheKey,
+});
+applyImmutableManifestKeys(manifest, releasePrefix);
 
 writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 for (const extension of manifest.extensions) {

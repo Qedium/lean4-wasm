@@ -1,0 +1,211 @@
+import { createHash } from 'node:crypto';
+import { describe, expect, it } from 'vitest';
+import {
+  applyImmutableManifestKeys,
+  classifyExistingObject,
+  classifyExistingReleaseFile,
+  deriveLeanVersionFromManifest,
+  immutableReleasePrefix,
+  isPreconditionFailed,
+  orderAssetsPointerLast,
+  parseLfsPointerSha256,
+  releaseRefSlug,
+  releaseRelativePath,
+  resolveImmutableAssetKey,
+  resolveModelScopeRepoForRoute,
+  resolveR2BucketForRoute,
+  resolveReleaseRoute,
+  selectPrunableReleaseDirs,
+} from './release-paths.ts';
+
+const sha = 'a'.repeat(64);
+const md5 = 'b'.repeat(32);
+
+describe('release-paths: 不可变路径与分支路由', () => {
+  it('main 生成 wasm-lean4/<version>-<cacheKey> 不可变前缀', () => {
+    expect(
+      immutableReleasePrefix({
+        leanVersion: '4.36.0',
+        cacheKey: 'z95e59062',
+        ref: 'refs/heads/main',
+      }),
+    ).toBe('wasm-lean4/4.36.0-z95e59062');
+  });
+
+  it('exp/* 显式路由到独立 staging 前缀', () => {
+    expect(releaseRefSlug('refs/heads/exp/audit-53')).toBe('exp-audit-53');
+    expect(
+      immutableReleasePrefix({
+        leanVersion: '4.36.0',
+        cacheKey: 'w64-daa8b4b1',
+        ref: 'refs/heads/exp/audit-53',
+      }),
+    ).toBe('wasm-lean4-staging/exp-audit-53/4.36.0-w64-daa8b4b1');
+    const route = resolveReleaseRoute('refs/heads/exp/audit-53');
+    expect(route).toMatchObject({ channel: 'staging', branch: 'staging' });
+    expect(resolveModelScopeRepoForRoute(route)).toBe('HQZMSu/lean4-assets-staging');
+    expect(resolveR2BucketForRoute(route, { prodBucket: 'prod-bucket' })).toBe(
+      'lean4-ide-releases-staging',
+    );
+  });
+
+  it('拒绝任意非 main / 非 exp/* 分支写入生产路径', () => {
+    for (const ref of [
+      'refs/heads/feature/x',
+      'refs/tags/runtime-v4.36.0',
+      'refs/pull/53/merge',
+      'refs/heads/exp/../main',
+      'refs/heads/exp/',
+    ]) {
+      expect(() => resolveReleaseRoute(ref)).toThrow(/refs\/heads\/main/);
+      expect(() =>
+        immutableReleasePrefix({ leanVersion: '4.36.0', cacheKey: 'z95e59062', ref }),
+      ).toThrow();
+    }
+    expect(resolveReleaseRoute('').channel).toBe('production');
+  });
+
+  it('兼容旧版 key 并保留 extensions 相对路径', () => {
+    expect(releaseRelativePath('wasm-lean4/4.36.0/lean.mjs', 'lean.mjs')).toBe('lean.mjs');
+    expect(releaseRelativePath('wasm-lean4/4.36.0-wasm64/extensions/std/lean-std.index.json')).toBe(
+      'extensions/std/lean-std.index.json',
+    );
+    expect(
+      releaseRelativePath(
+        'wasm-lean4-staging/exp-audit-53/4.36.0-w64-12345678/extensions/mathlib/a.bin',
+      ),
+    ).toBe('extensions/mathlib/a.bin');
+    expect(
+      resolveImmutableAssetKey({
+        key: 'wasm-lean4/4.36.0/extensions/std/lean-std-00.pack.gz.bin',
+        name: 'lean-std-00.pack.gz.bin',
+        prefix: 'wasm-lean4/4.36.0-z95e59062',
+      }),
+    ).toBe('wasm-lean4/4.36.0-z95e59062/extensions/std/lean-std-00.pack.gz.bin');
+  });
+
+  it('统一改写 manifest / extension / depIndexAsset 的 key 与 mirror.prefix', () => {
+    const manifest = {
+      leanVersion: '4.36.0',
+      cacheKey: 'w64-daa8b4b1',
+      mirror: {
+        label: 'ModelScope',
+        baseUrl: 'https://example.test/',
+        prefix: 'wasm-lean4/4.36.0-wasm64',
+      },
+      assets: [{ name: 'lean-lsp.wasm.zst', key: 'wasm-lean4/4.36.0-wasm64/lean-lsp.wasm.zst' }],
+      extensions: [
+        {
+          id: 'std',
+          assets: [
+            {
+              name: 'lean-std.index.json',
+              key: 'wasm-lean4/4.36.0-wasm64/extensions/std/lean-std.index.json',
+            },
+          ],
+          depIndexAsset: {
+            name: 'mathlib-ondemand-index.json.zst',
+            key: 'wasm-lean4/4.36.0-wasm64/extensions/mathlib-ondemand-index.json.zst',
+          },
+        },
+      ],
+    };
+    applyImmutableManifestKeys(manifest, 'wasm-lean4/4.36.0-w64-daa8b4b1');
+    expect(manifest.mirror.prefix).toBe('wasm-lean4/4.36.0-w64-daa8b4b1');
+    expect(manifest.assets[0]?.key).toBe('wasm-lean4/4.36.0-w64-daa8b4b1/lean-lsp.wasm.zst');
+    expect(manifest.extensions[0]?.assets[0]?.key).toBe(
+      'wasm-lean4/4.36.0-w64-daa8b4b1/extensions/std/lean-std.index.json',
+    );
+    expect(manifest.extensions[0]?.depIndexAsset?.key).toBe(
+      'wasm-lean4/4.36.0-w64-daa8b4b1/extensions/mathlib-ondemand-index.json.zst',
+    );
+  });
+
+  it('从清单推导 Lean 版本（优先 leanVersion，其次 key）', () => {
+    expect(deriveLeanVersionFromManifest({ leanVersion: '4.36.0' })).toBe('4.36.0');
+    expect(
+      deriveLeanVersionFromManifest({
+        assets: [{ name: 'x', key: 'wasm-lean4/4.36.0-wasm64/x' }],
+      }),
+    ).toBe('4.36.0');
+    expect(deriveLeanVersionFromManifest({ runtime: 'Lean 4.36.0 Init' })).toBe('4.36.0');
+  });
+});
+
+describe('release-paths: 防覆盖与回滚窗口', () => {
+  it('缺失才上传，内容一致幂等跳过，字节/哈希不一致拒绝覆盖', () => {
+    const expected = { bytes: 10, sha256: sha, md5 };
+    expect(classifyExistingObject(null, expected)).toBe('upload');
+    expect(classifyExistingObject({ notFound: true }, expected)).toBe('upload');
+    expect(classifyExistingObject({ exists: true, bytes: 10, sha256: sha }, expected)).toBe('skip');
+    expect(classifyExistingObject({ exists: true, bytes: 10, etag: `"${md5}-2"` }, expected)).toBe(
+      'skip',
+    );
+    expect(classifyExistingObject({ exists: true, bytes: 11, sha256: sha }, expected)).toBe(
+      'conflict',
+    );
+    expect(
+      classifyExistingObject({ exists: true, bytes: 10, sha256: 'c'.repeat(64) }, expected),
+    ).toBe('conflict');
+  });
+
+  it('识别 412 PreconditionFailed 条件写入冲突', () => {
+    expect(isPreconditionFailed(new Error('HTTP 412 Precondition Failed'))).toBe(true);
+    expect(isPreconditionFailed(new Error('PreconditionFailed'))).toBe(true);
+    expect(isPreconditionFailed(new Error('network timeout'))).toBe(false);
+  });
+
+  it('ModelScope 既有文件用 LFS pointer 或字节哈希核对，禁止原地覆盖', () => {
+    const bytes = Buffer.from('payload');
+    const digest = createHash('sha256').update(bytes).digest('hex');
+    const expected = { bytes: bytes.byteLength, sha256: digest };
+    expect(classifyExistingReleaseFile(null, expected)).toBe('upload');
+    expect(classifyExistingReleaseFile({ bytes: new Uint8Array(bytes) }, expected)).toBe('skip');
+    expect(
+      classifyExistingReleaseFile(
+        {
+          pointerText: `version https://git-lfs.github.com/spec/v1\noid sha256:${digest}\nsize 7\n`,
+        },
+        expected,
+      ),
+    ).toBe('skip');
+    expect(
+      classifyExistingReleaseFile(
+        {
+          pointerText: `version https://git-lfs.github.com/spec/v1\noid sha256:${'f'.repeat(64)}\n`,
+        },
+        expected,
+      ),
+    ).toBe('conflict');
+    expect(classifyExistingReleaseFile({ bytes: new Uint8Array([1]) }, expected)).toBe('conflict');
+    expect(parseLfsPointerSha256(`oid sha256:${digest}`)).toBe(digest);
+  });
+
+  it('manifest / index / SHA256SUMS 排在数据分片之后上传', () => {
+    const ordered = orderAssetsPointerLast([
+      { name: 'lean-init.index.json' },
+      { name: 'lean-init-00.pack.gz.bin' },
+      { name: 'SHA256SUMS' },
+      { name: 'mathlib-ondemand-index.json.zst' },
+      { name: 'runner-worker.js' },
+    ]);
+    expect(ordered.map((asset) => asset.name)).toEqual([
+      'lean-init-00.pack.gz.bin',
+      'runner-worker.js',
+      'lean-init.index.json',
+      'SHA256SUMS',
+      'mathlib-ondemand-index.json.zst',
+    ]);
+  });
+
+  it('--prune 至少保留当前版本与 1 个历史回滚版本', () => {
+    expect(
+      selectPrunableReleaseDirs(
+        ['4.36.0-z11111111', '4.36.0-z22222222', '4.36.0-z33333333', '4.36.0-z44444444'],
+        '4.36.0-z44444444',
+        1,
+      ),
+    ).toEqual(['4.36.0-z22222222', '4.36.0-z11111111']);
+    expect(selectPrunableReleaseDirs(['4.36.0-z11111111'], '4.36.0-z11111111', 1)).toEqual([]);
+  });
+});

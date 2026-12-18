@@ -51,7 +51,8 @@ concurrency:
 
 jobs:
   publish:
-    environment: production-assets
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/exp/')
+    environment: ${{ github.ref == 'refs/heads/main' && 'production-assets' || 'staging-assets' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -66,6 +67,19 @@ jobs:
         with:
           node-version: 24
 
+      - name: '发布分支硬门禁（main 生产 / exp/* staging）'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            echo "RELEASE_CHANNEL=production" >> "$GITHUB_ENV"
+          elif [[ "$GITHUB_REF" == refs/heads/exp/* ]]; then
+            echo "RELEASE_CHANNEL=staging" >> "$GITHUB_ENV"
+          else
+            echo "::error::仅允许 refs/heads/main 发布生产，refs/heads/exp/* 显式路由 staging：$GITHUB_REF" >&2
+            exit 1
+          fi
+
       - name: 下载已构建的 Mathlib Artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
@@ -78,12 +92,13 @@ jobs:
         working-directory: wasm-foundry
         env:
           R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET || 'lean4-ide-releases' }}
+          R2_BUCKET: ${{ github.ref == 'refs/heads/main' && (secrets.R2_BUCKET || 'lean4-ide-releases') || (secrets.R2_BUCKET_STAGING || 'lean4-ide-releases-staging') }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           MODELSCOPE_TOKEN: ${{ secrets.MODELSCOPE_TOKEN }}
-          MODELSCOPE_REPO: HQZMSu/lean4-assets
+          MODELSCOPE_REPO: ${{ github.ref == 'refs/heads/main' && 'HQZMSu/lean4-assets' || 'HQZMSu/lean4-assets-staging' }}
+          MODELSCOPE_STAGING_REPO: ${{ secrets.MODELSCOPE_STAGING_REPO || 'HQZMSu/lean4-assets-staging' }}
           INPUT_MODE: ${{ inputs.mode }}
           INPUT_TARGET: ${{ inputs.publish_target || 'both' }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}

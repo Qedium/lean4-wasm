@@ -18,6 +18,7 @@ import {
 import { computeRuntimeCacheKey } from './lib/cache-key.ts';
 import { isMainModule } from './lib/entry.ts';
 import { requireDir, requireFile } from './lib/fs-guards.ts';
+import { immutableReleasePrefix } from './lib/release-paths.ts';
 import { packLibrary } from './pack-lean-lib.ts';
 import type { Wasm64ExtensionEntry } from './package-wasm64-extensions.ts';
 
@@ -61,6 +62,7 @@ export interface PackageWasm64Options {
   readonly outDir: string;
   readonly leanVersion?: string;
   readonly keyPrefix?: string;
+  readonly ref?: string;
   readonly fallbackBaseUrl?: string;
   readonly mirrorBaseUrl?: string;
   readonly mirrorLabel?: string;
@@ -123,7 +125,7 @@ export const packageWasm64Runtime = (options: PackageWasm64Options): Wasm64Runti
   const indexName = 'lean-init-64.index.json';
   const indexBytes = readFileSync(join(outDir, indexName));
 
-  const assets: Wasm64AssetEntry[] = [
+  let assets: Wasm64AssetEntry[] = [
     {
       name: glueName,
       key: `${keyPrefix}/${glueName}`,
@@ -195,11 +197,28 @@ export const packageWasm64Runtime = (options: PackageWasm64Options): Wasm64Runti
   }
 
   const cacheKey = computeRuntimeCacheKey('wasm64', assets, extensions ?? []);
+  const finalKeyPrefix = (
+    options.keyPrefix ??
+    immutableReleasePrefix({
+      leanVersion,
+      cacheKey,
+    })
+  ).replace(/^\/+|\/+$/g, '');
+  assets = assets.map((asset) => ({ ...asset, key: `${finalKeyPrefix}/${asset.name}` }));
+  if (extensions) {
+    extensions = extensions.map((extension) => ({
+      ...extension,
+      assets: extension.assets.map((asset) => ({
+        ...asset,
+        key: `${finalKeyPrefix}/extensions/${extension.id}/${asset.name}`,
+      })),
+    }));
+  }
 
   const mirrorBaseUrl =
     options.mirrorBaseUrl ?? 'https://modelscope.cn/datasets/HQZMSu/lean4-assets/resolve/master/';
   const mirrorLabel = options.mirrorLabel ?? '魔搭镜像（国内）';
-  const mirrorPrefix = (options.mirrorPrefix ?? keyPrefix).replace(/^\/+|\/+$/g, '');
+  const mirrorPrefix = (options.mirrorPrefix ?? finalKeyPrefix).replace(/^\/+|\/+$/g, '');
 
   const manifest: Wasm64RuntimeManifest = {
     schemaVersion: 1,
@@ -237,6 +256,7 @@ const SPEC: Record<string, FlagSpec> = {
   out: { kind: 'string', required: true, valueName: 'dir' },
   'lean-version': { kind: 'string', valueName: 'ver' },
   'key-prefix': { kind: 'string', valueName: 'prefix' },
+  ref: { kind: 'string', valueName: 'git-ref' },
   'fallback-base': { kind: 'string', valueName: 'url' },
   'mirror-base': { kind: 'string', valueName: 'url' },
   'mirror-label': { kind: 'string', valueName: 'label' },
@@ -264,6 +284,7 @@ const main = (): void => {
     outDir: requireString(parsed, 'out'),
     leanVersion: optionalString(parsed, 'lean-version'),
     keyPrefix: optionalString(parsed, 'key-prefix'),
+    ref: optionalString(parsed, 'ref'),
     fallbackBaseUrl: optionalString(parsed, 'fallback-base'),
     mirrorBaseUrl: optionalString(parsed, 'mirror-base'),
     mirrorLabel: optionalString(parsed, 'mirror-label'),

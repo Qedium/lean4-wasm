@@ -17,10 +17,9 @@ const run = () =>
       `--artifact=${artifact}`,
       '--lean-version=9.9.9',
       '--revision=abc123',
-      '--key-prefix=wasm-lean4/9.9.9',
-      '--mirror-prefix=wasm-lean4/9.9.9',
       '--fallback-base=https://example.com/releases/download/runtime-v9.9.9/',
       `--manifest-out=${join(artifact, 'runtime-manifest.json')}`,
+      '--ref=refs/heads/main',
     ],
     { cwd: process.cwd(), stdio: 'pipe' },
   );
@@ -50,6 +49,7 @@ describe('package-runtime-assets', () => {
     expect(manifest.leanVersion).toBe('9.9.9');
     expect(manifest.runtime).toBe('Lean 9.9.9 Init');
     expect(manifest.cacheKey).toMatch(/^z[0-9a-f]{8}$/);
+    expect(manifest.mirror.prefix).toBe(`wasm-lean4/9.9.9-${manifest.cacheKey}`);
     expect(manifest.assets).toHaveLength(6);
 
     const assetManifest = JSON.parse(readFileSync(join(artifact, 'asset-manifest.json'), 'utf8'));
@@ -66,7 +66,7 @@ describe('package-runtime-assets', () => {
     if (!wasm || !runner) throw new Error('manifest missing expected asset');
 
     expect(wasm).toMatchObject({
-      key: 'wasm-lean4/9.9.9/lean.wasm.gz.bin',
+      key: `wasm-lean4/9.9.9-${manifest.cacheKey}/lean.wasm.gz.bin`,
       source: 'lean.wasm.gz',
       encoding: 'zstd',
       ranged: true,
@@ -111,6 +111,7 @@ describe('package-runtime-assets', () => {
           `--artifact=${artifact}`,
           '--revision=abc123',
           `--manifest-out=${join(artifact, 'runtime-manifest.json')}`,
+          '--ref=refs/heads/main',
         ],
         { cwd: process.cwd(), stdio: 'pipe' },
       );

@@ -40,6 +40,7 @@ describe('packageWasm64Runtime', () => {
       outDir,
       level: 1,
       chunkBytes: 16,
+      ref: 'refs/heads/main',
     });
 
     expect(manifest.experimental).toBe(true);
@@ -48,7 +49,7 @@ describe('packageWasm64Runtime', () => {
     expect(manifest.mirror).toEqual({
       label: '魔搭镜像（国内）',
       baseUrl: 'https://modelscope.cn/datasets/HQZMSu/lean4-assets/resolve/master/',
-      prefix: 'wasm-lean4/4.36.0-wasm64',
+      prefix: expect.stringMatching(/^wasm-lean4\/4\.36\.0-w64-[0-9a-f]{8}$/),
     });
     expect(manifest.assets.map((a) => a.name)).toEqual([
       'lean-lsp-adapted.mjs',
@@ -116,6 +117,7 @@ describe('packageWasm64Runtime', () => {
       outDir,
       level: 1 as const,
       chunkBytes: 16,
+      ref: 'refs/heads/main',
     };
     const plain = packageWasm64Runtime(base);
     const withExtensions = packageWasm64Runtime({
