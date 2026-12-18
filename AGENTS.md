@@ -82,9 +82,9 @@
 
 ---
 
-## 6. Doc Tavern v3（组织共用圆桌 + `lean4-wasm` 专属小圆桌）
+## 6. Doc Tavern v4（组织共用圆桌 + `lean4-wasm` 专属小圆桌）
 
-本仓直接挂载 Qedium 组织级 **Doc Tavern v3** 对抗式评审控制面，**禁止在本仓复制底座角色提示词文件**（所有共用角色、动态路由与「无数据不发言」预检规程均以组织唯一真相源为准）：
+本仓直接挂载 Qedium 组织级 **Doc Tavern v4** 对抗式评审控制面，**禁止在本仓复制底座角色提示词文件**（所有共用角色、动态路由与「无数据不发言」预检规程均以组织唯一真相源为准）：
 
 - **组织底座与插件规范**：[Qedium/.github/governance/doc-tavern](https://github.com/Qedium/.github/tree/main/governance/doc-tavern) · 领域插件挂载清单见 [DOMAIN_PLUGINS.md](https://github.com/Qedium/.github/blob/main/governance/doc-tavern/DOMAIN_PLUGINS.md)。
 - **`lean4-wasm` 专属小圆桌（Domain Plugins）**：在组织底座 `00` Dispatch Router 与 `07` Evidence Fact-Checker 之上，按需挂载以下 2 名领域评审员：
