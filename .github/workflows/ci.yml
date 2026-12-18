@@ -62,6 +62,26 @@ jobs:
         run: pnpm run typecheck
       - name: '资产清单校验'
         run: pnpm run verify:manifest
+      - name: '清单远端资产存活校验（Live HEAD Guard）'
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if ! git -C "$GITHUB_WORKSPACE" rev-parse --verify -q "${BASE}^{commit}" > /dev/null; then
+            git -C "$GITHUB_WORKSPACE" fetch --no-tags --filter=blob:none --depth=1 origin "$BASE"
+          fi
+          changed_manifests=$(git -C "$GITHUB_WORKSPACE" diff --name-only "$BASE"...HEAD -- \
+            wasm-foundry/config/lean4-runtime.json \
+            wasm-foundry/config/lean4-wasm64-runtime.json)
+          if [ -z "$changed_manifests" ]; then
+            echo "No runtime manifest changes in this PR; skipping live HEAD verification."
+            exit 0
+          fi
+          args=()
+          while IFS= read -r file; do
+            [ -n "$file" ] && args+=("${file#wasm-foundry/}")
+          done <<< "$changed_manifests"
+          node scripts/ci/verify-live-manifest.ts "${args[@]}"
       - name: '文档双语与链接校验'
         run: pnpm run verify:docs
       - name: '叙事与契约不变量（旧组织名 / Issue 分流 / DIV-ID）'
