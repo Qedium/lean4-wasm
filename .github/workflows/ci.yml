@@ -30,9 +30,9 @@ jobs:
           # lean4-wasm 含 15 年上游历史，禁止全量 fetch-depth: 0；仅浅克隆 HEAD，PR 场景按需 2 秒浅拉 BASE。
           fetch-depth: 1
           persist-credentials: false
-      - uses: Qedium/.github/.github/actions/actionlint@309c5eeb31e6b0029a1e72ef19c69bb10d4cf197
+      - uses: Qedium/.github/.github/actions/actionlint@753fe7bebc758f231f8cb27baa9c2a0c71342513
       - uses: ./.github/actions/setup-foundry
-      - uses: Qedium/.github/.github/actions/audit-prod-deps@309c5eeb31e6b0029a1e72ef19c69bb10d4cf197
+      - uses: Qedium/.github/.github/actions/audit-prod-deps@753fe7bebc758f231f8cb27baa9c2a0c71342513
         with:
           working-directory: wasm-foundry
       - name: 'CI 路由清单校验（Fail-Closed Manifest）'
