@@ -1,0 +1,100 @@
+name: Maintenance · Cleanup Stale Release Slots
+run-name: Cleanup Stale Slots · ${{ inputs.target || 'both' }} · ${{ inputs.dry_run && 'dry-run' || 'execute' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 仅演练并输出受保护/可回收槽位报告，不删除任何远端对象（默认 true）
+        required: false
+        type: boolean
+        default: true
+      target:
+        description: 清理目标（both = R2 + ModelScope，或单选其一）
+        required: false
+        type: choice
+        options:
+          - both
+          - r2
+          - modelscope
+        default: both
+      keep_slots:
+        description: 每个通道/前缀族保留的最近槽位数（默认 2，最小 1；线上清单引用槽位永远受保护）
+        required: false
+        type: string
+        default: '2'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cleanup-stale-slots
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    name: 清理过期发布槽位（R2 / ModelScope）
+    if: github.ref == 'refs/heads/main'
+    environment: production-assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: 安装 Node 24
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+
+      - name: 运行槽位保留规划与清理
+        working-directory: wasm-foundry
+        env:
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_TARGET: ${{ inputs.target || 'both' }}
+          INPUT_KEEP_SLOTS: ${{ inputs.keep_slots || '2' }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET || 'lean4-ide-releases' }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          MODELSCOPE_TOKEN: ${{ secrets.MODELSCOPE_TOKEN }}
+          MODELSCOPE_REPO: HQZMSu/lean4-assets
+          MODELSCOPE_REPO_TYPE: dataset
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::仅允许在 refs/heads/main 执行过期槽位清理：$GITHUB_REF" >&2
+            exit 1
+          fi
+          if ! [[ "$INPUT_KEEP_SLOTS" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::keep_slots 必须是正整数，收到：$INPUT_KEEP_SLOTS" >&2
+            exit 1
+          fi
+
+          if [ "$INPUT_TARGET" = "both" ] || [ "$INPUT_TARGET" = "r2" ]; then
+            if [ -z "${R2_ENDPOINT:-}" ] || [ -z "${AWS_ACCESS_KEY_ID:-}" ] || [ -z "${AWS_SECRET_ACCESS_KEY:-}" ]; then
+              echo "::error::缺少 R2 secrets（R2_ENDPOINT / R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY）" >&2
+              exit 1
+            fi
+            command -v aws >/dev/null || (sudo apt-get update && sudo apt-get install -y awscli)
+          fi
+
+          if [ "$INPUT_TARGET" = "both" ] || [ "$INPUT_TARGET" = "modelscope" ]; then
+            if [ "$INPUT_DRY_RUN" = "false" ] && [ -z "${MODELSCOPE_TOKEN:-}" ]; then
+              echo "::error::执行 ModelScope 清理需要配置 MODELSCOPE_TOKEN secret" >&2
+              exit 1
+            fi
+            command -v git-lfs >/dev/null || (sudo apt-get update && sudo apt-get install -y git-lfs)
+          fi
+
+          args=(--target "$INPUT_TARGET" --keep-slots "$INPUT_KEEP_SLOTS")
+          if [ "$INPUT_DRY_RUN" = "false" ]; then
+            args+=(--execute)
+          fi
+
+          node scripts/ci/cleanup-stale-slots.ts "${args[@]}"

@@ -44,6 +44,23 @@ describe('生产发布 workflow 分支与环境硬门禁契约', () => {
       expect(content, file).toContain('lean4-ide-releases-staging');
     }
   });
+
+  it('cleanup-stale-slots.yml 强制 refs/heads/main、production-assets 与 dry_run 默认 true', () => {
+    const content = read('.github/workflows/cleanup-stale-slots.yml');
+    expect(content).toContain("if: github.ref == 'refs/heads/main'");
+    expect(content).toContain('environment: production-assets');
+    expect(content).toContain('contents: read');
+    expect(content).toContain('timeout-minutes: 30');
+    expect(content).toMatch(/dry_run:[\s\S]*?default:\s*true/);
+    expect(content).toContain('scripts/ci/cleanup-stale-slots.ts');
+  });
+
+  it('ci.yml 仅在 PR 修改运行时清单时触发 live HEAD 校验门禁', () => {
+    const content = read('.github/workflows/ci.yml');
+    expect(content).toContain('wasm-foundry/config/lean4-runtime.json');
+    expect(content).toContain('wasm-foundry/config/lean4-wasm64-runtime.json');
+    expect(content).toContain('scripts/ci/verify-live-manifest.ts');
+  });
 });
 
 describe('发布脚本不可变路径与防覆盖契约', () => {
