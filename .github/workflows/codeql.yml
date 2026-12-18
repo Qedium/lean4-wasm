@@ -11,11 +11,6 @@ on:
       - '.github/workflows/codeql.yml'
   pull_request:
     branches: [main]
-    paths:
-      - 'wasm-foundry/**/*.{ts,js,mjs,cjs}'
-      - 'wasm-foundry/package.json'
-      - 'wasm-foundry/pnpm-lock.yaml'
-      - '.github/workflows/codeql.yml'
   schedule:
     - cron: '17 3 * * 1'
   workflow_dispatch:
@@ -28,8 +23,44 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' }}
 
 jobs:
+  detect:
+    name: CodeQL 路径检测
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      run_codeql: ${{ steps.check.outputs.run_codeql }}
+    steps:
+      - name: Detect JS/TS or CodeQL workflow changes
+        id: check
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "run_codeql=true" >> "$GITHUB_OUTPUT"
+            echo "Non-PR event (${EVENT_NAME}): running full CodeQL analysis."
+            exit 0
+          fi
+
+          files="$(gh api --paginate "repos/${REPO}/pulls/${PR_NUMBER}/files" --jq '.[].filename')"
+          if printf '%s\n' "$files" | grep -qE '^(wasm-foundry/.*\.(ts|js|mjs|cjs)|wasm-foundry/(package\.json|pnpm-lock\.yaml)|\.github/workflows/codeql\.yml)$'; then
+            echo "run_codeql=true" >> "$GITHUB_OUTPUT"
+            echo "JS/TS or CodeQL workflow changed: running full CodeQL analysis."
+          else
+            echo "run_codeql=false" >> "$GITHUB_OUTPUT"
+            echo "No JS/TS changes in PR #${PR_NUMBER}: skipping heavy CodeQL scan."
+          fi
+
   analyze:
     name: CodeQL (javascript-typescript)
+    needs: detect
+    if: needs.detect.outputs.run_codeql == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -52,3 +83,32 @@ jobs:
         uses: github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4
         with:
           category: '/language:javascript-typescript'
+
+  gate:
+    name: CodeQL
+    needs: [detect, analyze]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Evaluate CodeQL required check gate
+        env:
+          DETECT_RESULT: ${{ needs.detect.result }}
+          RUN_CODEQL: ${{ needs.detect.outputs.run_codeql }}
+          ANALYZE_RESULT: ${{ needs.analyze.result }}
+        run: |
+          set -euo pipefail
+          if [ "$DETECT_RESULT" != "success" ]; then
+            echo "CodeQL path detection job failed (${DETECT_RESULT})." >&2
+            exit 1
+          fi
+          if [ "$RUN_CODEQL" = "false" ]; then
+            echo "No JS/TS changes detected; CodeQL required gate passed without full scan."
+            exit 0
+          fi
+          if [ "$ANALYZE_RESULT" = "success" ]; then
+            echo "CodeQL analysis succeeded."
+            exit 0
+          fi
+          echo "CodeQL analysis did not succeed (${ANALYZE_RESULT})." >&2
+          exit 1
