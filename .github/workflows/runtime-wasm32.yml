@@ -657,20 +657,20 @@ jobs:
           node -e "const fs=require('fs');const p='config/lean4-runtime.json';const m=JSON.parse(fs.readFileSync(p));delete m.extensions;fs.writeFileSync(p,JSON.stringify(m,null,2)+'\n')"
       - name: '归一化不可变发布前缀（main 生产 / exp/* staging）'
         run: |
-          node --input-type=module -e '
-            import fs from "node:fs";
-            import { computeRuntimeCacheKey } from "./scripts/lib/cache-key.ts";
-            import { applyImmutableManifestKeys, immutableReleasePrefix, resolveReleaseRoute } from "./scripts/lib/release-paths.ts";
-            const p = "config/lean4-runtime.json";
-            const m = JSON.parse(fs.readFileSync(p, "utf8"));
-            m.cacheKey = computeRuntimeCacheKey("wasm32", m.assets, m.extensions ?? []);
-            const ref = process.env.GITHUB_REF ?? "";
-            const route = resolveReleaseRoute(ref);
-            const prefix = immutableReleasePrefix({ leanVersion: m.leanVersion, cacheKey: m.cacheKey, ref });
-            applyImmutableManifestKeys(m, prefix);
-            fs.writeFileSync(p, JSON.stringify(m, null, 2) + "\n");
-            console.log(`runtime manifest route=${route.channel} prefix=${prefix} cacheKey=${m.cacheKey}`);
-          '
+          node --input-type=module << 'EOF'
+          import fs from "node:fs";
+          import { computeRuntimeCacheKey } from "./scripts/lib/cache-key.ts";
+          import { applyImmutableManifestKeys, immutableReleasePrefix, resolveReleaseRoute } from "./scripts/lib/release-paths.ts";
+          const p = "config/lean4-runtime.json";
+          const m = JSON.parse(fs.readFileSync(p, "utf8"));
+          m.cacheKey = computeRuntimeCacheKey("wasm32", m.assets, m.extensions ?? []);
+          const ref = process.env.GITHUB_REF ?? "";
+          const route = resolveReleaseRoute(ref);
+          const prefix = immutableReleasePrefix({ leanVersion: m.leanVersion, cacheKey: m.cacheKey, ref });
+          applyImmutableManifestKeys(m, prefix);
+          fs.writeFileSync(p, JSON.stringify(m, null, 2) + "\n");
+          console.log(`runtime manifest route=${route.channel} prefix=${prefix} cacheKey=${m.cacheKey}`);
+          EOF
           node scripts/verify-manifest.mjs
       - name: '保存候选清单'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

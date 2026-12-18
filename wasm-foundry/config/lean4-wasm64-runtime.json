@@ -17,12 +17,12 @@
   "mirror": {
     "label": "魔搭镜像（国内）",
     "baseUrl": "https://modelscope.cn/datasets/HQZMSu/lean4-assets/resolve/master/",
-    "prefix": "wasm-lean4/4.36.0-w64-daa8b4b1"
+    "prefix": "wasm-lean4/4.36.0-wasm64"
   },
   "assets": [
     {
       "name": "lean-lsp-adapted.mjs",
-      "key": "wasm-lean4/4.36.0-w64-daa8b4b1/lean-lsp-adapted.mjs",
+      "key": "wasm-lean4/4.36.0-wasm64/lean-lsp-adapted.mjs",
       "source": "lean-lsp-adapted.mjs",
       "bytes": 114013,
       "sha256": "77ce447746d9a0330bd9028201bba727e6b5b34d8c9be010b45da8ffe2ebbee2",
@@ -30,7 +30,7 @@
     },
     {
       "name": "lean-lsp.wasm.zst",
-      "key": "wasm-lean4/4.36.0-w64-daa8b4b1/lean-lsp.wasm.zst",
+      "key": "wasm-lean4/4.36.0-wasm64/lean-lsp.wasm.zst",
       "source": "lean-lsp.wasm.zst",
       "bytes": 11371062,
       "sha256": "da9b93528ea5a6aba7051211955ddaab22fac37ac43b943166f7904799914f99",
@@ -42,7 +42,7 @@
     },
     {
       "name": "lean-init-64.index.json",
-      "key": "wasm-lean4/4.36.0-w64-daa8b4b1/lean-init-64.index.json",
+      "key": "wasm-lean4/4.36.0-wasm64/lean-init-64.index.json",
       "source": "lean-init-64.index.json",
       "bytes": 311038,
       "sha256": "dca9188accc908818849b063aea1eedfcbcb977a2ab5aa69757a5ea428ab243a",
@@ -50,7 +50,7 @@
     },
     {
       "name": "lean-init-64-00.pack.zst.bin",
-      "key": "wasm-lean4/4.36.0-w64-daa8b4b1/lean-init-64-00.pack.zst.bin",
+      "key": "wasm-lean4/4.36.0-wasm64/lean-init-64-00.pack.zst.bin",
       "source": "lean-init-64-00.pack.zst.bin",
       "bytes": 12528085,
       "sha256": "f21dcb6f4a549439f56777a872fffd10ffb7ef8ef38fddfe1188272b312778e7",
@@ -62,7 +62,7 @@
     },
     {
       "name": "lean-init-64-01.pack.zst.bin",
-      "key": "wasm-lean4/4.36.0-w64-daa8b4b1/lean-init-64-01.pack.zst.bin",
+      "key": "wasm-lean4/4.36.0-wasm64/lean-init-64-01.pack.zst.bin",
       "source": "lean-init-64-01.pack.zst.bin",
       "bytes": 13171338,
       "sha256": "ba5c4f81bcbe5b0eaa664a86b9c5cbd0ba4026d64004c908dce056fbab178909",
@@ -74,7 +74,7 @@
     },
     {
       "name": "lean-init-64-02.pack.zst.bin",
-      "key": "wasm-lean4/4.36.0-w64-daa8b4b1/lean-init-64-02.pack.zst.bin",
+      "key": "wasm-lean4/4.36.0-wasm64/lean-init-64-02.pack.zst.bin",
       "source": "lean-init-64-02.pack.zst.bin",
       "bytes": 12961620,
       "sha256": "91f6bbed30e096d6af6e6d6a56cfdc4b2dacc71409f6dcdb1f650e36025f9c74",
@@ -86,7 +86,7 @@
     },
     {
       "name": "lean-init-64-03.pack.zst.bin",
-      "key": "wasm-lean4/4.36.0-w64-daa8b4b1/lean-init-64-03.pack.zst.bin",
+      "key": "wasm-lean4/4.36.0-wasm64/lean-init-64-03.pack.zst.bin",
       "source": "lean-init-64-03.pack.zst.bin",
       "bytes": 13364489,
       "sha256": "279e7bbe10c86053495f042903a6e7a74b5037cceccb0c146e09d4488f5efba4",
@@ -98,7 +98,7 @@
     },
     {
       "name": "lean-init-64-04.pack.zst.bin",
-      "key": "wasm-lean4/4.36.0-w64-daa8b4b1/lean-init-64-04.pack.zst.bin",
+      "key": "wasm-lean4/4.36.0-wasm64/lean-init-64-04.pack.zst.bin",
       "source": "lean-init-64-04.pack.zst.bin",
       "bytes": 11999420,
       "sha256": "92e21037fea3da1fce363478bde04bbc13f244c6f3c6c64b239ed25fc2dbf466",
@@ -110,7 +110,7 @@
     },
     {
       "name": "lean-init-64-05.pack.zst.bin",
-      "key": "wasm-lean4/4.36.0-w64-daa8b4b1/lean-init-64-05.pack.zst.bin",
+      "key": "wasm-lean4/4.36.0-wasm64/lean-init-64-05.pack.zst.bin",
       "source": "lean-init-64-05.pack.zst.bin",
       "bytes": 11926149,
       "sha256": "5802c3a5c9283a67130a60facb06c4779e694de244d3b93a365902edd677229e",
@@ -122,7 +122,7 @@
     },
     {
       "name": "lean-init-64-06.pack.zst.bin",
-      "key": "wasm-lean4/4.36.0-w64-daa8b4b1/lean-init-64-06.pack.zst.bin",
+      "key": "wasm-lean4/4.36.0-wasm64/lean-init-64-06.pack.zst.bin",
       "source": "lean-init-64-06.pack.zst.bin",
       "bytes": 12025368,
       "sha256": "a056c83209a9b66b1f32eed77fb7e7949c182dc656c4fccdbee1c7e4b07c5be0",
@@ -134,7 +134,7 @@
     },
     {
       "name": "lean-init-64-07.pack.zst.bin",
-      "key": "wasm-lean4/4.36.0-w64-daa8b4b1/lean-init-64-07.pack.zst.bin",
+      "key": "wasm-lean4/4.36.0-wasm64/lean-init-64-07.pack.zst.bin",
       "source": "lean-init-64-07.pack.zst.bin",
       "bytes": 10606071,
       "sha256": "39b2f22a2a05ef905c1823dadf2dec37c312c5d0510dafd90d8f995d2415337d",
@@ -146,7 +146,7 @@
     },
     {
       "name": "lean-init-64-08.pack.zst.bin",
-      "key": "wasm-lean4/4.36.0-w64-daa8b4b1/lean-init-64-08.pack.zst.bin",
+      "key": "wasm-lean4/4.36.0-wasm64/lean-init-64-08.pack.zst.bin",
       "source": "lean-init-64-08.pack.zst.bin",
       "bytes": 677826,
       "sha256": "a9a7a623913af6b613bfeaa2af57b8017bc9d537582fb19a4735a7d2e004c37a",
@@ -165,7 +165,7 @@
       "assets": [
         {
           "name": "lean-std-64.index.json",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/std/lean-std-64.index.json",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/std/lean-std-64.index.json",
           "source": "lean-std-64.index.json",
           "bytes": 926395,
           "sha256": "af573404e98fc420f68f17edd0baed98f8fa890cd761aa3a0b5b05ea1c0e51bf",
@@ -173,7 +173,7 @@
         },
         {
           "name": "lean-std-64-00.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/std/lean-std-64-00.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/std/lean-std-64-00.pack.zst.bin",
           "source": "lean-std-64-00.pack.zst.bin",
           "bytes": 9188715,
           "sha256": "54119bea17f86b76f0bbd195637b45855cafe0551b844c65cb1b558878da4ce0",
@@ -184,7 +184,7 @@
         },
         {
           "name": "lean-std-64-01.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/std/lean-std-64-01.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/std/lean-std-64-01.pack.zst.bin",
           "source": "lean-std-64-01.pack.zst.bin",
           "bytes": 9238456,
           "sha256": "796de0665a9dc52e6c4d7d23f498b862f05a25904eb62318cdff224286e77771",
@@ -195,7 +195,7 @@
         },
         {
           "name": "lean-std-64-02.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/std/lean-std-64-02.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/std/lean-std-64-02.pack.zst.bin",
           "source": "lean-std-64-02.pack.zst.bin",
           "bytes": 9541717,
           "sha256": "f67b6883a15c99eab2273c07636e9de8a0cb8370f27a29ead55f71341e4b7d0c",
@@ -206,7 +206,7 @@
         },
         {
           "name": "lean-std-64-03.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/std/lean-std-64-03.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/std/lean-std-64-03.pack.zst.bin",
           "source": "lean-std-64-03.pack.zst.bin",
           "bytes": 9218530,
           "sha256": "0fda3225db40742992425044e7614430a4b1732688630ffc16f67fede793b49f",
@@ -217,7 +217,7 @@
         },
         {
           "name": "lean-std-64-04.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/std/lean-std-64-04.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/std/lean-std-64-04.pack.zst.bin",
           "source": "lean-std-64-04.pack.zst.bin",
           "bytes": 9411304,
           "sha256": "49361f68314451687d873dcebd81b731c07ddb422d3f02917d03bcc1d794e966",
@@ -228,7 +228,7 @@
         },
         {
           "name": "lean-std-64-05.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/std/lean-std-64-05.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/std/lean-std-64-05.pack.zst.bin",
           "source": "lean-std-64-05.pack.zst.bin",
           "bytes": 9749735,
           "sha256": "65f5f0616cfdba34b05a2d058032742d63338a171386223ad9fb570377e872dd",
@@ -239,7 +239,7 @@
         },
         {
           "name": "lean-std-64-06.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/std/lean-std-64-06.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/std/lean-std-64-06.pack.zst.bin",
           "source": "lean-std-64-06.pack.zst.bin",
           "bytes": 9463848,
           "sha256": "36c3ee3992ceadd188868490d3ebb000b208368a897433e0c3a28b54455e9c74",
@@ -250,7 +250,7 @@
         },
         {
           "name": "lean-std-64-07.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/std/lean-std-64-07.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/std/lean-std-64-07.pack.zst.bin",
           "source": "lean-std-64-07.pack.zst.bin",
           "bytes": 9093123,
           "sha256": "c40ec1aab50569300e4d1da6ad811adf8ea9848787b856939c266129e1c34b65",
@@ -261,7 +261,7 @@
         },
         {
           "name": "lean-std-64-08.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/std/lean-std-64-08.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/std/lean-std-64-08.pack.zst.bin",
           "source": "lean-std-64-08.pack.zst.bin",
           "bytes": 9231277,
           "sha256": "ef4708bc0cd97f9950d2e7d0dab6b1bb88b139949214779541d104498124d1b2",
@@ -272,7 +272,7 @@
         },
         {
           "name": "lean-std-64-09.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/std/lean-std-64-09.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/std/lean-std-64-09.pack.zst.bin",
           "source": "lean-std-64-09.pack.zst.bin",
           "bytes": 9296703,
           "sha256": "f68e9f58f897a47abaa55469d613828d70de5be5e8670853805a9baf791302b7",
@@ -283,7 +283,7 @@
         },
         {
           "name": "lean-std-64-10.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/std/lean-std-64-10.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/std/lean-std-64-10.pack.zst.bin",
           "source": "lean-std-64-10.pack.zst.bin",
           "bytes": 9435744,
           "sha256": "6aeae205cc97e339e38ab9063772c5798694f6062813a7c94e564ebcd9772866",
@@ -294,7 +294,7 @@
         },
         {
           "name": "lean-std-64-11.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/std/lean-std-64-11.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/std/lean-std-64-11.pack.zst.bin",
           "source": "lean-std-64-11.pack.zst.bin",
           "bytes": 9250960,
           "sha256": "8fd629f937de1e0acb0d873acdeefc45eec49337fb89c90385e808ca1f3b7a1c",
@@ -305,7 +305,7 @@
         },
         {
           "name": "lean-std-64-12.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/std/lean-std-64-12.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/std/lean-std-64-12.pack.zst.bin",
           "source": "lean-std-64-12.pack.zst.bin",
           "bytes": 8952367,
           "sha256": "ca0296d58e1855193aff0e8d84ba5c71dc9bfe4c8178bcd7dbce3c436f23bcce",
@@ -316,7 +316,7 @@
         },
         {
           "name": "lean-std-64-13.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/std/lean-std-64-13.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/std/lean-std-64-13.pack.zst.bin",
           "source": "lean-std-64-13.pack.zst.bin",
           "bytes": 9027918,
           "sha256": "209676976b2b912f73ca01135298d7b97a9ae560169468a257560ebaf6461321",
@@ -327,7 +327,7 @@
         },
         {
           "name": "lean-std-64-14.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/std/lean-std-64-14.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/std/lean-std-64-14.pack.zst.bin",
           "source": "lean-std-64-14.pack.zst.bin",
           "bytes": 9049481,
           "sha256": "69b83f9e4fef0eceec984f130be3acb1011846bd5ea4b5e52517e02af868ce24",
@@ -338,7 +338,7 @@
         },
         {
           "name": "lean-std-64-15.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/std/lean-std-64-15.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/std/lean-std-64-15.pack.zst.bin",
           "source": "lean-std-64-15.pack.zst.bin",
           "bytes": 9748561,
           "sha256": "88300d814c9d1e671d8b8201206eda6ccefb7e151f889dadcbc1dc9677f28c52",
@@ -349,7 +349,7 @@
         },
         {
           "name": "lean-std-64-16.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/std/lean-std-64-16.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/std/lean-std-64-16.pack.zst.bin",
           "source": "lean-std-64-16.pack.zst.bin",
           "bytes": 9289551,
           "sha256": "40718c6cf3b4faf04bd6b55cd858c505c7d4ceaeda9ef1f398505961b0c40b15",
@@ -360,7 +360,7 @@
         },
         {
           "name": "lean-std-64-17.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/std/lean-std-64-17.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/std/lean-std-64-17.pack.zst.bin",
           "source": "lean-std-64-17.pack.zst.bin",
           "bytes": 9130916,
           "sha256": "92eb5131ec20aec72dea90699d94c57d58a27c2a1a54610d2ef667c29a671fdc",
@@ -371,7 +371,7 @@
         },
         {
           "name": "lean-std-64-18.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/std/lean-std-64-18.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/std/lean-std-64-18.pack.zst.bin",
           "source": "lean-std-64-18.pack.zst.bin",
           "bytes": 9285432,
           "sha256": "9760e9414c0ecd59dae420f76a7554fe84445f3e2668dd06ab6960983f54768c",
@@ -382,7 +382,7 @@
         },
         {
           "name": "lean-std-64-19.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/std/lean-std-64-19.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/std/lean-std-64-19.pack.zst.bin",
           "source": "lean-std-64-19.pack.zst.bin",
           "bytes": 8881228,
           "sha256": "5be97bc3a26b37b6e46826766a797aba01414a22d31d1ae247c823b418829f1d",
@@ -393,7 +393,7 @@
         },
         {
           "name": "lean-std-64-20.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/std/lean-std-64-20.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/std/lean-std-64-20.pack.zst.bin",
           "source": "lean-std-64-20.pack.zst.bin",
           "bytes": 8979163,
           "sha256": "88daffd3bdb84f0a6bfb0da88c806c696500fb7f4d9a6b6a7607f2ea9e8dc308",
@@ -404,7 +404,7 @@
         },
         {
           "name": "lean-std-64-21.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/std/lean-std-64-21.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/std/lean-std-64-21.pack.zst.bin",
           "source": "lean-std-64-21.pack.zst.bin",
           "bytes": 9057866,
           "sha256": "c1c55f68d72ec2f70f3771e0ccd11564826db2d43748ec958b9f2b3832a9b2e0",
@@ -415,7 +415,7 @@
         },
         {
           "name": "lean-std-64-22.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/std/lean-std-64-22.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/std/lean-std-64-22.pack.zst.bin",
           "source": "lean-std-64-22.pack.zst.bin",
           "bytes": 8863558,
           "sha256": "9c465a8a9303879fcd23eaf4f9308af2066e240588a24744c603640ecc5fae8c",
@@ -426,7 +426,7 @@
         },
         {
           "name": "lean-std-64-23.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/std/lean-std-64-23.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/std/lean-std-64-23.pack.zst.bin",
           "source": "lean-std-64-23.pack.zst.bin",
           "bytes": 8972456,
           "sha256": "0e14bd6ed3e15472f22c1de6d530472b7dfed2cb1cda58d2d08e10b462b1da6b",
@@ -437,7 +437,7 @@
         },
         {
           "name": "lean-std-64-24.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/std/lean-std-64-24.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/std/lean-std-64-24.pack.zst.bin",
           "source": "lean-std-64-24.pack.zst.bin",
           "bytes": 9025708,
           "sha256": "02802a95da0502250ae0bb0b601b10ee3252483b08d0bf12c393bd1a19fb07ef",
@@ -448,7 +448,7 @@
         },
         {
           "name": "lean-std-64-25.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/std/lean-std-64-25.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/std/lean-std-64-25.pack.zst.bin",
           "source": "lean-std-64-25.pack.zst.bin",
           "bytes": 8900488,
           "sha256": "c43b7bf28fedef86f606f6a1e144e77a0acab5ec0b7b2c203140b0a829459776",
@@ -459,7 +459,7 @@
         },
         {
           "name": "lean-std-64-26.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/std/lean-std-64-26.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/std/lean-std-64-26.pack.zst.bin",
           "source": "lean-std-64-26.pack.zst.bin",
           "bytes": 9193314,
           "sha256": "63b7439d393533f25ee4714c95f3a2b06e3e436f3c02febffdeb46bc21bda12a",
@@ -470,7 +470,7 @@
         },
         {
           "name": "lean-std-64-27.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/std/lean-std-64-27.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/std/lean-std-64-27.pack.zst.bin",
           "source": "lean-std-64-27.pack.zst.bin",
           "bytes": 9127106,
           "sha256": "e0398d6f59e730bcaeb76726189da73f8ea075e028c81421a2cb45d2b054c9d9",
@@ -481,7 +481,7 @@
         },
         {
           "name": "lean-std-64-28.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/std/lean-std-64-28.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/std/lean-std-64-28.pack.zst.bin",
           "source": "lean-std-64-28.pack.zst.bin",
           "bytes": 9505324,
           "sha256": "96e28d7ab66e3ad525e8e3db3dba106e44be7fdaa34cb3e4f46ae4615017ab08",
@@ -492,7 +492,7 @@
         },
         {
           "name": "lean-std-64-29.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/std/lean-std-64-29.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/std/lean-std-64-29.pack.zst.bin",
           "source": "lean-std-64-29.pack.zst.bin",
           "bytes": 9548596,
           "sha256": "a089660362dbdd2662c15bfb2f0a366b91b03db3b761c413cc64d749ab1d4462",
@@ -503,7 +503,7 @@
         },
         {
           "name": "lean-std-64-30.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/std/lean-std-64-30.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/std/lean-std-64-30.pack.zst.bin",
           "source": "lean-std-64-30.pack.zst.bin",
           "bytes": 11265791,
           "sha256": "c1a9e107aafc91b96dc030cb662b3603c235107445d2e7bcb2c04ca33358a1f9",
@@ -514,7 +514,7 @@
         },
         {
           "name": "lean-std-64-31.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/std/lean-std-64-31.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/std/lean-std-64-31.pack.zst.bin",
           "source": "lean-std-64-31.pack.zst.bin",
           "bytes": 11817037,
           "sha256": "604fe1980bbd0a914b83f68f96bd48867b30e373786a78a949d16023eed1234a",
@@ -525,7 +525,7 @@
         },
         {
           "name": "lean-std-64-32.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/std/lean-std-64-32.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/std/lean-std-64-32.pack.zst.bin",
           "source": "lean-std-64-32.pack.zst.bin",
           "bytes": 11064908,
           "sha256": "a034d3e7db1ec426dd877049c4b50fdc3cf1c78c1b428163cc29de22848e1644",
@@ -536,7 +536,7 @@
         },
         {
           "name": "lean-std-64-33.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/std/lean-std-64-33.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/std/lean-std-64-33.pack.zst.bin",
           "source": "lean-std-64-33.pack.zst.bin",
           "bytes": 10707933,
           "sha256": "9c027620a9a15c698a16864b11b5a66bb25368b72bace259584cb69aca051a41",
@@ -547,7 +547,7 @@
         },
         {
           "name": "lean-std-64-34.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/std/lean-std-64-34.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/std/lean-std-64-34.pack.zst.bin",
           "source": "lean-std-64-34.pack.zst.bin",
           "bytes": 10673654,
           "sha256": "3c92f449b7867d38e9d013f89009d7172ce942872fde3179dd1da27d3d2c7cb1",
@@ -558,7 +558,7 @@
         },
         {
           "name": "lean-std-64-35.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/std/lean-std-64-35.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/std/lean-std-64-35.pack.zst.bin",
           "source": "lean-std-64-35.pack.zst.bin",
           "bytes": 11752996,
           "sha256": "653fb36db7319427d99e9aa24ef630b9cacd4d6c77da9aa0bb6bdd4816479999",
@@ -569,7 +569,7 @@
         },
         {
           "name": "lean-std-64-36.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/std/lean-std-64-36.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/std/lean-std-64-36.pack.zst.bin",
           "source": "lean-std-64-36.pack.zst.bin",
           "bytes": 6025718,
           "sha256": "ce58e6094c620aaaaa054af80654d2191261928467e3dceb0176c3b7116d3c42",
@@ -587,7 +587,7 @@
       "assets": [
         {
           "name": "lean-mathlib-64.index.json",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/mathlib/lean-mathlib-64.index.json",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/mathlib/lean-mathlib-64.index.json",
           "source": "lean-mathlib-64.index.json",
           "bytes": 74226,
           "sha256": "35a42df3f8bc95f2b0cb23596a37d60cea4c640126a0d9132d8fe4b19af82411",
@@ -595,7 +595,7 @@
         },
         {
           "name": "lean-mathlib-64-00.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/mathlib/lean-mathlib-64-00.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/mathlib/lean-mathlib-64-00.pack.zst.bin",
           "source": "lean-mathlib-64-00.pack.zst.bin",
           "bytes": 9193209,
           "sha256": "1dda0c1bf105015998fc526da0f2f77ae18f1164a9e123b312ee1046fe4de92f",
@@ -606,7 +606,7 @@
         },
         {
           "name": "lean-mathlib-64-01.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/mathlib/lean-mathlib-64-01.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/mathlib/lean-mathlib-64-01.pack.zst.bin",
           "source": "lean-mathlib-64-01.pack.zst.bin",
           "bytes": 9487448,
           "sha256": "222c1d7b007db76cf78d5cfea7cbac1ab887d7c217612ce4fb791e10fa851cba",
@@ -617,7 +617,7 @@
         },
         {
           "name": "lean-mathlib-64-02.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/mathlib/lean-mathlib-64-02.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/mathlib/lean-mathlib-64-02.pack.zst.bin",
           "source": "lean-mathlib-64-02.pack.zst.bin",
           "bytes": 8917944,
           "sha256": "fda0a611f81d11a669e7d67d561f801031e89f05a36e96d7d666ede72e796894",
@@ -628,7 +628,7 @@
         },
         {
           "name": "lean-mathlib-64-03.pack.zst.bin",
-          "key": "wasm-lean4/4.36.0-w64-daa8b4b1/extensions/mathlib/lean-mathlib-64-03.pack.zst.bin",
+          "key": "wasm-lean4/4.36.0-wasm64/extensions/mathlib/lean-mathlib-64-03.pack.zst.bin",
           "source": "lean-mathlib-64-03.pack.zst.bin",
           "bytes": 7175359,
           "sha256": "81d6ee2e0f101a70f4fd6546171a79a2f42627be5a3e71780ade5903931195e5",
