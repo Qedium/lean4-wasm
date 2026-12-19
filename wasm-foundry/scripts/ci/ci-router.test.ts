@@ -14,7 +14,7 @@ const MANIFEST_PATH = resolve(REPO_ROOT, '.github/ci-routes.json');
 describe('显式 Fail-Closed CI 路由决策器（ci-router）', () => {
   const manifest = loadCiRoutesManifest(MANIFEST_PATH);
 
-  it('仓库 .github/ci-routes.json 符合 qedium-ci-routes-v1 契约', () => {
+  it('仓库 .github/ci-routes.json 符合 qedium-ci-routes-v2 契约', () => {
     expect(manifest.schema).toBe(CI_ROUTES_SCHEMA);
     expect(manifest.always_full_events).toEqual(
       expect.arrayContaining(['push', 'merge_group', 'workflow_dispatch']),
@@ -23,9 +23,17 @@ describe('显式 Fail-Closed CI 路由决策器（ci-router）', () => {
       expect.arrayContaining([
         '.github/ci-routes.json',
         '.github/workflows/ci.yml',
+        '.github/actions/**',
         'wasm-foundry/scripts/ci/ci-router.ts',
       ]),
     );
+    expect(manifest.known_top_level_paths).toEqual(
+      expect.arrayContaining(['wasm-foundry', 'src', 'README.md', '.github']),
+    );
+    expect(manifest.lanes.foundry_static.always).toBe(true);
+    expect(manifest.lanes.docs_only.tier).toBe('leaf');
+    expect(manifest.lanes.foundry_test.tier).toBe('root');
+    expect(manifest.lanes.cpp_wasm.tier).toBe('root');
   });
 
   it('push / merge_group / workflow_dispatch 事件一律触发全量 CI', () => {
@@ -101,6 +109,15 @@ describe('显式 Fail-Closed CI 路由决策器（ci-router）', () => {
     expect(decision.full).toBe(true);
     expect(decision.failClosed).toBe(false);
     expect(decision.alwaysFullHits).toEqual(['.github/workflows/ci.yml']);
+
+    const actionHit = evaluateCiRoutes({
+      manifest,
+      eventName: 'pull_request',
+      changedPaths: ['.github/actions/setup/action.yml'],
+    });
+    expect(actionHit.full).toBe(true);
+    expect(actionHit.failClosed).toBe(false);
+    expect(actionHit.alwaysFullHits).toEqual(['.github/actions/setup/action.yml']);
   });
 
   it('未知顶层路径或缺失 diff 边界时严格 fail-closed 回退全量 CI', () => {
@@ -143,10 +160,21 @@ describe('显式 Fail-Closed CI 路由决策器（ci-router）', () => {
     expect(() =>
       validateCiRoutesManifest({
         schema: CI_ROUTES_SCHEMA,
-        lanes: ['unknown_lane'],
         always_full_events: ['push'],
         always_full_paths: ['.github/ci-routes.json'],
-        routes: [{ prefix: 'README.md', lanes: ['docs_only'] }],
+        known_top_level_paths: ['README.md'],
+        lanes: ['foundry_static'],
+      }),
+    ).toThrow(/plain object/);
+    expect(() =>
+      validateCiRoutesManifest({
+        schema: CI_ROUTES_SCHEMA,
+        always_full_events: ['push'],
+        always_full_paths: ['.github/ci-routes.json'],
+        known_top_level_paths: ['README.md'],
+        lanes: {
+          unknown_lane: { paths: ['**'], tier: 'root', always: false },
+        },
       }),
     ).toThrow(/unknown lane/);
   });
