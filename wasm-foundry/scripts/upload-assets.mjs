@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assetSources } from './lib/manifest-sources.mjs';
+import { buildAwsArgs, sha256Hex } from './lib/publish-primitives.ts';
 import {
   classifyExistingObject,
   immutableReleasePrefix,
@@ -112,7 +113,6 @@ const bucket =
 // 主源是站点同源 /cdn/ 网关；探测时补一个可达的站点域名。
 const probeOrigin = process.env.LEAN_ASSET_ORIGIN?.trim() || 'https://criticalthinking.de5.net';
 
-const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 const md5 = (data) => createHash('md5').update(data).digest('hex');
 
 const run = (command, argv, options = {}) => {
@@ -136,13 +136,12 @@ const wrangler = (argv) => {
   run(command, ['-y', 'wrangler', ...argv], { stdio: 'inherit', encoding: undefined });
 };
 
-const awsArgs = (argv) => [
-  ...(profile ? ['--profile', profile] : []),
-  ...(endpoint ? ['--endpoint-url', endpoint] : []),
-  '--region',
-  process.env.AWS_REGION ?? 'auto',
-  ...argv,
-];
+const awsArgs = (argv) =>
+  buildAwsArgs(argv, {
+    profile,
+    endpoint,
+    region: process.env.AWS_REGION ?? 'auto',
+  });
 
 const aws = (argv, options = {}) => run('aws', awsArgs(argv), options);
 
@@ -285,7 +284,7 @@ for (const asset of assets) {
   }
   const data = readFileSync(sourcePath);
   const size = statSync(sourcePath).size;
-  const digest = sha256(data);
+  const digest = sha256Hex(data);
   if (size !== asset.bytes || digest !== asset.sha256) {
     throw new Error(`${asset.name} failed local verification (${size} bytes / ${digest})`);
   }

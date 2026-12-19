@@ -45,6 +45,17 @@ describe('生产发布 workflow 分支与环境硬门禁契约', () => {
     }
   });
 
+  it('modelscope.yml 通过 env 传递 workflow inputs，避免在 run 中直接插值', () => {
+    const content = read('.github/workflows/modelscope.yml');
+    const uploadStep = content.slice(content.indexOf("name: '上传到 ModelScope'"));
+    expect(uploadStep).toContain('INPUT_PRUNE: ${{ inputs.prune }}');
+    expect(uploadStep).toContain('INPUT_VERIFY_ONLY: ${{ inputs.verify_only }}');
+    expect(uploadStep).toContain('"$INPUT_PRUNE"');
+    expect(uploadStep).toContain('"$INPUT_VERIFY_ONLY"');
+    const runBlock = uploadStep.slice(uploadStep.indexOf('run: |'));
+    expect(runBlock).not.toContain('${{ inputs.');
+  });
+
   it('cleanup-stale-slots.yml 强制 refs/heads/main、production-assets 与 dry_run 默认 true', () => {
     const content = read('.github/workflows/cleanup-stale-slots.yml');
     expect(content).toContain("if: github.ref == 'refs/heads/main'");

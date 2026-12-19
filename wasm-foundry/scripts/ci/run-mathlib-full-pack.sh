@@ -8,6 +8,10 @@
 # 只产出 workflow artifact，不覆盖 config、不上传 R2 / Release / ModelScope。
 set -euo pipefail
 
+# 默认分片 48 MiB，与 scripts/lib/lean-module-constants.ts 的 DEFAULT_CHUNK_BYTES 保持一致。
+CHUNK_BYTES=50331648
+export CHUNK_BYTES
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 mkdir -p work work/mathlib work/mathlib-full
@@ -80,7 +84,7 @@ node scripts/mathlib-on-demand.ts \
   --mathlib-root work/mathlib \
   --lib work/mathlib-official-lib \
   --mode full \
-  --chunk-bytes 50331648 \
+  --chunk-bytes "$CHUNK_BYTES" \
   --out work/mathlib-full/ondemand
 
 # 合并目录与各包 .lake 构建目录加起来接近 10 GB；打包前释放，避免 runner 磁盘打满。
@@ -98,7 +102,7 @@ import fs from 'node:fs';
 const spec = {
   keyPrefix: `wasm-lean4/${process.env.VERSION}-wasm64/extensions`,
   level: 19,
-  chunkBytes: 50331648,
+  chunkBytes: Number(process.env.CHUNK_BYTES),
   knownExtensions: ['std', 'mathlib'],
   extensions: [
     {
