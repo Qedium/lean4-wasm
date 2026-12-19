@@ -8,7 +8,9 @@ on:
     types: [opened, reopened, ready_for_review, edited, labeled, unlabeled, synchronize]
 
 permissions:
-  contents: read
+  contents: write
+  pull-requests: write
+  issues: read
 
 concurrency:
   group: auto-merge-${{ github.event.pull_request.number }}
