@@ -62,6 +62,34 @@ describe('verify-manifest', () => {
     expect(errors.some((error) => error.includes('cacheKey'))).toBe(true);
   });
 
+  it('兼容权威源仅基于顶层 assets 计算的 cacheKey', async () => {
+    const assets = [baseAsset()];
+    const extensions = [
+      {
+        id: 'ext',
+        label: 'Ext',
+        prefix: 'wasm-lean4/4.36.0/ext',
+        requires: [],
+        assets: [
+          {
+            name: 'ext.index.json',
+            key: 'wasm-lean4/4.36.0/ext/ext.index.json',
+            bytes: 10,
+            sha256: sha('b'),
+            contentType: 'application/json',
+          },
+        ],
+      },
+    ];
+    const manifest = makeWasm32({
+      assets,
+      extensions,
+      cacheKey: computeRuntimeCacheKey('wasm32', assets, []),
+    });
+    const errors = await validateManifest(manifest, { arch: 'wasm32', rootDir: root });
+    expect(errors).toEqual([]);
+  });
+
   it('拒绝超过 25 MiB 压缩后上限的资产', async () => {
     const huge = baseAsset({ bytes: MAX_COMPRESSED_BYTES + 1 });
     const manifest = makeWasm32({ assets: [huge] });

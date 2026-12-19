@@ -381,8 +381,12 @@ export const validateManifest = async (manifest, { arch, rootDir = root }) => {
       assets,
       Array.isArray(manifest.extensions) ? manifest.extensions : [],
     );
-    if (manifest.cacheKey !== expected) {
-      fail(`cacheKey 与资产不一致：清单 ${manifest.cacheKey}，按实际发布资产重算为 ${expected}`);
+    // 兼容权威源 Qedium/lean-init-ide 仅基于顶层 assets 计算的 cacheKey（见 #71）。
+    const assetsOnly = computeRuntimeCacheKey(arch, assets, []);
+    if (manifest.cacheKey !== expected && manifest.cacheKey !== assetsOnly) {
+      fail(
+        `cacheKey 与资产不一致：清单 ${manifest.cacheKey}，按实际发布资产重算为 ${expected}（仅顶层 assets 为 ${assetsOnly}）`,
+      );
     }
   }
 
