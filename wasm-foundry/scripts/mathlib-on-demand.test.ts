@@ -3,11 +3,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  benchmarkLocality,
   buildGraph,
   buildOnDemandIndex,
+  computeHotClosures,
+  DEFAULT_HOT_ROOTS,
   DEFAULT_ROOTS,
   planChunks,
   planOnDemand,
+  renderLocalityReport,
   renderSummary,
   selectModules,
   topologicalOrder,
@@ -345,5 +349,223 @@ describe('mathlib-loader 运行时', () => {
     const result = planModules(plan(), ['Mathlib.A']);
     expect(result.modules).toEqual(['Mathlib.A', 'Mathlib.B', 'Mathlib.C', 'Mathlib.D']);
     expect(result.chunkIds).toEqual(['chunk-0000', 'chunk-0001']);
+  });
+});
+
+describe('hot-closure 局部性排序、分层分块与基准报告', () => {
+  const MiB = 1024 * 1024;
+
+  /**
+   * 构造贴近真实 Mathlib 的多闭包基准图：
+   * - 8 个 DEFAULT_HOT_ROOTS 共享底层核心模块，并各自拥有少量战术私有模块；
+   * - 大量按字母顺序穿插在热模块之间的冷门/长尾模块（如 Mathlib.Algebra.Cold*、Mathlib.Geometry.Cold*）。
+   */
+  const realisticGraph = (): Graph => {
+    const entries: Record<string, { imports: readonly string[]; bytes: number }> = {};
+
+    // 共享核心（12 MiB 合计，6 个模块各 2 MiB）
+    entries['Mathlib.Core.Base'] = { imports: [], bytes: 2 * MiB };
+    entries['Mathlib.Core.Order'] = { imports: ['Mathlib.Core.Base'], bytes: 2 * MiB };
+    entries['Mathlib.Core.Algebra'] = { imports: ['Mathlib.Core.Base'], bytes: 2 * MiB };
+    entries['Mathlib.Core.Meta'] = { imports: ['Mathlib.Core.Base'], bytes: 2 * MiB };
+    entries['Mathlib.Core.Simp'] = { imports: ['Mathlib.Core.Meta'], bytes: 2 * MiB };
+    entries['Mathlib.Core.Nat'] = {
+      imports: ['Mathlib.Core.Order', 'Mathlib.Core.Algebra'],
+      bytes: 2 * MiB,
+    };
+
+    // 每个热闭包根依赖共享核心 + 2 个私有模块（各 1.5 MiB）
+    const hotDeps: Record<string, readonly string[]> = {
+      Aesop: ['Mathlib.Core.Meta', 'Mathlib.Core.Simp'],
+      'Mathlib.Tactic.Ring': ['Mathlib.Core.Algebra', 'Mathlib.Core.Meta'],
+      'Mathlib.Tactic.NormNum': ['Mathlib.Core.Nat', 'Mathlib.Core.Simp'],
+      'Mathlib.Tactic.Linarith': ['Mathlib.Core.Order', 'Mathlib.Core.Algebra'],
+      'Mathlib.Tactic.FieldSimp': ['Mathlib.Core.Algebra', 'Mathlib.Core.Simp'],
+      'Mathlib.Tactic.Positivity': ['Mathlib.Core.Order', 'Mathlib.Core.Nat'],
+      'Mathlib.Data.Real.Basic': ['Mathlib.Core.Order', 'Mathlib.Core.Algebra'],
+      'Mathlib.Data.Nat.Prime.Basic': ['Mathlib.Core.Nat'],
+    };
+    for (const root of DEFAULT_HOT_ROOTS) {
+      const slug = root.replaceAll('.', '_');
+      const p1 = `Mathlib.Util.${slug}.Helper1`;
+      const p2 = `Mathlib.Util.${slug}.Helper2`;
+      entries[p1] = { imports: hotDeps[root] ?? [], bytes: 1.5 * MiB };
+      entries[p2] = { imports: [p1], bytes: 1.5 * MiB };
+      entries[root] = { imports: [p2], bytes: 1 * MiB };
+    }
+
+    // 穿插在字母序之间的冷门/长尾模块（共 12 个，每个 8 MiB，合计 96 MiB）
+    const coldNames = [
+      'Mathlib.Algebra.ColdA',
+      'Mathlib.Algebra.ColdB',
+      'Mathlib.CategoryTheory.ColdC',
+      'Mathlib.Combinatorics.ColdD',
+      'Mathlib.Data.ColdE',
+      'Mathlib.Data.Real.ColdF',
+      'Mathlib.Geometry.ColdG',
+      'Mathlib.MeasureTheory.ColdH',
+      'Mathlib.NumberTheory.ColdI',
+      'Mathlib.Tactic.ColdJ',
+      'Mathlib.Topology.ColdK',
+      'Mathlib.Util.ColdL',
+    ];
+    for (let i = 0; i < coldNames.length; i += 1) {
+      const name = coldNames[i]!;
+      const prev = i === 0 ? 'Mathlib.Core.Base' : coldNames[i - 1]!;
+      // 让冷模块也依赖部分核心或前序冷模块，制造真实交错
+      const extra = i % 3 === 0 ? ['Mathlib.Core.Algebra'] : [];
+      entries[name] = { imports: [prev, ...extra], bytes: 8 * MiB };
+    }
+
+    return graphOf(entries);
+  };
+
+  const assertAcyclic = (index: OnDemandIndex): void => {
+    const pos = new Map<string, number>();
+    index.chunks.forEach((c, i) => pos.set(c.id, i));
+    for (const chunk of index.chunks) {
+      const own = pos.get(chunk.id);
+      expect(own).toBeDefined();
+      for (const dep of chunk.dependsOn) {
+        const depPos = pos.get(dep);
+        expect(depPos).toBeDefined();
+        expect(depPos!).toBeLessThan(own!);
+      }
+    }
+    // 同时检查模块级依赖不指向更晚分块
+    for (const [mod, entry] of Object.entries(index.modules)) {
+      const own = pos.get(entry.chunk);
+      expect(own).toBeDefined();
+      for (const imp of entry.imports) {
+        const impEntry = index.modules[imp];
+        if (impEntry === undefined) continue;
+        const impPos = pos.get(impEntry.chunk)!;
+        expect(impPos).toBeLessThanOrEqual(own!);
+        if (impPos < own!) {
+          const chunk = index.chunks[own!]!;
+          expect(chunk.dependsOn).toContain(impEntry.chunk);
+        }
+      }
+      expect(mod.length).toBeGreaterThan(0);
+    }
+  };
+
+  it('在复杂多闭包 DAG 上严格保持分块无环与确定性（无论 Map 插入顺序）', () => {
+    const graph = realisticGraph();
+    const reversed = new Map([...graph.entries()].reverse());
+
+    const plan1 = planOnDemand(graph, {
+      mode: 'full',
+      roots: [...DEFAULT_HOT_ROOTS],
+      chunkBytes: 32 * MiB,
+      hotChunkBytes: 16 * MiB,
+      ordering: 'hot-closure',
+    });
+    const plan2 = planOnDemand(reversed, {
+      mode: 'full',
+      roots: [...DEFAULT_HOT_ROOTS],
+      chunkBytes: 32 * MiB,
+      hotChunkBytes: 16 * MiB,
+      ordering: 'hot-closure',
+    });
+
+    assertAcyclic(plan1);
+    assertAcyclic(plan2);
+    expect(plan1.indexSha256).toBe(plan2.indexSha256);
+    expect(JSON.stringify(plan1)).toBe(JSON.stringify(plan2));
+    expect(plan1.schema).toBe(1);
+  });
+
+  it('hot-closure + 分层分块显著降低热导入的分块数与下载放大比', () => {
+    const graph = realisticGraph();
+    const baseline = planOnDemand(graph, {
+      mode: 'full',
+      roots: [...DEFAULT_HOT_ROOTS],
+      chunkBytes: 32 * MiB,
+      ordering: 'baseline',
+    });
+    const improved = planOnDemand(graph, {
+      mode: 'full',
+      roots: [...DEFAULT_HOT_ROOTS],
+      chunkBytes: 32 * MiB,
+      hotChunkBytes: 16 * MiB,
+      ordering: 'hot-closure',
+    });
+
+    assertAcyclic(baseline);
+    assertAcyclic(improved);
+
+    const baseReport = benchmarkLocality(baseline, DEFAULT_HOT_ROOTS);
+    const nextReport = benchmarkLocality(improved, DEFAULT_HOT_ROOTS);
+
+    expect(baseReport.roots.length).toBe(DEFAULT_HOT_ROOTS.length);
+    expect(nextReport.roots.length).toBe(DEFAULT_HOT_ROOTS.length);
+    expect(nextReport.avgChunkCount).toBeLessThanOrEqual(baseReport.avgChunkCount);
+    expect(nextReport.avgOverfetchRatio).toBeLessThan(baseReport.avgOverfetchRatio);
+    expect(nextReport.overallOverfetchRatio).toBeLessThan(baseReport.overallOverfetchRatio);
+    // 显著改善：平均放大比至少降低 25%
+    expect(nextReport.avgOverfetchRatio).toBeLessThan(baseReport.avgOverfetchRatio * 0.75);
+  });
+
+  it('热层与冷层不混装进同一分块，并按 hotChunkBytes / chunkBytes 分层切块', () => {
+    const graph = realisticGraph();
+    const hotInfo = computeHotClosures(graph, new Set(graph.keys()), DEFAULT_HOT_ROOTS);
+    const index = planOnDemand(graph, {
+      mode: 'full',
+      roots: [...DEFAULT_HOT_ROOTS],
+      chunkBytes: 32 * MiB,
+      hotChunkBytes: 16 * MiB,
+      ordering: 'hot-closure',
+    });
+
+    expect(index.stats.hotChunkBytes).toBe(16 * MiB);
+    expect(index.stats.ordering).toBe('hot-closure');
+    expect(index.stats.hotChunkCount).toBeGreaterThan(0);
+
+    for (const chunk of index.chunks) {
+      const hasHot = chunk.modules.some((m) => hotInfo.hotModules.has(m));
+      const hasCold = chunk.modules.some((m) => !hotInfo.hotModules.has(m));
+      expect(hasHot && hasCold).toBe(false);
+      if (hasHot && chunk.modules.length > 1) {
+        expect(chunk.bytes).toBeLessThanOrEqual(16 * MiB);
+      }
+      if (hasCold && chunk.modules.length > 1) {
+        expect(chunk.bytes).toBeLessThanOrEqual(32 * MiB);
+      }
+    }
+  });
+
+  it('拒绝非正的 hotChunkBytes，并在空热根集合时安全退化', () => {
+    const graph = sampleGraph();
+    const ordered = topologicalOrder(graph, new Set(graph.keys()));
+    expect(() => planChunks(graph, ordered, 100, { hotChunkBytes: 0 })).toThrow(/hot-chunk-bytes/);
+
+    const report = benchmarkLocality(
+      planOnDemand(graph, { mode: 'full', roots: [], chunkBytes: 100 }),
+      ['NonExistent.Module'],
+    );
+    expect(report.roots).toEqual([]);
+    expect(renderLocalityReport(report)).toBe('');
+  });
+
+  it('buildOnDemandIndex 输出 locality-report.json 并在 summary.md 渲染基准表', () => {
+    const root = workspace();
+    const mathlibRoot = join(root, 'mathlib');
+    writeFile(mathlibRoot, 'mathlib4/Aesop.lean', 'import Mathlib.Tactic.Ring\n');
+    writeFile(mathlibRoot, 'mathlib4/Mathlib/Tactic/Ring.lean', 'def r := 1\n');
+    const outDir = join(root, 'out');
+    const result = buildOnDemandIndex({
+      mathlibRoot,
+      outDir,
+      mode: 'full',
+      roots: [...DEFAULT_HOT_ROOTS],
+      chunkBytes: 32 * MiB,
+      hotChunkBytes: 16 * MiB,
+    });
+    expect(result.localityReport.roots.map((r) => r.root)).toEqual(['Aesop', 'Mathlib.Tactic.Ring']);
+    const reportJson = readFileSync(join(outDir, 'locality-report.json'), 'utf8');
+    expect(reportJson).toContain('overallOverfetchRatio');
+    const summaryMd = readFileSync(join(outDir, 'summary.md'), 'utf8');
+    expect(summaryMd).toContain('热闭包局部性基准');
   });
 });
