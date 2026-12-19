@@ -67,10 +67,12 @@ jobs:
           MODELSCOPE_REPO: ${{ github.ref == 'refs/heads/main' && 'HQZMSu/lean4-assets' || 'HQZMSu/lean4-assets-staging' }}
           MODELSCOPE_STAGING_REPO: ${{ secrets.MODELSCOPE_STAGING_REPO || 'HQZMSu/lean4-assets-staging' }}
           MODELSCOPE_REPO_TYPE: dataset
+          INPUT_PRUNE: ${{ inputs.prune }}
+          INPUT_VERIFY_ONLY: ${{ inputs.verify_only }}
         run: |
           args=""
-          if [ "${{ inputs.prune }}" = "true" ]; then args="--prune"; fi
-          if [ "${{ inputs.verify_only }}" = "true" ]; then
+          if [ "$INPUT_PRUNE" = "true" ]; then args="--prune"; fi
+          if [ "$INPUT_VERIFY_ONLY" = "true" ]; then
             pnpm run upload:modelscope -- --verify-only
           else
             pnpm run upload:modelscope -- $args

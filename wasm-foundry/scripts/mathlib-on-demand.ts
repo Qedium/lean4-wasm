@@ -23,10 +23,9 @@ import {
 } from './lib/cli.ts';
 import { isMainModule } from './lib/entry.ts';
 import { requireDir } from './lib/fs-guards.ts';
+import { ARTIFACT_SUFFIXES, CORE_ROOTS, DEFAULT_CHUNK_BYTES } from './lib/lean-module-constants.ts';
 import { indexSources, readImports } from './mathlib-slice.ts';
-import { ARTIFACT_SUFFIXES, indexArtifacts } from './ci/mathlib-core-tactics.ts';
-
-const CORE_ROOTS = new Set(['Init', 'Std', 'Lean', 'Lake']);
+import { indexArtifacts } from './ci/mathlib-core-tactics.ts';
 
 /** 本科形式化数学最常用的战术根，与 mathlib-core-tactics 扩展包保持一致。 */
 export const DEFAULT_ROOTS = [
@@ -427,7 +426,9 @@ const main = (): void => {
   }
   const roots = splitList(optionalString(parsed, 'roots')) ?? [...DEFAULT_ROOTS];
   const chunkBytes =
-    parsed.flags['chunk-bytes'] === undefined ? 33554432 : requireNumber(parsed, 'chunk-bytes');
+    parsed.flags['chunk-bytes'] === undefined
+      ? DEFAULT_CHUNK_BYTES
+      : requireNumber(parsed, 'chunk-bytes');
   const maxModules =
     parsed.flags['max-modules'] === undefined ? undefined : requireNumber(parsed, 'max-modules');
   const libDir = optionalString(parsed, 'lib');

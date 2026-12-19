@@ -21,22 +21,17 @@ import {
   type FlagSpec,
 } from '../lib/cli.ts';
 import { isMainModule } from '../lib/entry.ts';
+import {
+  ARTIFACT_SUFFIXES,
+  CORE_ROOTS,
+  SUFFIX_RANK,
+  type ArtifactSuffix,
+} from '../lib/lean-module-constants.ts';
 import { indexSources, readImports } from '../mathlib-slice.ts';
 import { requireDir, requireFile } from '../lib/fs-guards.ts';
 
-const CORE_ROOTS = new Set(['Init', 'Std', 'Lean', 'Lake']);
-
-export const ARTIFACT_SUFFIXES = [
-  '.olean',
-  '.olean.server',
-  '.olean.private',
-  '.ilean',
-  '.ir',
-  '.ir.sig',
-] as const;
-export type ArtifactSuffix = (typeof ARTIFACT_SUFFIXES)[number];
-
-const SUFFIX_RANK = new Map<string, number>(ARTIFACT_SUFFIXES.map((suffix, i) => [suffix, i]));
+export { ARTIFACT_SUFFIXES };
+export type { ArtifactSuffix };
 
 export const CORE_TACTIC_ROOTS = [
   'Mathlib.Tactic.Ring',

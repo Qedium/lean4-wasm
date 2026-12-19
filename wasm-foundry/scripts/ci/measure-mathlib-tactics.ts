@@ -18,21 +18,15 @@ import {
 } from '../lib/cli.ts';
 import { isMainModule } from '../lib/entry.ts';
 import { requireDir, requireFile } from '../lib/fs-guards.ts';
+import {
+  ARTIFACT_SUFFIXES,
+  CORE_ROOTS,
+  DEFAULT_CHUNK_BYTES,
+  SUFFIX_RANK,
+  type ArtifactSuffix,
+} from '../lib/lean-module-constants.ts';
 import { indexSources, readImports } from '../mathlib-slice.ts';
 import { findLakeLibDirs } from './collect-lake-libs.ts';
-
-const CORE_ROOTS = new Set(['Init', 'Std', 'Lean', 'Lake']);
-const ARTIFACT_SUFFIXES = [
-  '.olean.private',
-  '.olean.server',
-  '.olean',
-  '.ir.sig',
-  '.ir',
-  '.ilean',
-] as const;
-type ArtifactSuffix = (typeof ARTIFACT_SUFFIXES)[number];
-
-const SUFFIX_RANK = new Map<string, number>(ARTIFACT_SUFFIXES.map((suffix, i) => [suffix, i]));
 
 export interface ArtifactFile {
   readonly suffix: ArtifactSuffix;
@@ -528,7 +522,7 @@ export const measureMathlibTactics = (options: MeasureOptions): MeasureResult =>
   const leanVersion = options.leanVersion ?? parseLeanToolchainVersion(mathlibProject);
   const mathlibTag = options.mathlibTag ?? `v${leanVersion}`;
   const level = options.zstdLevel ?? 19;
-  const chunkBytes = options.chunkBytes ?? 48 * 1024 * 1024;
+  const chunkBytes = options.chunkBytes ?? DEFAULT_CHUNK_BYTES;
   if (!Number.isInteger(level) || level < 1 || level > 22) {
     throw new CliError(`zstd level 必须是 1..22 整数，收到 ${level}`);
   }

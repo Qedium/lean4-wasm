@@ -23,6 +23,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CliError, optionalString, parseArgs, runCli, type FlagSpec } from '../lib/cli.ts';
 import { isMainModule } from '../lib/entry.ts';
+import { buildAwsArgs, buildModelScopeCredentialHelper } from '../lib/publish-primitives.ts';
 import {
   DEFAULT_MODELSCOPE_REPO,
   RELEASE_KEY_ROOT,
@@ -354,13 +355,6 @@ const defaultRun: CommandRunner = (cmd, args, options = {}) =>
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 
-const awsArgs = (endpoint: string, region: string, argv: readonly string[]): string[] => [
-  ...(endpoint ? ['--endpoint-url', endpoint] : []),
-  '--region',
-  region,
-  ...argv,
-];
-
 interface S3ListResponse {
   readonly Contents?: readonly {
     readonly Key?: string;
@@ -398,7 +392,7 @@ export const listR2SlotPrefixes = (options: {
       'json',
       ...(continuationToken ? ['--continuation-token', continuationToken] : []),
     ];
-    const raw = runner('aws', awsArgs(options.endpoint, region, argv));
+    const raw = runner('aws', buildAwsArgs(argv, { endpoint: options.endpoint, region }));
     const parsed = JSON.parse(raw || '{}') as S3ListResponse;
     for (const item of parsed.Contents ?? []) {
       if (!item.Key) continue;
@@ -455,14 +449,10 @@ export const deleteR2SlotPrefixes = (
     });
     runner(
       'aws',
-      awsArgs(options.endpoint, region, [
-        's3api',
-        'delete-objects',
-        '--bucket',
-        options.bucket,
-        '--delete',
-        payload,
-      ]),
+      buildAwsArgs(['s3api', 'delete-objects', '--bucket', options.bucket, '--delete', payload], {
+        endpoint: options.endpoint,
+        region,
+      }),
     );
   }
 
@@ -517,8 +507,7 @@ const runModelScopeCleanup = (options: {
   const runner = options.runner ?? defaultRun;
   const repoPrefix = options.repoType === 'model' ? 'models' : 'datasets';
   const repoUrl = `https://www.modelscope.cn/${repoPrefix}/${options.repo}.git`;
-  const credentialHelper =
-    '!f() { test "$1" = get && printf "username=%s\\npassword=%s\\n" "oauth2" "$MODELSCOPE_TOKEN"; }; f';
+  const credentialHelper = buildModelScopeCredentialHelper();
   const gitEnv: NodeJS.ProcessEnv = {
     ...process.env,
     MODELSCOPE_TOKEN: options.token,

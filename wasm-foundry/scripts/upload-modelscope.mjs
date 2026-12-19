@@ -17,7 +17,6 @@
  *
  * 仓库需先在 modelscope.cn 创建为公开仓库；token 在「个人中心 → 访问令牌」生成。
  */
-import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
@@ -33,6 +32,12 @@ import {
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  buildModelScopeCredentialHelper,
+  ensureLfsGitattributes,
+  sha256Hex,
+  withExponentialBackoff,
+} from './lib/publish-primitives.ts';
 import {
   STAGING_KEY_ROOT,
   classifyExistingReleaseFile,
@@ -111,8 +116,6 @@ const rootDir =
     : (requestedRoot ?? releasePrefix);
 const repoBranch = releaseRoute.branch;
 const token = process.env.MODELSCOPE_TOKEN ?? '';
-// ModelScope 的 Git 认证用户名固定是 oauth2，不是账号名。
-const gitUsername = 'oauth2';
 const dryRun = args.has('dry-run');
 const verifyOnly = args.has('verify-only');
 const prune = args.has('prune');
@@ -130,7 +133,6 @@ const extensionNames = new Set(extensionAssets.map((asset) => asset.name));
 const localFileOf = (asset) =>
   join(extensionNames.has(asset.name) ? extensionDir : assetDir, asset.name);
 const repoPrefix = repoType === 'model' ? 'models' : 'datasets';
-const sha256 = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
 
 const remoteUrl = (name) =>
   `https://modelscope.cn/${repoPrefix}/${repo}/resolve/${repoBranch}/${rootDir}/${name}`;
@@ -138,7 +140,7 @@ const repoUrl = `https://www.modelscope.cn/${repoPrefix}/${repo}.git`;
 
 // token 只通过环境变量交给 git 的临时 credential helper，不拼进 URL，
 // 避免写进 .git/config 或出现在进程参数里。
-const credentialHelper = `!f() { test "$1" = get && printf "username=%s\\npassword=%s\\n" "${gitUsername}" "$MODELSCOPE_TOKEN"; }; f`;
+const credentialHelper = buildModelScopeCredentialHelper();
 const gitEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
 
 const configureCredentials = (cwd) => {
@@ -155,29 +157,22 @@ const fail = (message) => {
   process.exit(1);
 };
 
-const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-
 const retryDelayMs = (attempt, baseMs = 1000, maxMs = 30000) =>
   Math.min(maxMs, baseMs * 2 ** (attempt - 1));
 
 /** 同步命令的指数退避重试；用于 git 上传链路。 */
-const withRetry = (label, fn, { attempts = 5, baseMs = 1000, maxMs = 30000 } = {}) => {
-  let lastError;
-  for (let attempt = 1; attempt <= attempts; attempt += 1) {
-    try {
-      return fn();
-    } catch (error) {
-      lastError = error;
-      if (attempt === attempts) break;
-      const delay = retryDelayMs(attempt, baseMs, maxMs);
-      console.warn(
-        `modelscope: ${label} 第 ${attempt}/${attempts} 次失败：${error instanceof Error ? error.message : String(error)}，${delay}ms 后重试`,
-      );
-      sleepSync(delay);
-    }
-  }
-  throw lastError;
-};
+const withRetry = (label, fn, { attempts = 5, baseMs = 1000, maxMs = 30000 } = {}) =>
+  withExponentialBackoff(
+    label,
+    fn,
+    {
+      attempts,
+      baseDelayMs: baseMs,
+      maxDelayMs: maxMs,
+      shouldRetry: () => true,
+    },
+    (line) => console.warn(`modelscope: ${line}`),
+  );
 
 // Windows 上 git 对象文件是只读的，rmSync 会报 EPERM；先清掉只读位再删。
 const removeTree = (dir) => {
@@ -224,7 +219,7 @@ const verifyLocal = () => {
     if (!existsSync(file)) fail(`本地缺少 ${asset.name}，先执行 npm run fetch:assets`);
     const bytes = readFileSync(file).length;
     if (bytes !== asset.bytes) fail(`${asset.name} 字节数 ${bytes}，清单要求 ${asset.bytes}`);
-    const digest = sha256(file);
+    const digest = sha256Hex(readFileSync(file));
     if (digest !== asset.sha256) fail(`${asset.name} sha256 与清单不一致`);
   }
   console.log(`modelscope: 本地 ${selectedAssets.length} 个资产校验通过`);
@@ -287,7 +282,7 @@ const verifyRemoteAsset = async (asset) => {
         `${asset.name} 远端 ${body.byteLength} 字节，清单要求 ${asset.bytes}`,
       );
     }
-    const digest = createHash('sha256').update(new Uint8Array(body)).digest('hex');
+    const digest = sha256Hex(new Uint8Array(body));
     if (digest !== asset.sha256) {
       throw taggedError(
         NOT_READY,
@@ -583,23 +578,7 @@ const upload = async () => {
       if (removed === 0) console.log('modelscope: 没有需要清理的旧目录');
     }
 
-    const attributes = join(work, '.gitattributes');
-    const existing = existsSync(attributes) ? readFileSync(attributes, 'utf8') : '';
-    const lfsRules = [
-      '*.bin filter=lfs diff=lfs merge=lfs -text',
-      '*.gz filter=lfs diff=lfs merge=lfs -text',
-      '*.zst filter=lfs diff=lfs merge=lfs -text',
-      '*.json filter=lfs diff=lfs merge=lfs -text',
-      '*.wasm filter=lfs diff=lfs merge=lfs -text',
-      '*.pack filter=lfs diff=lfs merge=lfs -text',
-    ];
-    let attributesText = existing;
-    for (const rule of lfsRules) {
-      if (!attributesText.includes(rule)) {
-        attributesText = `${attributesText}${attributesText.endsWith('\n') || !attributesText ? '' : '\n'}${rule}\n`;
-      }
-    }
-    if (attributesText !== existing) writeFileSync(attributes, attributesText);
+    ensureLfsGitattributes(join(work, '.gitattributes'));
 
     const target = join(work, rootDir);
     mkdirSync(target, { recursive: true });

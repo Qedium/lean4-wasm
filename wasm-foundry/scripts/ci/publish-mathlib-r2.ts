@@ -4,7 +4,6 @@
  * 并输出可直接合并进 lean-init-ide `config/lean4-wasm64-runtime.json` 的 `extensions[]` 片段（含 `depIndexAsset`）。
  */
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import {
   copyFileSync,
   existsSync,
@@ -18,6 +17,16 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { computeRuntimeCacheKey } from '../lib/cache-key.ts';
 import {
+  buildAwsArgs,
+  buildModelScopeCredentialHelper,
+  ensureLfsGitattributes,
+  sha256File,
+  withExponentialBackoff,
+  type AwsExecutor,
+  type CommandExecutor,
+  type RetryOptions,
+} from '../lib/publish-primitives.ts';
+import {
   classifyExistingObject,
   classifyExistingReleaseFile,
   immutableReleasePrefix,
@@ -27,6 +36,9 @@ import {
   resolveModelScopeRepoForRoute,
   resolveReleaseRoute,
 } from '../lib/release-paths.ts';
+
+export { withExponentialBackoff };
+export type { RetryOptions };
 
 export type ExtensionAssetEntry = {
   readonly name: string;
@@ -65,70 +77,6 @@ export type PublishPlan = {
   readonly uploadEntries: readonly UploadEntry[];
   readonly keyPrefix: string;
   readonly releaseCacheKey: string;
-};
-
-export type CommandExecutor = (
-  cmd: string,
-  args: readonly string[],
-  options?: { readonly cwd?: string; readonly env?: NodeJS.ProcessEnv },
-) => string;
-
-export type AwsExecutor = (args: readonly string[]) => string;
-
-export interface RetryOptions {
-  readonly attempts?: number;
-  readonly baseDelayMs?: number;
-  readonly maxDelayMs?: number;
-  readonly sleep?: (ms: number) => void;
-  readonly shouldRetry?: (error: unknown) => boolean;
-}
-
-const DEFAULT_NON_RETRYABLE =
-  /(^|\D)(400|401|403|412)(\D|$)|Forbidden|AccessDenied|InvalidAccessKeyId|SignatureDoesNotMatch|PreconditionFailed/i;
-
-const defaultShouldRetry = (error: unknown): boolean => {
-  const message = error instanceof Error ? error.message : String(error);
-  return !DEFAULT_NON_RETRYABLE.test(message);
-};
-
-const defaultSleep = (ms: number): void => {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-};
-
-/** 指数退避重试（同步执行器版本），失败次数耗尽后抛出最后一次错误。 */
-export const withExponentialBackoff = <T>(
-  label: string,
-  fn: () => T,
-  options: RetryOptions = {},
-  log: (line: string) => void = (line) => console.log(line),
-): T => {
-  const attempts = options.attempts ?? 5;
-  const baseDelayMs = options.baseDelayMs ?? 500;
-  const maxDelayMs = options.maxDelayMs ?? 8000;
-  const sleep = options.sleep ?? defaultSleep;
-  const shouldRetry = options.shouldRetry ?? defaultShouldRetry;
-  let lastError: unknown;
-  for (let attempt = 1; attempt <= attempts; attempt += 1) {
-    try {
-      return fn();
-    } catch (error) {
-      lastError = error;
-      if (attempt === attempts || !shouldRetry(error)) break;
-      const delay = Math.min(maxDelayMs, baseDelayMs * 2 ** (attempt - 1));
-      const message = error instanceof Error ? error.message : String(error);
-      log(`${label} 第 ${attempt}/${attempts} 次失败：${message}，${delay}ms 后重试`);
-      sleep(delay);
-    }
-  }
-  throw lastError;
-};
-
-const sha256File = (filePath: string): { bytes: number; sha256: string } => {
-  const buf = readFileSync(filePath);
-  return {
-    bytes: buf.byteLength,
-    sha256: createHash('sha256').update(buf).digest('hex'),
-  };
 };
 
 const deriveKeyPrefix = (assets: readonly ExtensionAssetEntry[]): string => {
@@ -288,18 +236,21 @@ export const uploadPlanToR2 = (options: {
       `S3 head-object ${key}`,
       () => {
         try {
-          const headRaw = execAws([
-            '--endpoint-url',
-            options.endpoint,
-            's3api',
-            'head-object',
-            '--bucket',
-            options.bucket,
-            '--key',
-            key,
-            '--output',
-            'json',
-          ]);
+          const headRaw = execAws(
+            buildAwsArgs(
+              [
+                's3api',
+                'head-object',
+                '--bucket',
+                options.bucket,
+                '--key',
+                key,
+                '--output',
+                'json',
+              ],
+              { endpoint: options.endpoint },
+            ),
+          );
           return JSON.parse(headRaw) as {
             ContentLength?: number;
             ETag?: string;
@@ -366,28 +317,31 @@ export const uploadPlanToR2 = (options: {
       withExponentialBackoff(
         `S3 put-object ${entry.key}`,
         () => {
-          execAws([
-            '--endpoint-url',
-            options.endpoint,
-            's3api',
-            'put-object',
-            '--bucket',
-            options.bucket,
-            '--key',
-            entry.key,
-            '--body',
-            entry.filePath,
-            '--content-type',
-            entry.contentType,
-            '--cache-control',
-            'public,max-age=31536000,immutable',
-            '--checksum-sha256',
-            checksumSha256,
-            '--metadata',
-            `sha256=${entry.sha256},bytes=${entry.bytes}`,
-            '--if-none-match',
-            '*',
-          ]);
+          execAws(
+            buildAwsArgs(
+              [
+                's3api',
+                'put-object',
+                '--bucket',
+                options.bucket,
+                '--key',
+                entry.key,
+                '--body',
+                entry.filePath,
+                '--content-type',
+                entry.contentType,
+                '--cache-control',
+                'public,max-age=31536000,immutable',
+                '--checksum-sha256',
+                checksumSha256,
+                '--metadata',
+                `sha256=${entry.sha256},bytes=${entry.bytes}`,
+                '--if-none-match',
+                '*',
+              ],
+              { endpoint: options.endpoint },
+            ),
+          );
         },
         retry,
         log,
@@ -425,15 +379,6 @@ export const uploadPlanToR2 = (options: {
 
   return { uploaded, skipped };
 };
-
-const LFS_RULES = [
-  '*.bin filter=lfs diff=lfs merge=lfs -text',
-  '*.gz filter=lfs diff=lfs merge=lfs -text',
-  '*.zst filter=lfs diff=lfs merge=lfs -text',
-  '*.json filter=lfs diff=lfs merge=lfs -text',
-  '*.wasm filter=lfs diff=lfs merge=lfs -text',
-  '*.pack filter=lfs diff=lfs merge=lfs -text',
-] as const;
 
 const defaultCmdExecutor: CommandExecutor = (cmd, args, options) =>
   execFileSync(cmd, [...args], {
@@ -493,8 +438,7 @@ export const uploadPlanToModelScope = (options: {
     GIT_TERMINAL_PROMPT: '0',
     GIT_LFS_SKIP_SMUDGE: '1',
   };
-  const helper =
-    '!f() { test "$1" = get && printf "username=%s\\npassword=%s\\n" "oauth2" "$MODELSCOPE_TOKEN"; }; f';
+  const helper = buildModelScopeCredentialHelper();
 
   rmSync(options.workDir, { recursive: true, force: true });
   withExponentialBackoff(
@@ -540,13 +484,7 @@ export const uploadPlanToModelScope = (options: {
   );
 
   const attrPath = path.join(options.workDir, '.gitattributes');
-  let attrs = existsSync(attrPath) ? readFileSync(attrPath, 'utf8') : '';
-  for (const rule of LFS_RULES) {
-    if (!attrs.includes(rule)) {
-      attrs = `${attrs}${attrs && !attrs.endsWith('\n') ? '\n' : ''}${rule}\n`;
-    }
-  }
-  writeFileSync(attrPath, attrs);
+  ensureLfsGitattributes(attrPath);
 
   // 清理历史误落在 `<prefix>/extensions/<extensionId>` 下的重复子目录，保持与前端 `assetSources()` 扁平布局一致。
   const staleNestedDir = path.join(
