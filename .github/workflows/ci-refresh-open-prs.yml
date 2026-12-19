@@ -1,0 +1,36 @@
+name: Refresh Stale Open PRs (Domino v2)
+
+# Fail-closed caller for Qedium/.github reusable Domino v2 refresh workflow.
+# Uses pull_request (never pull_request_target) with a same-repo guard; the
+# called workflow requires contents: read, pull-requests: write, actions: write.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [ready_for_review, unlabeled]
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-refresh-open-prs-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  refresh-open-prs:
+    name: Refresh Open PRs Affected by Base Gate Updates
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    uses: Qedium/.github/.github/workflows/ci-refresh-open-prs.yml@51315bb41df335b6f132062df5d27a88a58aef11 # main
+    with:
+      base_branch: main
+      ci_workflow: ci.yml
+      control_plane_ref: 51315bb41df335b6f132062df5d27a88a58aef11
+    secrets:
+      ci_bot_token: ${{ secrets.CI_BOT_TOKEN }}
+    permissions:
+      contents: read
+      pull-requests: write
+      actions: write
