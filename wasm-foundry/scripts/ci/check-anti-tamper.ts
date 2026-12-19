@@ -27,7 +27,7 @@ export const PROTECTED_GATE_EXACT = new Set([
   'wasm-foundry/scripts/ci/check-anti-tamper.ts',
   'wasm-foundry/scripts/ci/check-pr-body.ts',
   'wasm-foundry/scripts/ci/sync-issue-checklist.ts',
-  'wasm-foundry/scripts/ci/trae-hook-guard.mjs',
+  '.github/trae-hook-guard.json',
   'wasm-foundry/scripts/ci/run-cpp-sanitizer-gate.ts',
   'wasm-foundry/scripts/ci/check-abi-diff.ts',
   'wasm-foundry/scripts/ci/verify-dual-checkers.ts',

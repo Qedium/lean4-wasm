@@ -4,13 +4,14 @@
     "[Qedium lean4-wasm Agent Rules / 协作铁律]",
     "1. 4-Lane Claim Lock / 四车道认领锁: Claim an issue with `lane:agent-1..4,status:in-progress` before coding; never push directly to `main`; 1 issue = 1 branch = 1 PR.",
     "2. Upstream Soft-Fork & DIV-ID / 软 Fork 与差异登记: Keep upstream `leanprover/lean4` deltas minimal and tracked via DIV-IDs; preserve all 6 artifact types (including `.olean.private` & `.ir`); never run heavy `wasm-opt` / full Emscripten or kernel builds locally in the ~3.8 GB cloud sandbox.",
-    "3. Anti-Tamper Boundaries / 防篡改红线: Never modify `.github/workflows/**`, `.github/actions/**`, `.trae/hooks.json`, `wasm-foundry/scripts/ci/check-*`, `wasm-foundry/scripts/verify-*`, `wasm-foundry/scripts/ci/trae-hook-guard.mjs`, or `AGENTS.md` without `allow-gate-edit`; never write root `TODO.md`.",
+    "3. Anti-Tamper Boundaries / 防篡改红线: Never modify `.github/workflows/**`, `.github/actions/**`, `.trae/hooks.json`, `.github/trae-hook-guard.json`, `wasm-foundry/scripts/ci/check-*`, `wasm-foundry/scripts/verify-*`, or `AGENTS.md` without `allow-gate-edit`; never write root `TODO.md`.",
     "4. Bilingual PR Format / 双语 PR 门禁: Conventional Commits English title; `<details><summary>简体中文</summary>...</details>` BEFORE `## Summary`; `## Verification` with `- [x]` checkboxes (`human:fast-track` exempts urgent human PRs). 5. Stop Discipline / 释放槽位: Once PR is OPEN, CI is green, and working tree is clean & pushed, stop immediately to release the lane slot."
   ],
   "heavySandboxGuard": true,
   "humanGateLabels": ["review:deep", "impact:tcb", "human:architecture", "needs-human-review"],
   "protectedExact": [
     ".trae/hooks.json",
+    ".github/trae-hook-guard.json",
     "AGENTS.md",
     "wasm-foundry/vitest.config.ts",
     "wasm-foundry/eslint.config.mjs",
@@ -19,8 +20,7 @@
   "protectedPrefixes": [".github/workflows/", ".github/actions/"],
   "protectedRegexes": [
     "^wasm-foundry/scripts/verify-(?:manifest|docs|narrative)\\.mjs$",
-    "^wasm-foundry/scripts/ci/(?:run-cpp-sanitizer-gate|check-anti-tamper|check-pr-body)\\.ts$",
-    "^wasm-foundry/scripts/ci/trae-hook-guard\\.mjs$"
+    "^wasm-foundry/scripts/ci/(?:run-cpp-sanitizer-gate|check-anti-tamper|check-pr-body)\\.ts$"
   ],
   "localGates": [
     ["pnpm", "--dir", "wasm-foundry", "run", "lint"],

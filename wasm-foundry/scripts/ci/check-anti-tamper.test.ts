@@ -4,12 +4,14 @@ import { evaluateAntiTamper, isProtectedGatePath } from './check-anti-tamper.ts'
 describe('lean4-wasm 防篡改门禁（Anti-Tamper）', () => {
   it('识别所有受保护 CI/Sanitizer/ABI/脚本与 Trae 监工路径', () => {
     expect(isProtectedGatePath('.github/workflows/native-consistency-gate.yml')).toBe(true);
+    expect(isProtectedGatePath('.github/trae-hook-guard.json')).toBe(true);
     expect(isProtectedGatePath('.trae/hooks.json')).toBe(true);
     expect(isProtectedGatePath('AGENTS.md')).toBe(true);
     expect(isProtectedGatePath('wasm-foundry/scripts/ci/run-cpp-sanitizer-gate.ts')).toBe(true);
     expect(isProtectedGatePath('./wasm-foundry/scripts/lib/divergences.ts')).toBe(true);
 
     expect(isProtectedGatePath('src/library/ir_interpreter.cpp')).toBe(false);
+    expect(isProtectedGatePath('wasm-foundry/scripts/ci/trae-hook-guard.mjs')).toBe(false);
     expect(isProtectedGatePath('wasm-foundry/scripts/lib/cpp-memory-corpus.ts')).toBe(false);
     expect(isProtectedGatePath('wasm-foundry/scripts/verify-narrative.test.mjs')).toBe(false);
     expect(isProtectedGatePath('wasm-foundry/scripts/ci/check-anti-tamper.test.ts')).toBe(false);
