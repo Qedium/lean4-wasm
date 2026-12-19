@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node wasm-foundry/scripts/ci/trae-hook-guard.mjs --event SessionStart",
+            "command": "node ../.github/scripts/trae-hook-guard.mjs --config .github/trae-hook-guard.json --event SessionStart",
             "timeout": 10
           }
         ]
@@ -18,7 +18,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node wasm-foundry/scripts/ci/trae-hook-guard.mjs --event PreToolUse",
+            "command": "node ../.github/scripts/trae-hook-guard.mjs --config .github/trae-hook-guard.json --event PreToolUse",
             "timeout": 10
           }
         ]
@@ -30,7 +30,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node wasm-foundry/scripts/ci/trae-hook-guard.mjs --event Stop",
+            "command": "node ../.github/scripts/trae-hook-guard.mjs --config .github/trae-hook-guard.json --event Stop",
             "timeout": 120
           }
         ]
