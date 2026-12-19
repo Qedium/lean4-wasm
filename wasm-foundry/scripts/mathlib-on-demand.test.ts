@@ -562,7 +562,10 @@ describe('hot-closure 局部性排序、分层分块与基准报告', () => {
       chunkBytes: 32 * MiB,
       hotChunkBytes: 16 * MiB,
     });
-    expect(result.localityReport.roots.map((r) => r.root)).toEqual(['Aesop', 'Mathlib.Tactic.Ring']);
+    expect(result.localityReport.roots.map((r) => r.root)).toEqual([
+      'Aesop',
+      'Mathlib.Tactic.Ring',
+    ]);
     const reportJson = readFileSync(join(outDir, 'locality-report.json'), 'utf8');
     expect(reportJson).toContain('overallOverfetchRatio');
     const summaryMd = readFileSync(join(outDir, 'summary.md'), 'utf8');
