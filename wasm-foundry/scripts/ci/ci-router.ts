@@ -1,7 +1,7 @@
 /**
  * 显式 Fail-Closed CI 路由决策器（CI Manifest Router）：
- * 基于 `.github/ci-routes.json`（schema: `qedium-ci-routes-v1`）将变更路径映射至 CI 执行车道。
- * 任何未知顶层路径、缺失 diff 边界、或命中 `always_full_events` / `always_full_paths` 时，
+ * 基于 `.github/ci-routes.json`（schema: `qedium-ci-routes-v2`）将变更路径映射至 CI 执行车道。
+ * 任何未知顶层路径、未匹配路径、缺失 diff 边界、或命中 `always_full_events` / `always_full_paths` 时，
  * 一律 fail-closed 回退至全量执行，避免漏跑关键门禁。
  */
 import { execFileSync } from 'node:child_process';
@@ -10,9 +10,10 @@ import { resolve } from 'node:path';
 import { optionalString, parseArgs, runCli, type FlagSpec } from '../lib/cli.ts';
 import { isMainModule } from '../lib/entry.ts';
 
-export const CI_ROUTES_SCHEMA = 'qedium-ci-routes-v1';
+export const CI_ROUTES_SCHEMA = 'qedium-ci-routes-v2';
 
 export type CiLane = 'foundry_static' | 'foundry_test' | 'cpp_wasm' | 'docs_only';
+export type LaneTier = 'root' | 'leaf';
 
 export const KNOWN_LANES: readonly CiLane[] = [
   'foundry_static',
@@ -27,17 +28,18 @@ const EXECUTION_LANES: readonly Exclude<CiLane, 'docs_only'>[] = [
   'cpp_wasm',
 ];
 
-export interface CiRouteEntry {
-  readonly prefix: string;
-  readonly lanes: readonly CiLane[];
+export interface CiLaneConfig {
+  readonly paths: readonly string[];
+  readonly tier: LaneTier;
+  readonly always: boolean;
 }
 
 export interface CiRoutesManifest {
   readonly schema: typeof CI_ROUTES_SCHEMA;
-  readonly lanes: readonly CiLane[];
   readonly always_full_events: readonly string[];
   readonly always_full_paths: readonly string[];
-  readonly routes: readonly CiRouteEntry[];
+  readonly known_top_level_paths: readonly string[];
+  readonly lanes: Record<CiLane, CiLaneConfig>;
 }
 
 export interface CiRouteDecision {
@@ -53,13 +55,69 @@ export interface CiRouteDecision {
 }
 
 export const normalizeRoutePath = (raw: string): string =>
-  raw.trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
+  raw
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^(?:\.\/)+/, '')
+    .replace(/^\/+/, '');
+
+const topLevelSegment = (normalizedPath: string): string => {
+  const slashIndex = normalizedPath.indexOf('/');
+  return slashIndex === -1 ? normalizedPath : normalizedPath.slice(0, slashIndex);
+};
+
+const isDocFile = (normalizedPath: string): boolean =>
+  normalizedPath.endsWith('.md') ||
+  normalizedPath.startsWith('docs/') ||
+  normalizedPath.startsWith('profile/');
+
+const globToRegExp = (pattern: string): RegExp => {
+  const normalized = normalizeRoutePath(pattern);
+  let regex = '^';
+  let i = 0;
+
+  while (i < normalized.length) {
+    const ch = normalized[i] ?? '';
+    if (ch === '*') {
+      if (normalized[i + 1] === '*') {
+        if (normalized[i + 2] === '/') {
+          regex += '(?:.+/)?';
+          i += 3;
+          continue;
+        }
+        regex += '.*';
+        i += 2;
+        continue;
+      }
+      regex += '[^/]*';
+      i += 1;
+      continue;
+    }
+    if (ch === '?') {
+      regex += '[^/]';
+      i += 1;
+      continue;
+    }
+    if (/[.+^${}()|[\]\\]/.test(ch)) {
+      regex += `\\${ch}`;
+    } else {
+      regex += ch;
+    }
+    i += 1;
+  }
+
+  regex += '$';
+  return new RegExp(regex);
+};
 
 export const matchPathRule = (normalizedPath: string, rule: string): boolean => {
   const cleanRule = normalizeRoutePath(rule);
   if (!cleanRule) return false;
   if (cleanRule.endsWith('/')) {
     return normalizedPath.startsWith(cleanRule);
+  }
+  if (cleanRule.includes('*') || cleanRule.includes('?')) {
+    return globToRegExp(cleanRule).test(normalizedPath);
   }
   return normalizedPath === cleanRule;
 };
@@ -75,7 +133,6 @@ export const validateCiRoutesManifest = (raw: unknown): CiRoutesManifest => {
     );
   }
 
-  const laneSet = new Set<string>(KNOWN_LANES);
   const checkStringArray = (field: string): string[] => {
     const val = obj[field];
     if (!Array.isArray(val) || val.length === 0) {
@@ -91,47 +148,56 @@ export const validateCiRoutesManifest = (raw: unknown): CiRoutesManifest => {
     return items;
   };
 
-  const lanes = checkStringArray('lanes');
-  for (const lane of lanes) {
-    if (!laneSet.has(lane)) {
-      throw new Error(`CI routes manifest declares unknown lane "${lane}".`);
-    }
-  }
   const alwaysFullEvents = checkStringArray('always_full_events');
   const alwaysFullPaths = checkStringArray('always_full_paths');
+  const knownTopLevelPaths = checkStringArray('known_top_level_paths');
 
-  const rawRoutes = obj.routes;
-  if (!Array.isArray(rawRoutes) || rawRoutes.length === 0) {
-    throw new Error('CI routes manifest field "routes" must be a non-empty array.');
+  const rawLanes = obj.lanes;
+  if (!rawLanes || typeof rawLanes !== 'object' || Array.isArray(rawLanes)) {
+    throw new Error('CI routes manifest field "lanes" must be a non-null plain object.');
   }
-  const routes: CiRouteEntry[] = [];
-  for (const entry of rawRoutes) {
-    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
-      throw new Error('CI routes manifest contains invalid route entry.');
+
+  const laneSet = new Set<string>(KNOWN_LANES);
+  const parsedLanes: Partial<Record<CiLane, CiLaneConfig>> = {};
+
+  for (const [laneName, config] of Object.entries(rawLanes as Record<string, unknown>)) {
+    if (!laneSet.has(laneName)) {
+      throw new Error(`CI routes manifest declares unknown lane "${laneName}".`);
     }
-    const rec = entry as Record<string, unknown>;
-    if (typeof rec.prefix !== 'string' || !rec.prefix.trim()) {
-      throw new Error('CI route entry is missing a non-empty "prefix".');
+    if (!config || typeof config !== 'object' || Array.isArray(config)) {
+      throw new Error(`CI lane "${laneName}" must be a JSON object.`);
     }
-    if (!Array.isArray(rec.lanes) || rec.lanes.length === 0) {
-      throw new Error(`CI route "${rec.prefix}" must declare at least one lane.`);
+    const rec = config as Record<string, unknown>;
+    if (!Array.isArray(rec.paths) || rec.paths.length === 0) {
+      throw new Error(`CI lane "${laneName}" field "paths" must be a non-empty array.`);
     }
-    const entryLanes: CiLane[] = [];
-    for (const lane of rec.lanes) {
-      if (typeof lane !== 'string' || !laneSet.has(lane)) {
-        throw new Error(`CI route "${rec.prefix}" references unknown lane "${String(lane)}".`);
+    const paths: string[] = [];
+    for (const p of rec.paths) {
+      if (typeof p !== 'string' || !p.trim()) {
+        throw new Error(`CI lane "${laneName}" field "paths" contains invalid entry.`);
       }
-      entryLanes.push(lane as CiLane);
+      paths.push(p.trim());
     }
-    routes.push({ prefix: rec.prefix.trim(), lanes: entryLanes });
+    if (rec.tier !== undefined && rec.tier !== 'root' && rec.tier !== 'leaf') {
+      throw new Error(`CI lane "${laneName}" has invalid tier "${String(rec.tier)}".`);
+    }
+    const tier: LaneTier = rec.tier === 'leaf' ? 'leaf' : 'root';
+    const always = Boolean(rec.always);
+    parsedLanes[laneName as CiLane] = { paths, tier, always };
+  }
+
+  for (const lane of KNOWN_LANES) {
+    if (!parsedLanes[lane]) {
+      throw new Error(`CI routes manifest is missing required lane "${lane}".`);
+    }
   }
 
   return {
     schema: CI_ROUTES_SCHEMA,
-    lanes: lanes as CiLane[],
     always_full_events: alwaysFullEvents,
     always_full_paths: alwaysFullPaths,
-    routes,
+    known_top_level_paths: knownTopLevelPaths,
+    lanes: parsedLanes as Record<CiLane, CiLaneConfig>,
   };
 };
 
@@ -153,24 +219,6 @@ const emptyLaneMap = (): Record<CiLane, boolean> => ({
   cpp_wasm: false,
   docs_only: false,
 });
-
-const findBestRoute = (
-  normalizedPath: string,
-  routes: readonly CiRouteEntry[],
-): CiRouteEntry | null => {
-  let best: CiRouteEntry | null = null;
-  let bestLen = -1;
-  for (const route of routes) {
-    if (matchPathRule(normalizedPath, route.prefix)) {
-      const len = normalizeRoutePath(route.prefix).length;
-      if (len > bestLen) {
-        best = route;
-        bestLen = len;
-      }
-    }
-  }
-  return best;
-};
 
 export const evaluateCiRoutes = (options: {
   readonly manifest: CiRoutesManifest;
@@ -226,28 +274,58 @@ export const evaluateCiRoutes = (options: {
     };
   }
 
+  const knownTop = new Set(
+    manifest.known_top_level_paths.map((entry) => normalizeRoutePath(entry).replace(/\/+$/, '')),
+  );
   const alwaysFullHits: string[] = [];
   const unmatchedPaths: string[] = [];
   const matchedLanes = emptyLaneMap();
   let allDocsOnly = true;
 
+  for (const lane of KNOWN_LANES) {
+    if (manifest.lanes[lane].always) {
+      matchedLanes[lane] = true;
+    }
+  }
+
   for (const path of changedPaths) {
     if (manifest.always_full_paths.some((rule) => matchPathRule(path, rule))) {
       alwaysFullHits.push(path);
     }
-    const route = findBestRoute(path, manifest.routes);
-    if (!route) {
+
+    if (!knownTop.has(topLevelSegment(path))) {
       unmatchedPaths.push(path);
       allDocsOnly = false;
       continue;
     }
-    for (const lane of route.lanes) {
+
+    if (isDocFile(path)) {
+      matchedLanes.docs_only = true;
+      continue;
+    }
+
+    const hitLanes: CiLane[] = [];
+    for (const lane of KNOWN_LANES) {
+      const def = manifest.lanes[lane];
+      if (def.always) continue;
+      if (def.paths.some((rule) => matchPathRule(path, rule))) {
+        hitLanes.push(lane);
+      }
+    }
+
+    if (hitLanes.length === 0) {
+      unmatchedPaths.push(path);
+      allDocsOnly = false;
+      continue;
+    }
+
+    for (const lane of hitLanes) {
       matchedLanes[lane] = true;
     }
     if (
-      !route.lanes.includes('docs_only') ||
-      route.lanes.includes('foundry_test') ||
-      route.lanes.includes('cpp_wasm')
+      !hitLanes.includes('docs_only') ||
+      hitLanes.includes('foundry_test') ||
+      hitLanes.includes('cpp_wasm')
     ) {
       allDocsOnly = false;
     }
@@ -349,7 +427,7 @@ const main = (): void => {
 
   if (parsed.flags['validate-only'] === true) {
     process.stdout.write(
-      `CI Manifest Router: ${manifest.schema} validated (${manifest.routes.length} routes, ${manifest.always_full_paths.length} always-full paths).\n`,
+      `CI Manifest Router: ${manifest.schema} validated (${Object.keys(manifest.lanes).length} lanes, ${manifest.always_full_paths.length} always-full paths, ${manifest.known_top_level_paths.length} known top-level paths).\n`,
     );
     return;
   }

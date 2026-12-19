@@ -14,6 +14,8 @@ on:
 
 permissions:
   contents: read
+  pull-requests: write
+  actions: write
 
 concurrency:
   group: ci-refresh-open-prs-${{ github.repository }}
