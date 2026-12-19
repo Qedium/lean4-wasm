@@ -115,7 +115,6 @@ const NON_BUILD_TOOLING_EXACT = new Set([
   'wasm-foundry/scripts/ci/check-anti-tamper.ts',
   'wasm-foundry/scripts/ci/check-pr-body.ts',
   'wasm-foundry/scripts/ci/sync-issue-checklist.ts',
-  'wasm-foundry/scripts/ci/trae-hook-guard.mjs',
   'wasm-foundry/scripts/ci/plan-verification.ts',
   'wasm-foundry/scripts/ci/plan-step.sh',
   'wasm-foundry/scripts/ci/audit-upstream.sh',

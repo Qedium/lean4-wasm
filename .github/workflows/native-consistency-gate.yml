@@ -17,7 +17,6 @@ on:
       - '!wasm-foundry/scripts/ci/check-anti-tamper.ts'
       - '!wasm-foundry/scripts/ci/check-pr-body.ts'
       - '!wasm-foundry/scripts/ci/sync-issue-checklist.ts'
-      - '!wasm-foundry/scripts/ci/trae-hook-guard.mjs'
       - 'wasm-foundry/docs/DIVERGENCES.md'
       - '.github/workflows/native-consistency-gate.yml'
   pull_request:
@@ -31,7 +30,6 @@ on:
       - '!wasm-foundry/scripts/ci/check-anti-tamper.ts'
       - '!wasm-foundry/scripts/ci/check-pr-body.ts'
       - '!wasm-foundry/scripts/ci/sync-issue-checklist.ts'
-      - '!wasm-foundry/scripts/ci/trae-hook-guard.mjs'
       - 'wasm-foundry/docs/DIVERGENCES.md'
       - '.github/workflows/native-consistency-gate.yml'
   schedule:
