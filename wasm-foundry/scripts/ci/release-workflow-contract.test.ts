@@ -72,6 +72,22 @@ describe('生产发布 workflow 分支与环境硬门禁契约', () => {
     expect(content).toContain('wasm-foundry/config/lean4-wasm64-runtime.json');
     expect(content).toContain('scripts/ci/verify-live-manifest.ts');
   });
+
+  it('PR 标签/正文治理门禁独立于 ci.yml，避免并发打标取消 required check', () => {
+    const ci = read('.github/workflows/ci.yml');
+    const ciPrTypes = /pull_request:\s*\r?\n\s*types:\s*\[([^\]]+)\]/.exec(ci)?.[1] ?? '';
+    expect(ciPrTypes).not.toContain('labeled');
+    expect(ciPrTypes).not.toContain('unlabeled');
+    expect(ciPrTypes).not.toContain('edited');
+
+    const gov = read('.github/workflows/pr-governance.yml');
+    expect(gov).toContain('check-anti-tamper.ts');
+    expect(gov).toContain('check-pr-body.ts');
+    expect(gov).toContain('labeled');
+    expect(gov).toContain('edited');
+    expect(gov).toContain('fetch-depth: 1');
+    expect(gov).toContain('contents: read');
+  });
 });
 
 describe('发布脚本不可变路径与防覆盖契约', () => {

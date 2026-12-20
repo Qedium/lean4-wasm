@@ -20,7 +20,8 @@ This directory maintains the architectural decisions, intentional divergence reg
 
 | Workflow | Category | Responsibility |
 | --- | --- | --- |
-| [ci.yml](../../.github/workflows/ci.yml) | Gate | `wasm-foundry` static checks (`actionlint`, dependency audit, anti-tamper, PR body, format/lint/typecheck/manifest/docs/narrative) and Vitest coverage |
+| [ci.yml](../../.github/workflows/ci.yml) | Gate | `wasm-foundry` static checks (`actionlint`, dependency audit, format/lint/typecheck/manifest/docs/narrative/upstream lock) and Vitest coverage (`opened`/`synchronize`/`reopened` only to avoid label-event cancellations) |
+| [pr-governance.yml](../../.github/workflows/pr-governance.yml) | Gate | Lightweight zero-dependency PR governance gate (`check-anti-tamper.ts`, `check-pr-body.ts`) triggered on label and body edits |
 | [cpp-gate.yml](../../.github/workflows/cpp-gate.yml) | Gate | Soft-fork C++ ASan/UBSan memory safety and `clang-tidy` gate |
 | [native-consistency-gate.yml](../../.github/workflows/native-consistency-gate.yml) | Gate | Native side of the 5-layer behavioral consistency gate and dual independent kernel checks |
 | [codeql.yml](../../.github/workflows/codeql.yml) | Security | CodeQL static security analysis |

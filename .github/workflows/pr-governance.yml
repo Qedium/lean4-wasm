@@ -1,0 +1,47 @@
+name: CI · PR 治理门禁
+run-name: CI · PR 治理 · ${{ github.head_ref || github.ref_name }}
+
+# 轻量零依赖治理门禁：监听 PR 标题、正文、标签与提交变动，避免因改正文或打标签取消/重跑完整工具链 CI。
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-governance-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  governance:
+    name: PR 治理门禁
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: wasm-foundry
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # lean4-wasm 含 15 年上游历史，禁止全量 fetch-depth: 0；仅浅克隆 HEAD，按需浅拉 BASE。
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '24'
+      - name: '防篡改门禁（Anti-Tamper）'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          PR_LABELS_JSON: ${{ toJSON(github.event.pull_request.labels) }}
+        run: |
+          if ! git -C "$GITHUB_WORKSPACE" rev-parse --verify -q "${BASE}^{commit}" > /dev/null; then
+            git -C "$GITHUB_WORKSPACE" fetch --no-tags --filter=blob:none --depth=1 origin "$BASE"
+          fi
+          node scripts/ci/check-anti-tamper.ts --base "$BASE" --repo "$GITHUB_WORKSPACE"
+      - name: 'PR 描述防摆设门禁（PR Body）'
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_LABELS_JSON: ${{ toJson(github.event.pull_request.labels.*.name) }}
+        run: node scripts/ci/check-pr-body.ts
