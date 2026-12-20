@@ -120,3 +120,13 @@ export const ensureLfsGitattributes = (filePath: string): void => {
   }
   if (attrs !== existing) writeFileSync(filePath, attrs);
 };
+
+const MODELSCOPE_ORIGIN_HOSTS = new Set(['modelscope.cn', 'www.modelscope.cn']);
+
+/**
+ * 判断响应最终落点是否是 ModelScope 主站本身（尚未 302 跳转到 OSS CDN）。
+ * 新上传的 LFS 对象在后台异步迁入 cdn-lfs-*.modelscope.cn 之前，会由主站直接
+ * 返回 200（内容与 SHA-256 正确，但主站不带 Access-Control-Allow-Origin）。
+ */
+export const isModelScopeOriginHost = (host: string): boolean =>
+  MODELSCOPE_ORIGIN_HOSTS.has(host.trim().toLowerCase());

@@ -7,6 +7,7 @@ import {
   buildModelScopeCredentialHelper,
   defaultSleep,
   ensureLfsGitattributes,
+  isModelScopeOriginHost,
   LFS_ATTRIBUTE_RULES,
   sha256File,
   sha256Hex,
@@ -140,5 +141,16 @@ describe('buildModelScopeCredentialHelper / ensureLfsGitattributes', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('isModelScopeOriginHost', () => {
+  it('识别 ModelScope 主站并区分已跳转的 OSS CDN 域名', () => {
+    expect(isModelScopeOriginHost('modelscope.cn')).toBe(true);
+    expect(isModelScopeOriginHost('WWW.MODELSCOPE.CN')).toBe(true);
+    expect(isModelScopeOriginHost(' modelscope.cn ')).toBe(true);
+    expect(isModelScopeOriginHost('cdn-lfs-cn-1.modelscope.cn')).toBe(false);
+    expect(isModelScopeOriginHost('example.com')).toBe(false);
+    expect(isModelScopeOriginHost('')).toBe(false);
   });
 });
