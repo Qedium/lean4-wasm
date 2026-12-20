@@ -42,6 +42,10 @@ on:
         description: 同时编译 Std + Batteries 扩展 pack（ADR-06 生产引擎默认需要）
         type: boolean
         default: true
+      build_extra_extensions:
+        description: 可选编译 extra 扩展 pack（init-real / teaching-tactics / aesop / plausible，含 schema=1 按需索引）
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -521,6 +525,72 @@ jobs:
           name: wasm32-batteries-pack
           path: wasm-foundry/work/extensions/batteries/**
           if-no-files-found: error
+
+  build-extra-extensions:
+    name: 编译并打包可选 4.36 扩展（InitReal / TeachTactics / Aesop / Plausible）
+    needs: [pin, build-core, build-std, build-batteries]
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      (inputs.mode != 'publish' || inputs.source_run_id == '') &&
+      inputs.build_extra_extensions
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    defaults:
+      run:
+        working-directory: wasm-foundry
+    env:
+      LEAN_VERSION: ${{ needs.pin.outputs.version }}
+      LEAN_TAG: ${{ needs.pin.outputs.tag }}
+      LEAN_COMMIT: ${{ needs.pin.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+      - name: '安装 zstd'
+        run: sudo apt-get update && sudo apt-get install -y zstd
+      - name: '拉取 wasm-llvm 脚本'
+        run: bash scripts/ci/wasm32-setup-llvm.sh
+      - name: '下载核心链接产物'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: wasm32-core-dist
+          path: wasm-foundry/work
+      - name: '恢复 4.36 Init oleans'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: wasm-foundry/work/olean32
+          key: wasm436-olean32-v3-${{ env.LEAN_VERSION }}-${{ env.LEAN_COMMIT }}-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'src/Init.lean', 'src/Init/**/*.lean') }}
+      - name: '恢复 4.36 Batteries oleans'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: wasm-foundry/work/batteries-olean32
+          key: wasm436-batteries-olean32-v3-${{ env.LEAN_VERSION }}-${{ env.LEAN_COMMIT }}-${{ env.BATTERIES_COMMIT }}-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/prepare-batteries-extension.mjs', 'src/Init.lean', 'src/Init/**/*.lean', 'src/Std.lean', 'src/Std/**/*.lean') }}
+      - name: '构建并打包可选扩展（存在源码目录时）'
+        run: |
+          set -euo pipefail
+          TARGETS=()
+          [ -d "${INIT_REAL_SRC:-work/extra-src/init-real}" ] && TARGETS+=(init-real)
+          [ -d "${TEACH_TACTICS_SRC:-work/extra-src/teaching-tactics}" ] && TARGETS+=(teaching-tactics)
+          [ -d "${AESOP_SRC:-work/aesop}" ] && TARGETS+=(aesop)
+          [ -d "${PLAUSIBLE_SRC:-work/plausible}" ] && TARGETS+=(plausible)
+          if [ "${#TARGETS[@]}" -eq 0 ]; then
+            echo "::warning::未检测到任何可选扩展源码目录，跳过 wasm32-build-extra-ext.sh"
+            exit 0
+          fi
+          bash scripts/ci/wasm32-build-extra-ext.sh "${TARGETS[@]}"
+      - name: '上传可选扩展 pack 与 schema=1 索引'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: wasm32-extra-extensions
+          path: |
+            wasm-foundry/work/extensions/init-real/**
+            wasm-foundry/work/extensions/teaching-tactics/**
+            wasm-foundry/work/extensions/aesop/**
+            wasm-foundry/work/extensions/plausible/**
+          if-no-files-found: warn
 
   publish:
     name: 发布 4.36 运行时资产

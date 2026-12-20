@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { constants, zstdCompressSync } from 'node:zlib';
+import { buildOnDemandIndex } from './package-wasm32-ondemand.mjs';
 
 const args = new Map();
 const argv = process.argv.slice(2);
@@ -34,6 +35,12 @@ const outDir = path.resolve(args.get('out') ?? 'work/extensions');
 const prefix = (args.get('prefix') ?? 'Std').replace(/^\/+|\/+$/g, '');
 const name = args.get('name') ?? `lean-${prefix.toLowerCase()}`;
 const chunkBytes = Number(args.get('chunk-bytes') ?? 48 * 1024 * 1024);
+const srcArg = args.get('src');
+const srcDir = srcArg ? path.resolve(srcArg) : '';
+const onDemandOutArg = args.get('ondemand-out');
+const onDemandOutPath = onDemandOutArg
+  ? path.resolve(onDemandOutArg)
+  : path.join(outDir, `${name}-ondemand-index.json`);
 const extensions = ['.olean', '.olean.server', '.olean.private', '.ir', '.ir.sig'];
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 
@@ -108,9 +115,30 @@ writeFileSync(path.join(outDir, `${name}.index.json`), indexBytes);
 
 const sums = [`${sha256(indexBytes)}  ${name}.index.json`];
 for (const chunk of chunks) sums.push(`${chunk.sha256}  ${chunk.path}`);
+
+let onDemandSummary = '';
+if (srcDir) {
+  const onDemandIndex = buildOnDemandIndex({
+    srcDir,
+    prefix,
+    modules,
+    files: entries,
+    chunks,
+    chunkBytes,
+  });
+  const onDemandBytes = Buffer.from(`${JSON.stringify(onDemandIndex, null, '\t')}\n`);
+  mkdirSync(path.dirname(onDemandOutPath), { recursive: true });
+  writeFileSync(onDemandOutPath, onDemandBytes);
+  const relOnDemand = path.relative(outDir, onDemandOutPath).replace(/\\/g, '/');
+  if (!relOnDemand.startsWith('..')) {
+    sums.push(`${sha256(onDemandBytes)}  ${relOnDemand}`);
+  }
+  onDemandSummary = `, ondemand=${onDemandIndex.stats.edgeCount} edges`;
+}
+
 writeFileSync(path.join(outDir, 'SHA256SUMS'), `${sums.join('\n')}\n`);
 
 console.log(
   `${name}: ${modules.length} modules, ${(pack.length / 1024 / 1024).toFixed(2)} MiB raw, ` +
-    `${chunks.length} chunks, ${(indexBytes.length / 1024).toFixed(1)} KiB index`,
+    `${chunks.length} chunks, ${(indexBytes.length / 1024).toFixed(1)} KiB index${onDemandSummary}`,
 );

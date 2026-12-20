@@ -4,9 +4,14 @@
  *
  * 用法：
  *   node scripts/write-extension-manifest.mjs --std work/extensions/std --batteries work/extensions/batteries
+ *   node scripts/write-extension-manifest.mjs --std ... --batteries ... \
+ *     --init-real work/extensions/init-real \
+ *     --teaching-tactics work/extensions/teaching-tactics \
+ *     --aesop work/extensions/aesop \
+ *     --plausible work/extensions/plausible
  *
- * 每个目录里应包含 <name>.index.json 与若干 <name>-NN.pack.gz.bin。脚本按文件
- * 实际字节计算 SHA-256，写回清单的 extensions，供上传脚本与客户端共用。
+ * 每个目录里应包含 <name>.index.json 与若干 <name>-NN.pack.gz.bin；
+ * 可选的 <name>-ondemand-index.json 会作为 `depIndexAsset` 写入并标记 `mode: 'on-demand'`。
  */
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
@@ -16,24 +21,30 @@ import { computeRuntimeCacheKey } from './lib/cache-key.ts';
 import { applyImmutableManifestKeys, immutableReleasePrefix } from './lib/release-paths.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const manifestPath = path.join(root, 'config/lean4-runtime.json');
-const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
 
 const args = new Map();
 const argv = process.argv.slice(2);
 for (let index = 0; index < argv.length; index += 1) {
   const arg = argv[index];
   if (!arg.startsWith('--')) continue;
-  const [key, value] = arg.slice(2).split('=');
-  if (value !== undefined) args.set(key, value);
-  else if (argv[index + 1] && !argv[index + 1].startsWith('--')) {
-    args.set(key, argv[index + 1]);
+  const separator = arg.indexOf('=');
+  if (separator >= 0) {
+    args.set(arg.slice(2, separator), arg.slice(separator + 1));
+  } else if (argv[index + 1] && !argv[index + 1].startsWith('--')) {
+    args.set(arg.slice(2), argv[index + 1]);
     index += 1;
   } else {
-    args.set(key, 'true');
+    args.set(arg.slice(2), 'true');
   }
 }
-const dirOf = (name) => args.get(name) ?? process.env[`LEAN_${name.toUpperCase()}_DIR`] ?? '';
+
+const manifestPath = path.resolve(
+  args.get('manifest') ?? path.join(root, 'config/lean4-runtime.json'),
+);
+const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+
+const dirOf = (name) =>
+  args.get(name) ?? process.env[`LEAN_${name.toUpperCase().replace(/-/g, '_')}_DIR`] ?? '';
 
 const version =
   (typeof manifest.leanVersion === 'string' && manifest.leanVersion.trim() !== ''
@@ -43,26 +54,48 @@ if (!version) throw new Error('无法从 leanVersion / mirror.prefix / runtime �
 const keyPrefix = `wasm-lean4/${version}/extensions`;
 const sha256 = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
 
+const toAsset = (dir, id, name) => {
+  const fullPath = path.join(dir, name);
+  return {
+    name,
+    key: `${keyPrefix}/${id}/${name}`,
+    bytes: readFileSync(fullPath).length,
+    sha256: sha256(fullPath),
+    contentType: name.endsWith('.json') ? 'application/json' : 'application/octet-stream',
+  };
+};
+
+const isOnDemandIndex = (name) => name.endsWith('-ondemand-index.json');
+
+export const OPTIONAL_EXTENSION_SPECS = [
+  { id: 'init-real', label: 'InitReal', prefix: 'InitReal', requires: [] },
+  { id: 'teaching-tactics', label: 'Teaching Tactics', prefix: 'TeachTactics', requires: [] },
+  { id: 'aesop', label: 'Aesop', prefix: 'Aesop', requires: ['std', 'batteries'] },
+  { id: 'plausible', label: 'Plausible', prefix: 'Plausible', requires: ['std', 'batteries'] },
+];
+
 const buildExtension = ({ id, label, prefix, requires, dir }) => {
   if (!dir) throw new Error(`缺少 --${id} 目录`);
   if (!existsSync(dir)) throw new Error(`${dir} 不存在`);
-  const names = readdirSync(dir).filter(
-    (name) => name.endsWith('.index.json') || name.endsWith('.pack.gz.bin'),
+  const entries = readdirSync(dir).sort();
+  const depIndexName = entries.find(isOnDemandIndex);
+  const names = entries.filter(
+    (name) =>
+      !isOnDemandIndex(name) && (name.endsWith('.index.json') || name.endsWith('.pack.gz.bin')),
   );
   if (!names.some((name) => name.endsWith('.index.json'))) {
     throw new Error(`${dir} 里没有 .index.json`);
   }
-  const assets = names.sort().map((name) => ({
-    name,
-    key: `${keyPrefix}/${id}/${name}`,
-    bytes: readFileSync(path.join(dir, name)).length,
-    sha256: sha256(path.join(dir, name)),
-    contentType: name.endsWith('.json') ? 'application/json' : 'application/octet-stream',
-  }));
-  return { id, label, prefix, requires, assets };
+  const assets = names.map((name) => toAsset(dir, id, name));
+  const extension = { id, label, prefix, requires, assets };
+  if (depIndexName) {
+    extension.mode = 'on-demand';
+    extension.depIndexAsset = toAsset(dir, id, depIndexName);
+  }
+  return extension;
 };
 
-manifest.extensions = [
+const extensions = [
   buildExtension({
     id: 'std',
     label: 'Std',
@@ -79,6 +112,14 @@ manifest.extensions = [
   }),
 ];
 
+for (const spec of OPTIONAL_EXTENSION_SPECS) {
+  const dir = dirOf(spec.id);
+  if (!dir) continue;
+  extensions.push(buildExtension({ ...spec, dir }));
+}
+
+manifest.extensions = extensions;
+
 manifest.cacheKey = computeRuntimeCacheKey('wasm32', manifest.assets, manifest.extensions);
 const releasePrefix = immutableReleasePrefix({
   leanVersion: version,
@@ -88,11 +129,19 @@ applyImmutableManifestKeys(manifest, releasePrefix);
 
 writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 for (const extension of manifest.extensions) {
+  const allBytes =
+    extension.assets.reduce((sum, asset) => sum + asset.bytes, 0) +
+    (extension.depIndexAsset?.bytes ?? 0);
+  const modeTag = extension.mode ? ` [${extension.mode}]` : '';
   console.log(
-    `${extension.id}: ${extension.assets.length} assets, ` +
-      `${(extension.assets.reduce((sum, asset) => sum + asset.bytes, 0) / 1024 ** 2).toFixed(2)} MiB`,
+    `${extension.id}${modeTag}: ${extension.assets.length} assets` +
+      `${extension.depIndexAsset ? ' + depIndexAsset' : ''}, ${(allBytes / 1024 ** 2).toFixed(2)} MiB`,
   );
   for (const asset of extension.assets) {
     console.log(`  ${asset.key} ${asset.bytes} ${asset.sha256.slice(0, 12)}`);
+  }
+  if (extension.depIndexAsset) {
+    const dep = extension.depIndexAsset;
+    console.log(`  ${dep.key} ${dep.bytes} ${dep.sha256.slice(0, 12)} (depIndexAsset)`);
   }
 }
