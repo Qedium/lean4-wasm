@@ -35,6 +35,7 @@ const outDir = path.resolve(args.get('out') ?? 'work/extensions');
 const prefix = (args.get('prefix') ?? 'Std').replace(/^\/+|\/+$/g, '');
 const name = args.get('name') ?? `lean-${prefix.toLowerCase()}`;
 const chunkBytes = Number(args.get('chunk-bytes') ?? 48 * 1024 * 1024);
+const allowMissingIr = args.get('allow-missing-ir') === 'true';
 const srcArg = args.get('src');
 const srcDir = srcArg ? path.resolve(srcArg) : '';
 const onDemandOutArg = args.get('ondemand-out');
@@ -64,9 +65,11 @@ const modules = files.filter((file) => file.endsWith('.olean'));
 if (modules.length === 0) {
   throw new Error(`${oleanDir} 下没有 ${prefix} 的 .olean`);
 }
-for (const module of modules) {
-  if (!files.includes(module.replace(/\.olean$/, '.ir'))) {
-    throw new Error(`${module} 缺少对应的 .ir`);
+if (!allowMissingIr) {
+  for (const module of modules) {
+    if (!files.includes(module.replace(/\.olean$/, '.ir'))) {
+      throw new Error(`${module} 缺少对应的 .ir`);
+    }
   }
 }
 

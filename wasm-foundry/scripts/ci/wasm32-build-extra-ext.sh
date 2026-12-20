@@ -22,7 +22,9 @@ WORK_DIR="${WORK_DIR:-${GITHUB_WORKSPACE:+$GITHUB_WORKSPACE/wasm-foundry/work}}"
 WORK_DIR="${WORK_DIR:-$(pwd)/work}"
 LEAN_MJS="${LEAN_MJS:-$WORK_DIR/dist/lean.mjs}"
 BUILD_OLEANS="${BUILD_OLEANS:-wasm-llvm/producer/lean-browser/scripts/build-oleans.mjs}"
+RUN_LEAN="${RUN_LEAN:-wasm-llvm/producer/lean-browser/scripts/run-lean.mjs}"
 CHUNK_BYTES="${EXTRA_EXT_CHUNK_BYTES:-50331648}"
+BOOT="${BOOT:-$(find "$WORK_DIR" -maxdepth 1 -type d -name 'lean-*-linux' -print -quit || true)}"
 
 build_one() {
   local id="$1"
@@ -48,38 +50,102 @@ build_one() {
 
   local out_oleans="$WORK_DIR/${id}-olean32"
   local out_pack="$WORK_DIR/extensions/${id}"
+  local prep_dir="$WORK_DIR/extra-prep/${id}"
+  local prep_src="$prep_dir/src"
+  local prep_deps="$prep_dir/deps.txt"
+  local prep_order="$prep_dir/order.txt"
+  local prep_meta="$prep_dir/meta.json"
+  local allowed_csv
+  allowed_csv="$(IFS=,; echo "${roots[*]}")"
+
+  echo "==> [$id] preparing deps & Lean-free subset from $src_dir"
+  rm -rf "$prep_dir"
+  local prep_args=(
+    scripts/prepare-extra-extension.mjs
+    --src "$src_dir"
+    --prefix "$prefix"
+    --allowed-prefixes "$allowed_csv"
+    --out-src "$prep_src"
+    --out-deps "$prep_deps"
+    --out-order "$prep_order"
+    --out-meta "$prep_meta"
+  )
+  if [ -n "$BOOT" ] && [ -x "$BOOT/bin/lean" ]; then
+    prep_args+=(--bootstrap "$BOOT")
+  fi
+  if [ -d "$base_olean_dir" ]; then
+    prep_args+=(--extra-lean-path "$base_olean_dir")
+  fi
+  node "${prep_args[@]}"
+
+  local selected_count uses_module_system
+  selected_count="$(node -e "const m=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')); console.log(m.selectedCount);" "$prep_meta")"
+  uses_module_system="$(node -e "const m=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')); console.log(m.usesModuleSystem ? 'true' : 'false');" "$prep_meta")"
+
+  if [ "$selected_count" -eq 0 ]; then
+    echo "::warning::[$id] 无可用于 wasm32 的无 Lean 子集模块（全部依赖 Lean/Lake 元编程），跳过该扩展打包"
+    return 0
+  fi
 
   echo "==> [$id] preparing olean dir from $base_olean_dir -> $out_oleans"
   rm -rf "$out_oleans"
   mkdir -p "$out_oleans"
   cp -a "$base_olean_dir/." "$out_oleans/"
 
-  echo "==> [$id] compiling ${prefix} oleans via build-oleans.mjs"
-  set +e
-  node "$BUILD_OLEANS" \
-    "$LEAN_MJS" \
-    "$WORK_DIR" \
-    "$src_dir" \
-    "$out_oleans" \
-    3 "${roots[@]}"
-  local status=$?
-  set -e
-  if [ "$status" -ne 0 ]; then
-    echo "--- diagnostic: $id failed (exit=$status) ---" >&2
-    head -n 40 "$WORK_DIR/${prefix}.olean-fail.log" 2>/dev/null || true
-    exit "$status"
+  if [ "$uses_module_system" = "true" ]; then
+    cp "$prep_deps" "$WORK_DIR/deps.txt"
+    echo "==> [$id] compiling ${prefix} oleans via build-oleans.mjs"
+    set +e
+    node "$BUILD_OLEANS" \
+      "$LEAN_MJS" \
+      "$WORK_DIR" \
+      "$prep_src" \
+      "$out_oleans" \
+      3 "${roots[@]}"
+    local status=$?
+    set -e
+    if [ "$status" -ne 0 ]; then
+      echo "--- diagnostic: $id failed (exit=$status) ---" >&2
+      head -n 40 "$WORK_DIR/${prefix}.olean-fail.log" 2>/dev/null || true
+      exit "$status"
+    fi
+  else
+    echo "==> [$id] compiling non-module ${prefix} oleans via run-lean.mjs (topological order)"
+    while IFS= read -r mod; do
+      [ -n "$mod" ] || continue
+      mkdir -p "$(dirname "$out_oleans/$mod.olean")"
+      echo "  compiling $mod.lean ..."
+      node --stack-size=4000 "$RUN_LEAN" \
+        "$LEAN_MJS" \
+        "$prep_src" \
+        "$out_oleans" \
+        -- \
+        -j1 -R /src -Dinterpreter.prefer_native=false -Dpp.rawOnError=true \
+        -o "/lean/lib/lean/${mod}.olean" \
+        "/src/${mod}.lean"
+      test -s "$out_oleans/${mod}.olean" || {
+        echo "error: failed to produce $out_oleans/${mod}.olean" >&2
+        exit 1
+      }
+    done < "$prep_order"
   fi
 
   echo "==> [$id] packaging pack + schema=1 on-demand index -> $out_pack"
   mkdir -p "$out_pack"
-  node scripts/package-runtime-extension.mjs \
-    --oleans "$out_oleans" \
-    --prefix "$prefix" \
-    --name "$name" \
-    --out "$out_pack" \
-    --chunk-bytes "$CHUNK_BYTES" \
-    --src "$src_dir" \
+  local pkg_args=(
+    scripts/package-runtime-extension.mjs
+    --oleans "$out_oleans"
+    --prefix "$prefix"
+    --name "$name"
+    --out "$out_pack"
+    --chunk-bytes "$CHUNK_BYTES"
+    --src "$prep_src"
     --ondemand-out "$out_pack/${name}-ondemand-index.json"
+  )
+  if [ "$uses_module_system" != "true" ]; then
+    pkg_args+=(--allow-missing-ir)
+  fi
+  node "${pkg_args[@]}"
 
   ls -lh "$out_pack"
 }

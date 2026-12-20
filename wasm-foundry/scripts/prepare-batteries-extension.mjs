@@ -151,8 +151,26 @@ for (const module of selected) {
 }
 
 const existingDeps = existsSync(outDeps) ? readFileSync(outDeps, 'utf8').trimEnd() : '';
+const existingKeys = new Set(
+  existingDeps
+    .split(/\r?\n/)
+    .map((line) => line.split(':')[0]?.trim())
+    .filter(Boolean),
+);
+const externalDeps = new Set();
+for (const module of selected) {
+  if (module === 'Batteries') continue;
+  for (const dep of (depsByModule.get(module) ?? []).filter(allowed)) {
+    if (!selected.has(dep) && !existingKeys.has(dep)) {
+      externalDeps.add(dep);
+    }
+  }
+}
 const lines = [];
 if (existingDeps) lines.push(existingDeps);
+for (const dep of [...externalDeps].sort()) {
+  lines.push(`${dep}:`);
+}
 for (const module of [...selected].sort()) {
   const deps =
     module === 'Batteries'
