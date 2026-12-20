@@ -57,6 +57,24 @@ afterEach(() => {
   rmSync(work, { recursive: true, force: true, maxRetries: 3 });
 });
 
+import { buildOnDemandIndex, parseLeanImports } from './package-wasm32-ondemand.mjs';
+
+const runWithSrc = (srcDir, extraArgs = []) =>
+  execFileSync(
+    process.execPath,
+    [
+      script,
+      `--oleans=${oleanDir}`,
+      '--prefix=Std',
+      '--name=lean-std',
+      `--out=${outDir}`,
+      '--chunk-bytes=16',
+      `--src=${srcDir}`,
+      ...extraArgs,
+    ],
+    { cwd: process.cwd(), stdio: 'pipe' },
+  );
+
 describe('package-runtime-extension', () => {
   it('只打包指定前缀，并写出可切片的 chunks 与 index', () => {
     run();
@@ -96,5 +114,114 @@ describe('package-runtime-extension', () => {
       .update(readFileSync(join(outDir, 'lean-std.index.json')))
       .digest('hex');
     expect(sums[0]).toBe(`${indexHash}  lean-std.index.json`);
+  });
+
+  it('传入 --src 时生成符合 schema=1 的按需依赖索引并写入 SHA256SUMS', () => {
+    const srcDir = join(work, 'src');
+    mkdirSync(join(srcDir, 'Std'), { recursive: true });
+    writeFileSync(
+      join(srcDir, 'Std.lean'),
+      ['/- outer /- nested -/ comment -/', 'import Std.A', 'import Std.B', 'import Init'].join(
+        '\n',
+      ),
+    );
+    writeFileSync(join(srcDir, 'Std', 'A.lean'), '-- comment\npublic import Std.B\n');
+    writeFileSync(
+      join(srcDir, 'Std', 'B.lean'),
+      'import Init.Data.Nat\ndef b := 1\nimport Std.A\n',
+    );
+
+    runWithSrc(srcDir);
+
+    const packIndex = JSON.parse(readFileSync(join(outDir, 'lean-std.index.json'), 'utf8'));
+    const onDemand = JSON.parse(readFileSync(join(outDir, 'lean-std-ondemand-index.json'), 'utf8'));
+
+    expect(onDemand.schema).toBe(1);
+    expect(onDemand.mode).toBe('full');
+    expect(onDemand.roots).toEqual(['Std']);
+    expect(Object.keys(onDemand.modules).sort()).toEqual(['Std', 'Std.A', 'Std.B']);
+    expect(onDemand.modules.Std.imports).toEqual(['Std.A', 'Std.B']);
+    expect(onDemand.modules['Std.A'].imports).toEqual(['Std.B']);
+    // 尾部正文里的 import Std.A 不是头部依赖
+    expect(onDemand.modules['Std.B'].imports).toEqual([]);
+    expect(onDemand.modules['Std.B'].depth).toBe(0);
+    expect(onDemand.modules['Std.A'].depth).toBe(1);
+    expect(onDemand.modules.Std.depth).toBe(2);
+
+    // 每个模块映射的 chunk id 必须匹配 ^chunk-\d+$ 且存在于 chunks 中
+    const chunkIds = new Set(onDemand.chunks.map((c) => c.id));
+    expect(onDemand.chunks.length).toBe(packIndex.chunks.length);
+    for (const entry of Object.values(onDemand.modules)) {
+      expect(entry.chunk).toMatch(/^chunk-\d{4}$/);
+      expect(chunkIds.has(entry.chunk)).toBe(true);
+      expect(entry.bytes).toBeGreaterThan(0);
+    }
+
+    // 验证 dependsOn 不包含自身且所有依赖 chunk 存在
+    for (const chunk of onDemand.chunks) {
+      expect(chunk.dependsOn).not.toContain(chunk.id);
+      for (const dep of chunk.dependsOn) {
+        expect(chunkIds.has(dep)).toBe(true);
+      }
+    }
+
+    const sums = readFileSync(join(outDir, 'SHA256SUMS'), 'utf8').trim().split('\n');
+    expect(sums).toHaveLength(packIndex.chunks.length + 2);
+    const onDemandHash = createHash('sha256')
+      .update(readFileSync(join(outDir, 'lean-std-ondemand-index.json')))
+      .digest('hex');
+    expect(sums[sums.length - 1]).toBe(`${onDemandHash}  lean-std-ondemand-index.json`);
+  });
+
+  it('parseLeanImports 与 buildOnDemandIndex 正确处理注释、修饰符与自定义前缀', () => {
+    const imports = parseLeanImports(
+      [
+        'module',
+        '/- block /- nested -/ -/',
+        'import Init -- trailing comment',
+        'public import all Aesop.Util',
+        'meta import Aesop.Search',
+        'import Aesop.Util',
+        'def x := 1',
+        'import Aesop.IgnoredAfterCode',
+      ].join('\n'),
+    );
+    expect(imports).toEqual(['Init', 'Aesop.Util', 'Aesop.Search']);
+
+    const srcDir = join(work, 'aesop-src');
+    mkdirSync(join(srcDir, 'Aesop'), { recursive: true });
+    writeFileSync(join(srcDir, 'Aesop.lean'), 'import Aesop.Util\n');
+    writeFileSync(join(srcDir, 'Aesop', 'Util.lean'), 'import Batteries\n');
+    const idx = buildOnDemandIndex({
+      srcDir,
+      prefix: 'Aesop',
+      modules: ['Aesop.olean', 'Aesop/Util.olean'],
+      files: [
+        { path: 'Aesop.olean', offset: 0, bytes: 10 },
+        { path: 'Aesop.ir', offset: 10, bytes: 5 },
+        { path: 'Aesop/Util.olean', offset: 15, bytes: 20 },
+        { path: 'Aesop/Util.ir', offset: 35, bytes: 7 },
+      ],
+      chunks: [
+        { path: 'lean-aesop-00.pack.gz.bin', offset: 0, uncompressedBytes: 15 },
+        { path: 'lean-aesop-01.pack.gz.bin', offset: 15, uncompressedBytes: 27 },
+      ],
+      chunkBytes: 15,
+    });
+    expect(idx.schema).toBe(1);
+    expect(idx.modules.Aesop).toMatchObject({
+      chunk: 'chunk-0000',
+      imports: ['Aesop.Util'],
+      bytes: 15,
+      depth: 1,
+    });
+    expect(idx.modules['Aesop.Util']).toMatchObject({
+      chunk: 'chunk-0001',
+      imports: [],
+      bytes: 27,
+      depth: 0,
+    });
+    expect(idx.chunks[0].dependsOn).toEqual(['chunk-0001']);
+    expect(idx.chunks[1].dependsOn).toEqual([]);
   });
 });
