@@ -61,12 +61,22 @@ const manifest = JSON.parse(readFileSync(path.join(root, 'config', 'lean4-runtim
 
 const args = process.argv.slice(2);
 const has = (name) => args.includes(name);
-const option = (name) => {
-  const index = args.indexOf(name);
-  return index >= 0 ? args[index + 1] : undefined;
+export const parseOption = (argv, name) => {
+  const prefix = `${name}=`;
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg.startsWith(prefix)) return arg.slice(prefix.length);
+    if (arg === name) return argv[index + 1];
+  }
+  return undefined;
 };
+const option = (name) => parseOption(args, name);
 const only = args.reduce((list, arg, index) => {
   if (arg === '--only' && args[index + 1]) list.push(args[index + 1]);
+  else if (arg.startsWith('--only=')) {
+    const value = arg.slice('--only='.length);
+    if (value) list.push(value);
+  }
   return list;
 }, []);
 
@@ -249,264 +259,278 @@ const probeRemote = async (asset, attempts = 1) => {
   throw lastError;
 };
 
-const assets = orderAssetsPointerLast(
-  [
-    ...manifest.assets,
-    ...(manifest.extensions ?? []).flatMap((extension) =>
-      [...extension.assets, ...(extension.depIndexAsset ? [extension.depIndexAsset] : [])].map(
-        (asset) => ({
-          ...asset,
-          extension: true,
-        }),
+export const handleRemoteProbeError = (asset, remote, { s3: isS3, logger = console } = {}) => {
+  if (!remote?.error) return false;
+  // S3 探测失败通常意味着凭据 / bucket / endpoint 配置错误，直接中止；
+  // 网关模式下非 404 探测错误同样计入 failures，杜绝“0 uploaded 但退出码 0”的假成功。
+  if (isS3) throw new Error(`${asset.key} S3 探测失败：${remote.error}`);
+  logger.error(
+    `fail   ${asset.key} (网关探测不可用：${remote.error}；可用 LEAN_ASSET_ORIGIN 指定站点域名)`,
+  );
+  return true;
+};
+
+const runCli = async () => {
+  const assets = orderAssetsPointerLast(
+    [
+      ...manifest.assets,
+      ...(manifest.extensions ?? []).flatMap((extension) =>
+        [...extension.assets, ...(extension.depIndexAsset ? [extension.depIndexAsset] : [])].map(
+          (asset) => ({
+            ...asset,
+            extension: true,
+          }),
+        ),
       ),
-    ),
-  ]
-    .filter((asset) => only.length === 0 || only.includes(asset.name) || only.includes(asset.key))
-    .filter((asset) => !has('--extensions-only') || asset.extension === true)
-    .map((asset) => ({
-      ...asset,
-      key: resolveImmutableAssetKey({ key: asset.key, name: asset.name, prefix: releasePrefix }),
-    })),
-);
-if (assets.length === 0) throw new Error(`no manifest asset matches --only ${only.join(', ')}`);
+    ]
+      .filter((asset) => only.length === 0 || only.includes(asset.name) || only.includes(asset.key))
+      .filter((asset) => !has('--extensions-only') || asset.extension === true)
+      .map((asset) => ({
+        ...asset,
+        key: resolveImmutableAssetKey({ key: asset.key, name: asset.name, prefix: releasePrefix }),
+      })),
+  );
+  if (assets.length === 0) throw new Error(`no manifest asset matches --only ${only.join(', ')}`);
 
-let uploaded = 0;
-let skipped = 0;
-let verified = 0;
-let failures = 0;
+  let uploaded = 0;
+  let skipped = 0;
+  let verified = 0;
+  let failures = 0;
 
-for (const asset of assets) {
-  const sourcePath = asset.local
-    ? path.join(root, asset.local)
-    : asset.extension
-      ? path.join(extensionDir, asset.name)
-      : path.join(outDir, asset.name);
-  if (!existsSync(sourcePath)) {
-    throw new Error(`missing ${sourcePath}; run "npm run fetch:assets" first`);
-  }
-  const data = readFileSync(sourcePath);
-  const size = statSync(sourcePath).size;
-  const digest = sha256Hex(data);
-  if (size !== asset.bytes || digest !== asset.sha256) {
-    throw new Error(`${asset.name} failed local verification (${size} bytes / ${digest})`);
-  }
-  const localMd5 = md5(data);
-  const relative = path.relative(root, sourcePath);
-  const bodyPath = relative.startsWith('..') ? sourcePath : relative.split(path.sep).join('/');
-
-  let remote = null;
-  if (s3) {
-    remote = headS3(asset);
-  } else if (!local) {
-    try {
-      remote = await probeRemote(asset);
-    } catch (error) {
-      remote = { etag: '', total: 0, error: error.message ?? String(error) };
+  for (const asset of assets) {
+    const sourcePath = asset.local
+      ? path.join(root, asset.local)
+      : asset.extension
+        ? path.join(extensionDir, asset.name)
+        : path.join(outDir, asset.name);
+    if (!existsSync(sourcePath)) {
+      throw new Error(`missing ${sourcePath}; run "npm run fetch:assets" first`);
     }
-  }
-  const remoteState = remote
-    ? {
-        exists: !remote.notFound,
-        notFound: remote.notFound === true,
-        bytes: remote.total,
-        total: remote.total,
-        sha256: remote.sha256,
-        etag: remote.etag,
-      }
-    : null;
-  const decision = classifyExistingObject(remoteState, {
-    bytes: asset.bytes,
-    sha256: asset.sha256,
-    md5: localMd5,
-  });
+    const data = readFileSync(sourcePath);
+    const size = statSync(sourcePath).size;
+    const digest = sha256Hex(data);
+    if (size !== asset.bytes || digest !== asset.sha256) {
+      throw new Error(`${asset.name} failed local verification (${size} bytes / ${digest})`);
+    }
+    const localMd5 = md5(data);
+    const relative = path.relative(root, sourcePath);
+    const bodyPath = relative.startsWith('..') ? sourcePath : relative.split(path.sep).join('/');
 
-  if (verifyOnly) {
+    let remote = null;
+    if (s3) {
+      remote = headS3(asset);
+    } else if (!local) {
+      try {
+        remote = await probeRemote(asset);
+      } catch (error) {
+        remote = { etag: '', total: 0, error: error.message ?? String(error) };
+      }
+    }
+    const remoteState = remote
+      ? {
+          exists: !remote.notFound,
+          notFound: remote.notFound === true,
+          bytes: remote.total,
+          total: remote.total,
+          sha256: remote.sha256,
+          etag: remote.etag,
+        }
+      : null;
+    const decision = classifyExistingObject(remoteState, {
+      bytes: asset.bytes,
+      sha256: asset.sha256,
+      md5: localMd5,
+    });
+
+    if (verifyOnly) {
+      if (decision === 'skip') {
+        skipped += 1;
+        console.log(`ok     ${asset.key} (${s3 ? 'S3' : 'R2'} 已一致, ${size} bytes)`);
+      } else if (remote?.notFound) {
+        failures += 1;
+        console.error(`absent ${asset.key} (${s3 ? 'S3' : '网关'}返回 404)`);
+      } else {
+        failures += 1;
+        console.error(
+          `fail   ${asset.key} (探测不可用：${remote?.error ?? 'ETag/长度/sha256 不一致'})`,
+        );
+      }
+      continue;
+    }
+
+    if (handleRemoteProbeError(asset, remote, { s3 })) {
+      failures += 1;
+      continue;
+    }
+
     if (decision === 'skip') {
       skipped += 1;
-      console.log(`ok     ${asset.key} (${s3 ? 'S3' : 'R2'} 已一致, ${size} bytes)`);
-    } else if (remote?.notFound) {
-      failures += 1;
-      console.error(`absent ${asset.key} (${s3 ? 'S3' : '网关'}返回 404)`);
-    } else {
+      console.log(
+        `skip   ${asset.key} (${s3 ? 'S3' : 'R2'} 已一致, ${size} bytes${forceUpload ? '；不可变对象禁止原地覆盖' : ''})`,
+      );
+      continue;
+    }
+
+    if (decision === 'conflict') {
       failures += 1;
       console.error(
-        `fail   ${asset.key} (探测不可用：${remote?.error ?? 'ETag/长度/sha256 不一致'})`,
+        `fail   ${asset.key} 已存在且字节/哈希不一致，拒绝原地覆盖不可变对象；请更新 cacheKey 后发布`,
       );
+      continue;
     }
-    continue;
-  }
 
-  if (remote?.error) {
-    // S3 探测失败通常意味着凭据 / bucket / endpoint 配置错误，
-    // 不能像网关探测那样降级跳过，否则会出现“0 uploaded 但退出码 0”的假成功。
-    if (s3) throw new Error(`${asset.key} S3 探测失败：${remote.error}`);
-    console.log(
-      `skip   ${asset.key} (网关探测不可用：${remote.error}；可用 LEAN_ASSET_ORIGIN 指定站点域名)`,
-    );
-    continue;
-  }
+    if (s3) {
+      const checksumSha256 = Buffer.from(digest, 'hex').toString('base64');
+      const putArgs = [
+        's3api',
+        'put-object',
+        '--bucket',
+        bucket,
+        '--key',
+        asset.key,
+        '--body',
+        bodyPath,
+        '--content-type',
+        asset.contentType,
+        '--cache-control',
+        'public,max-age=31536000,immutable',
+        '--checksum-sha256',
+        checksumSha256,
+        '--metadata',
+        `sha256=${asset.sha256},bytes=${asset.bytes}`,
+        '--if-none-match',
+        '*',
+      ];
 
-  if (decision === 'skip') {
-    skipped += 1;
-    console.log(
-      `skip   ${asset.key} (${s3 ? 'S3' : 'R2'} 已一致, ${size} bytes${forceUpload ? '；不可变对象禁止原地覆盖' : ''})`,
-    );
-    continue;
-  }
+      if (dryRun) {
+        console.log(`dry    aws ${awsArgs(putArgs).join(' ')}`);
+        continue;
+      }
 
-  if (decision === 'conflict') {
-    failures += 1;
-    console.error(
-      `fail   ${asset.key} 已存在且字节/哈希不一致，拒绝原地覆盖不可变对象；请更新 cacheKey 后发布`,
-    );
-    continue;
-  }
+      console.log(`upload ${asset.key} <- ${bodyPath} (${size} bytes)`);
+      try {
+        aws(putArgs, { stdio: 'inherit', encoding: undefined });
+      } catch (error) {
+        if (!isPreconditionFailed(error)) throw error;
+        const raced = headS3(asset);
+        const racedState = raced
+          ? {
+              exists: !raced.notFound,
+              notFound: raced.notFound === true,
+              bytes: raced.total,
+              sha256: raced.sha256,
+              etag: raced.etag,
+            }
+          : null;
+        if (
+          classifyExistingObject(racedState, {
+            bytes: asset.bytes,
+            sha256: asset.sha256,
+            md5: localMd5,
+          }) === 'skip'
+        ) {
+          skipped += 1;
+          console.log(`skip   ${asset.key} (并发写入已存在且内容一致)`);
+          continue;
+        }
+        failures += 1;
+        console.error(`fail   ${asset.key} 条件写入冲突（If-None-Match: *）：远端内容不一致`);
+        continue;
+      }
+      uploaded += 1;
 
-  if (s3) {
-    const checksumSha256 = Buffer.from(digest, 'hex').toString('base64');
+      const after = headS3(asset);
+      if (
+        after.notFound ||
+        after.error ||
+        after.total !== asset.bytes ||
+        (after.sha256 !== asset.sha256 && after.etag !== localMd5)
+      ) {
+        failures += 1;
+        console.error(`fail   ${asset.key} 上传完成，但 S3 校验未通过：${JSON.stringify(after)}`);
+      } else {
+        verified += 1;
+        console.log(`ok     ${asset.key} (S3 ${after.sha256 ? 'sha256' : 'ETag'} 已核对)`);
+      }
+      continue;
+    }
+
     const putArgs = [
-      's3api',
-      'put-object',
-      '--bucket',
-      bucket,
-      '--key',
-      asset.key,
-      '--body',
+      'r2',
+      'object',
+      'put',
+      `${bucket}/${asset.key}`,
+      '--file',
       bodyPath,
       '--content-type',
       asset.contentType,
       '--cache-control',
       'public,max-age=31536000,immutable',
-      '--checksum-sha256',
-      checksumSha256,
-      '--metadata',
-      `sha256=${asset.sha256},bytes=${asset.bytes}`,
-      '--if-none-match',
-      '*',
+      local ? '--local' : '--remote',
+      ...(local ? ['--force'] : []),
     ];
 
     if (dryRun) {
-      console.log(`dry    aws ${awsArgs(putArgs).join(' ')}`);
+      console.log(`dry    npx wrangler ${putArgs.join(' ')}`);
       continue;
     }
 
     console.log(`upload ${asset.key} <- ${bodyPath} (${size} bytes)`);
     try {
-      aws(putArgs, { stdio: 'inherit', encoding: undefined });
+      wrangler(putArgs);
     } catch (error) {
-      if (!isPreconditionFailed(error)) throw error;
-      const raced = headS3(asset);
-      const racedState = raced
-        ? {
-            exists: !raced.notFound,
-            notFound: raced.notFound === true,
-            bytes: raced.total,
-            sha256: raced.sha256,
-            etag: raced.etag,
-          }
-        : null;
-      if (
-        classifyExistingObject(racedState, {
-          bytes: asset.bytes,
-          sha256: asset.sha256,
-          md5: localMd5,
-        }) === 'skip'
-      ) {
-        skipped += 1;
-        console.log(`skip   ${asset.key} (并发写入已存在且内容一致)`);
-        continue;
+      if (!local) {
+        const raced = await probeRemote(asset).catch(() => null);
+        if (
+          raced &&
+          classifyExistingObject(
+            {
+              exists: !raced.notFound,
+              notFound: raced.notFound,
+              bytes: raced.total,
+              etag: raced.etag,
+            },
+            { bytes: asset.bytes, sha256: asset.sha256, md5: localMd5 },
+          ) === 'skip'
+        ) {
+          skipped += 1;
+          console.log(`skip   ${asset.key} (并发写入已存在且内容一致)`);
+          continue;
+        }
       }
-      failures += 1;
-      console.error(`fail   ${asset.key} 条件写入冲突（If-None-Match: *）：远端内容不一致`);
-      continue;
+      throw error;
     }
     uploaded += 1;
 
-    const after = headS3(asset);
-    if (
-      after.notFound ||
-      after.error ||
-      after.total !== asset.bytes ||
-      (after.sha256 !== asset.sha256 && after.etag !== localMd5)
-    ) {
-      failures += 1;
-      console.error(`fail   ${asset.key} 上传完成，但 S3 校验未通过：${JSON.stringify(after)}`);
-    } else {
-      verified += 1;
-      console.log(`ok     ${asset.key} (S3 ${after.sha256 ? 'sha256' : 'ETag'} 已核对)`);
-    }
-    continue;
-  }
-
-  const putArgs = [
-    'r2',
-    'object',
-    'put',
-    `${bucket}/${asset.key}`,
-    '--file',
-    bodyPath,
-    '--content-type',
-    asset.contentType,
-    '--cache-control',
-    'public,max-age=31536000,immutable',
-    local ? '--local' : '--remote',
-    ...(local ? ['--force'] : []),
-  ];
-
-  if (dryRun) {
-    console.log(`dry    npx wrangler ${putArgs.join(' ')}`);
-    continue;
-  }
-
-  console.log(`upload ${asset.key} <- ${bodyPath} (${size} bytes)`);
-  try {
-    wrangler(putArgs);
-  } catch (error) {
     if (!local) {
-      const raced = await probeRemote(asset).catch(() => null);
-      if (
-        raced &&
-        classifyExistingObject(
-          {
-            exists: !raced.notFound,
-            notFound: raced.notFound,
-            bytes: raced.total,
-            etag: raced.etag,
-          },
-          { bytes: asset.bytes, sha256: asset.sha256, md5: localMd5 },
-        ) === 'skip'
-      ) {
-        skipped += 1;
-        console.log(`skip   ${asset.key} (并发写入已存在且内容一致)`);
-        continue;
-      }
-    }
-    throw error;
-  }
-  uploaded += 1;
-
-  if (!local) {
-    try {
-      const after = await probeRemote(asset, 4);
-      if (after.notFound || after.etag !== localMd5 || after.total !== asset.bytes) {
+      try {
+        const after = await probeRemote(asset, 4);
+        if (after.notFound || after.etag !== localMd5 || after.total !== asset.bytes) {
+          failures += 1;
+          console.error(`fail   ${asset.key} 上传完成，但远端校验未通过：${JSON.stringify(after)}`);
+        } else {
+          verified += 1;
+          console.log(`ok     ${asset.key} (ETag ${after.etag})`);
+        }
+      } catch (error) {
         failures += 1;
-        console.error(`fail   ${asset.key} 上传完成，但远端校验未通过：${JSON.stringify(after)}`);
-      } else {
-        verified += 1;
-        console.log(`ok     ${asset.key} (ETag ${after.etag})`);
+        console.error(
+          `fail   ${asset.key} 上传完成，网关尚不可用于校验：${error.message ?? error}`,
+        );
       }
-    } catch (error) {
-      failures += 1;
-      console.error(`fail   ${asset.key} 上传完成，网关尚不可用于校验：${error.message ?? error}`);
     }
   }
-}
 
-console.log(
-  `\n${s3 ? 's3' : local ? 'local' : 'remote'} bucket ${bucket}: ${uploaded} uploaded, ${skipped} unchanged, ` +
-    `${verified} verified, ${failures} failed, ${assets.length} selected.`,
-);
-if (failures > 0) {
-  console.error(`upload-assets: ${failures} 个资产校验未通过`);
-  process.exit(1);
+  console.log(
+    `\n${s3 ? 's3' : local ? 'local' : 'remote'} bucket ${bucket}: ${uploaded} uploaded, ${skipped} unchanged, ` +
+      `${verified} verified, ${failures} failed, ${assets.length} selected.`,
+  );
+  if (failures > 0) {
+    console.error(`upload-assets: ${failures} 个资产校验未通过`);
+    process.exit(1);
+  }
+};
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  await runCli();
 }

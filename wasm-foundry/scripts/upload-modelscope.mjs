@@ -70,20 +70,34 @@ const leanVersion =
   manifest.leanVersion ??
   manifest.runtime?.match(/\b(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b/)?.[1] ??
   'unknown';
-const args = new Map();
-const argv = process.argv.slice(2);
-for (let index = 0; index < argv.length; index += 1) {
-  const arg = argv[index];
-  if (!arg.startsWith('--')) continue;
-  const [key, value] = arg.slice(2).split('=');
-  if (value !== undefined) args.set(key, value);
-  else if (argv[index + 1] && !argv[index + 1].startsWith('--')) {
-    args.set(key, argv[index + 1]);
-    index += 1;
-  } else {
-    args.set(key, 'true');
+export const parseCliArgs = (argv) => {
+  const args = new Map();
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (!arg.startsWith('--')) continue;
+    const eqIndex = arg.indexOf('=');
+    if (eqIndex >= 0) {
+      args.set(arg.slice(2, eqIndex), arg.slice(eqIndex + 1));
+    } else if (argv[index + 1] && !argv[index + 1].startsWith('--')) {
+      args.set(arg.slice(2), argv[index + 1]);
+      index += 1;
+    } else {
+      args.set(arg.slice(2), 'true');
+    }
   }
-}
+  return args;
+};
+
+export const validateRequestedRoot = (requestedRoot) => {
+  if (requestedRoot === undefined) return undefined;
+  const segments = requestedRoot.split(/[\\/]+/);
+  if (segments.includes('..')) {
+    throw new Error(`--root 不允许包含路径遍历段 "..": ${requestedRoot}`);
+  }
+  return requestedRoot;
+};
+
+const args = parseCliArgs(process.argv.slice(2));
 
 const releaseRoute = resolveReleaseRoute(process.env.GITHUB_REF ?? '');
 const releasePrefix = immutableReleasePrefix({
@@ -102,7 +116,7 @@ const repo =
           : resolveModelScopeRepoForRoute(releaseRoute))))
     : configuredRepo;
 const repoType = args.get('type') ?? process.env.MODELSCOPE_REPO_TYPE ?? 'dataset';
-const requestedRoot = args.get('root');
+const requestedRoot = validateRequestedRoot(args.get('root'));
 if (releaseRoute.channel === 'production' && requestedRoot?.startsWith(`${STAGING_KEY_ROOT}/`)) {
   throw new Error('生产发布禁止使用 staging 前缀');
 }
@@ -166,8 +180,8 @@ const fail = (message) => {
 const retryDelayMs = (attempt, baseMs = 1000, maxMs = 30000) =>
   Math.min(maxMs, baseMs * 2 ** (attempt - 1));
 
-/** 同步命令的指数退避重试；用于 git 上传链路。 */
-const withRetry = (label, fn, { attempts = 5, baseMs = 1000, maxMs = 30000 } = {}) =>
+/** 同步命令的指数退避重试；用于 git 上传链路，复用 defaultShouldRetry 避免 400/401/403 盲重试。 */
+export const withRetry = (label, fn, { attempts = 5, baseMs = 1000, maxMs = 30000, sleep } = {}) =>
   withExponentialBackoff(
     label,
     fn,
@@ -175,7 +189,7 @@ const withRetry = (label, fn, { attempts = 5, baseMs = 1000, maxMs = 30000 } = {
       attempts,
       baseDelayMs: baseMs,
       maxDelayMs: maxMs,
-      shouldRetry: () => true,
+      ...(sleep ? { sleep } : {}),
     },
     (line) => console.warn(`modelscope: ${line}`),
   );
@@ -217,7 +231,9 @@ const removeTree = (dir) => {
   }
 };
 
-if (!repo) fail('缺少仓库地址，传 --repo=<namespace/name> 或设置 MODELSCOPE_REPO');
+const assertRepo = () => {
+  if (!repo) fail('缺少仓库地址，传 --repo=<namespace/name> 或设置 MODELSCOPE_REPO');
+};
 
 const verifyLocal = () => {
   for (const asset of selectedAssets) {
@@ -717,6 +733,7 @@ const upload = async () => {
 };
 
 const main = async () => {
+  assertRepo();
   verifyLocal();
   if (dryRun) {
     for (const asset of selectedAssets) console.log(`  ${remoteUrl(asset.name)}`);
@@ -729,7 +746,9 @@ const main = async () => {
   );
 };
 
-main().catch((error) => {
-  console.error(`modelscope: ${error instanceof Error ? error.message : String(error)}`);
-  process.exit(2);
-});
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((error) => {
+    console.error(`modelscope: ${error instanceof Error ? error.message : String(error)}`);
+    process.exit(2);
+  });
+}
