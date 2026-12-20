@@ -568,14 +568,30 @@ jobs:
         with:
           path: wasm-foundry/work/batteries-olean32
           key: wasm436-batteries-olean32-v3-${{ env.LEAN_VERSION }}-${{ env.LEAN_COMMIT }}-${{ env.BATTERIES_COMMIT }}-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/prepare-batteries-extension.mjs', 'src/Init.lean', 'src/Init/**/*.lean', 'src/Std.lean', 'src/Std/**/*.lean') }}
+      - name: '拉取可选扩展源码（InitReal / TeachTactics / Aesop / Plausible）'
+        run: |
+          set -euo pipefail
+          rm -rf work/extra-src work/lean-init-ide-src work/aesop work/plausible
+          git clone --depth 1 --branch main https://github.com/Qedium/lean-init-ide.git work/lean-init-ide-src
+          if [ -f work/lean-init-ide-src/lean/InitReal.lean ]; then
+            mkdir -p work/extra-src/init-real
+            cp work/lean-init-ide-src/lean/InitReal.lean work/extra-src/init-real/InitReal.lean
+          fi
+          if [ -f work/lean-init-ide-src/lean/TeachTactics.lean ] && [ -d work/lean-init-ide-src/lean/TeachTactics ]; then
+            mkdir -p work/extra-src/teaching-tactics
+            cp work/lean-init-ide-src/lean/TeachTactics.lean work/extra-src/teaching-tactics/TeachTactics.lean
+            cp -a work/lean-init-ide-src/lean/TeachTactics work/extra-src/teaching-tactics/TeachTactics
+          fi
+          git clone --depth 1 --branch "$LEAN_TAG" https://github.com/leanprover-community/aesop.git work/aesop || true
+          git clone --depth 1 --branch "$LEAN_TAG" https://github.com/leanprover-community/plausible.git work/plausible || true
       - name: '构建并打包可选扩展（存在源码目录时）'
         run: |
           set -euo pipefail
           TARGETS=()
           [ -d "${INIT_REAL_SRC:-work/extra-src/init-real}" ] && TARGETS+=(init-real)
           [ -d "${TEACH_TACTICS_SRC:-work/extra-src/teaching-tactics}" ] && TARGETS+=(teaching-tactics)
-          [ -d "${AESOP_SRC:-work/aesop}" ] && TARGETS+=(aesop)
-          [ -d "${PLAUSIBLE_SRC:-work/plausible}" ] && TARGETS+=(plausible)
+          [ -f "${AESOP_SRC:-work/aesop}/Aesop.lean" ] && TARGETS+=(aesop)
+          [ -f "${PLAUSIBLE_SRC:-work/plausible}/Plausible.lean" ] && TARGETS+=(plausible)
           if [ "${#TARGETS[@]}" -eq 0 ]; then
             echo "::warning::未检测到任何可选扩展源码目录，跳过 wasm32-build-extra-ext.sh"
             exit 0
@@ -594,14 +610,15 @@ jobs:
 
   publish:
     name: 发布 4.36 运行时资产
-    needs: [pin, finish, build-std, build-batteries]
+    needs: [pin, finish, build-std, build-batteries, build-extra-extensions]
     environment: ${{ github.ref == 'refs/heads/main' && 'production-assets' || 'staging-assets' }}
     if: >-
       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/exp/')) &&
       !cancelled() && (
         (needs.finish.result == 'success' &&
           (needs.build-std.result == 'success' || needs.build-std.result == 'skipped') &&
-          (needs.build-batteries.result == 'success' || needs.build-batteries.result == 'skipped') && (
+          (needs.build-batteries.result == 'success' || needs.build-batteries.result == 'skipped') &&
+          (needs.build-extra-extensions.result == 'success' || needs.build-extra-extensions.result == 'skipped') && (
             (github.event_name == 'workflow_dispatch' && inputs.publish != 'none' && inputs.mode != 'publish') ||
             (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/runtime-v'))
           )) ||
@@ -626,6 +643,7 @@ jobs:
       PUBLISH_SCOPE: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_scope || 'all' }}
       VERIFY_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_only || 'false' }}
       BUILD_EXTENSIONS: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/runtime-v')) || (github.event_name == 'workflow_dispatch' && inputs.build_extensions) }}
+      BUILD_EXTRA_EXTENSIONS: ${{ github.event_name == 'workflow_dispatch' && inputs.build_extra_extensions }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -714,12 +732,37 @@ jobs:
           path: wasm-foundry/work/extensions/batteries
           run-id: ${{ inputs.source_run_id }}
           github-token: ${{ github.token }}
+      - name: '下载可选扩展包（InitReal / TeachTactics / Aesop / Plausible）'
+        if: env.BUILD_EXTRA_EXTENSIONS == 'true' && (github.event_name != 'workflow_dispatch' || inputs.mode != 'publish' || inputs.source_run_id == '')
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: wasm32-extra-extensions
+          path: wasm-foundry/work/extensions
+      - name: '下载可选扩展包（复用指定 run）'
+        if: env.BUILD_EXTRA_EXTENSIONS == 'true' && github.event_name == 'workflow_dispatch' && inputs.mode == 'publish' && inputs.source_run_id != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: wasm32-extra-extensions
+          path: wasm-foundry/work/extensions
+          run-id: ${{ inputs.source_run_id }}
+          github-token: ${{ github.token }}
       - name: '生成扩展清单'
         if: env.BUILD_EXTENSIONS == 'true'
         run: |
-          node scripts/write-extension-manifest.mjs --std work/extensions/std --batteries work/extensions/batteries
+          EXTRA_ARGS=()
+          for ext in init-real teaching-tactics aesop plausible; do
+            if [ -d "work/extensions/$ext" ] && ls "work/extensions/$ext"/*.index.json >/dev/null 2>&1; then
+              EXTRA_ARGS+=("--$ext" "work/extensions/$ext")
+            fi
+          done
+          node scripts/write-extension-manifest.mjs --std work/extensions/std --batteries work/extensions/batteries "${EXTRA_ARGS[@]}"
           mkdir -p work/extensions/upload
           cp work/extensions/std/lean-* work/extensions/batteries/lean-* work/extensions/upload/
+          for ext in init-real teaching-tactics aesop plausible; do
+            if [ -d "work/extensions/$ext" ] && ls "work/extensions/$ext"/lean-* >/dev/null 2>&1; then
+              cp "work/extensions/$ext"/lean-* work/extensions/upload/
+            fi
+          done
           node scripts/verify-manifest.mjs
       - name: '无扩展构建时只发布 Init'
         if: env.PUBLISH_SCOPE == 'all' && env.BUILD_EXTENSIONS != 'true'
