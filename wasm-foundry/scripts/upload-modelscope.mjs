@@ -11,6 +11,7 @@
  *   --root=<dir>          仓库内目录，默认用 manifest.mirror.prefix，否则用 cacheKey
  *   --dry-run             只校验本地文件并打印目标 URL
  *   --verify-only         跳过上传，只校验远端 Range/CORS
+ *   --strict-cors         新上传 LFS 对象尚未切到 OSS CDN（主站缺 CORS）时也强制失败
  *   --prune               上传前删掉仓库根目录下旧版本目录（如 14ea5ec/）
  *   --metadata            同步数据集卡片、LICENSE、.gitattributes 与 SHA256SUMS
  *   --keep                保留下载的临时仓库目录
@@ -35,6 +36,7 @@ import { fileURLToPath } from 'node:url';
 import {
   buildModelScopeCredentialHelper,
   ensureLfsGitattributes,
+  isModelScopeOriginHost,
   sha256Hex,
   withExponentialBackoff,
 } from './lib/publish-primitives.ts';
@@ -118,6 +120,7 @@ const repoBranch = releaseRoute.branch;
 const token = process.env.MODELSCOPE_TOKEN ?? '';
 const dryRun = args.has('dry-run');
 const verifyOnly = args.has('verify-only');
+const strictCors = args.has('strict-cors');
 const prune = args.has('prune');
 const metadata = args.has('metadata');
 const keep = args.has('keep');
@@ -238,7 +241,8 @@ const FAILFAST_CORS_ATTEMPTS = 3;
 const VERIFY_ATTEMPTS = 30;
 const VERIFY_CONCURRENCY = 4;
 
-const taggedError = (code, message) => Object.assign(new Error(message), { code });
+const taggedError = (code, message, extra = {}) =>
+  Object.assign(new Error(message), { code, ...extra });
 
 const verifyRemoteAsset = async (asset) => {
   const url = remoteUrl(asset.name);
@@ -299,6 +303,7 @@ const verifyRemoteAsset = async (asset) => {
     throw taggedError(
       CORS_MISSING,
       `${asset.name} 缺少 Access-Control-Allow-Origin（HTTP ${response.status}, ${host}）`,
+      { host },
     );
   }
 };
@@ -322,6 +327,10 @@ const runWithConcurrency = async (items, limit, worker) => {
 const verifyRemote = async () => {
   // push 后 ModelScope 的 LFS/CDN 有几秒到几分钟的传播窗口；这里按资产并发校验，
   // 并对「就绪但缺 CORS」单独做快速失败，避免串行空转几十分钟（Issue #82）。
+  // 新上传的 LFS 对象在 ModelScope 异步迁入 OSS CDN（cdn-lfs-*.modelscope.cn）前，
+  // 主站 modelscope.cn 会直接 200 返回正确字节与 SHA-256 但不带 CORS；非 --strict-cors
+  // 模式下对此场景降级告警，避免阻断发布，前端按资产探活期间会自动回退 R2。
+  const pendingCdnCors = [];
   const failures = await runWithConcurrency(selectedAssets, VERIFY_CONCURRENCY, async (asset) => {
     let lastError;
     let corsStreak = 0;
@@ -335,9 +344,15 @@ const verifyRemote = async () => {
         if (error.code === CORS_MISSING) {
           corsStreak += 1;
           if (corsStreak >= FAILFAST_CORS_ATTEMPTS) {
-            console.warn(
-              `modelscope: ${asset.name} 连续 ${corsStreak} 次就绪但缺 CORS，判定为响应头配置问题，快速失败`,
-            );
+            if (!strictCors && isModelScopeOriginHost(error.host ?? '')) {
+              console.warn(
+                `modelscope: ${asset.name} 字节与哈希已校验通过，但主站（${error.host}）尚未 302 切到 OSS CDN（缺 CORS），降级告警不阻断发布`,
+              );
+            } else {
+              console.warn(
+                `modelscope: ${asset.name} 连续 ${corsStreak} 次就绪但缺 CORS，判定为响应头配置问题，快速失败`,
+              );
+            }
             break;
           }
         } else {
@@ -353,6 +368,14 @@ const verifyRemote = async () => {
       }
     }
     if (lastError) {
+      if (
+        lastError.code === CORS_MISSING &&
+        !strictCors &&
+        isModelScopeOriginHost(lastError.host ?? '')
+      ) {
+        pendingCdnCors.push(asset.name);
+        return undefined;
+      }
       console.warn(`modelscope: ${asset.name} 校验未通过：${lastError.message}`);
       return lastError;
     }
@@ -360,6 +383,11 @@ const verifyRemote = async () => {
     return undefined;
   });
 
+  if (pendingCdnCors.length > 0) {
+    console.warn(
+      `modelscope: 共 ${pendingCdnCors.length} 个资产字节与哈希已通过，正等待魔搭后台迁入 OSS CDN（传 --strict-cors 可强制阻断）`,
+    );
+  }
   const failed = failures.filter((error) => error !== undefined);
   if (failed.length > 0) {
     throw new AggregateError(failed, `${failed.length} 个资产远端校验未通过`);
