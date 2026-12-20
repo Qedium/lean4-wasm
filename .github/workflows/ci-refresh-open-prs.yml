@@ -25,11 +25,11 @@ jobs:
   refresh-open-prs:
     name: Refresh Open PRs Affected by Base Gate Updates
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    uses: Qedium/.github/.github/workflows/ci-refresh-open-prs.yml@3e3b395d4ddc8f605d7715986326362fb1dca33b # main
+    uses: Qedium/.github/.github/workflows/ci-refresh-open-prs.yml@b6bd4cf06e69eca9564d0a3012078234cbfd3c56 # main
     with:
       base_branch: main
       ci_workflow: ci.yml
-      control_plane_ref: 3e3b395d4ddc8f605d7715986326362fb1dca33b
+      control_plane_ref: b6bd4cf06e69eca9564d0a3012078234cbfd3c56
     secrets:
       ci_bot_token: ${{ secrets.CI_BOT_TOKEN }}
     permissions:
