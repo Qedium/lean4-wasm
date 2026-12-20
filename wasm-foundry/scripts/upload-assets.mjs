@@ -253,10 +253,12 @@ const assets = orderAssetsPointerLast(
   [
     ...manifest.assets,
     ...(manifest.extensions ?? []).flatMap((extension) =>
-      extension.assets.map((asset) => ({
-        ...asset,
-        extension: true,
-      })),
+      [...extension.assets, ...(extension.depIndexAsset ? [extension.depIndexAsset] : [])].map(
+        (asset) => ({
+          ...asset,
+          extension: true,
+        }),
+      ),
     ),
   ]
     .filter((asset) => only.length === 0 || only.includes(asset.name) || only.includes(asset.key))
