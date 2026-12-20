@@ -26,9 +26,9 @@ jobs:
       issues: write
       pull-requests: write
       actions: read
-    uses: Qedium/.github/.github/workflows/_reusable-pr-comment.yml@b6bd4cf06e69eca9564d0a3012078234cbfd3c56
+    uses: Qedium/.github/.github/workflows/_reusable-pr-comment.yml@e7abaec61eb319638d2e4041f43edde03d73c7af
     with:
       workflow_run_id: ${{ github.event.workflow_run.id }}
       head_sha: ${{ github.event.workflow_run.head_sha }}
-      control_plane_ref: 'b6bd4cf06e69eca9564d0a3012078234cbfd3c56'
+      control_plane_ref: 'e7abaec61eb319638d2e4041f43edde03d73c7af'
       marker: '<!-- qedium-pr-summary -->'
