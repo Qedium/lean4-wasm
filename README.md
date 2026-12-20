@@ -2,6 +2,8 @@
 
 # lean4-wasm · Browser WebAssembly Runtime for Lean 4
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25445877.svg)](https://doi.org/10.5281/zenodo.25445877)
+
 > **数学平权，零安装启动**：本仓库是 `leanprover/lean4`（`v4.36.0`）面向 WebAssembly 的 **ABI 兼容软 Fork**，为浏览器端定理证明 IDE [Qedium/lean-init-ide](https://github.com/Qedium/lean-init-ide) 提供可在浏览器中直接运行的 Lean 4 编译器与 LSP 运行时——打开网页即可书写并验证形式化数学证明，无需本地配置工具链。
 >
 > *An ABI-compatible WebAssembly soft fork of `leanprover/lean4` (`v4.36.0`) powering zero-install browser theorem proving in [Qedium/lean-init-ide](https://github.com/Qedium/lean-init-ide).*
