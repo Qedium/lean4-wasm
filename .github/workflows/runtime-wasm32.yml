@@ -267,6 +267,7 @@ jobs:
             wasm-foundry/work/dist/lean.wasm
             wasm-foundry/work/mini/Mini.olean
             wasm-foundry/work/mini.log
+            wasm-foundry/work/build-wasm/libuv/src/libuv/LICENSE
           retention-days: 1
           if-no-files-found: error
 
@@ -558,6 +559,11 @@ jobs:
         with:
           name: wasm32-core-dist
           path: wasm-foundry/work
+      - name: '恢复官方 4.36 引导包'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: wasm-foundry/work/lean-*-linux
+          key: wasm436-boot-v1-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts') }}
       - name: '恢复 4.36 Init oleans'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
