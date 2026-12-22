@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  isModuleFile,
   parseStaticImports,
   resolveExtraOptions,
   stripLeanComments,
@@ -130,5 +131,54 @@ describe('prepare-extra-extension', () => {
         { cwd: process.cwd(), stdio: 'pipe' },
       ),
     ).toThrow(/检测到模块循环依赖/);
+  });
+
+  it('isModuleFile 正确处理多行/嵌套块注释并忽略注释内的 module 关键字', () => {
+    const write = (name, lines) => {
+      const p = join(work, name);
+      writeFileSync(p, lines.join('\n'));
+      return p;
+    };
+
+    expect(
+      isModuleFile(
+        write('MultiLineHeader.lean', [
+          '/-',
+          'Copyright (c) 2026',
+          'License: Apache-2.0',
+          '-/',
+          'module',
+          'import Init',
+        ]),
+      ),
+    ).toBe(true);
+
+    expect(
+      isModuleFile(
+        write('NestedHeader.lean', [
+          '/- outer comment',
+          '/- nested comment -/',
+          'still inside outer -/',
+          'module -- trailing comment',
+          'public import Init',
+        ]),
+      ),
+    ).toBe(true);
+
+    expect(
+      isModuleFile(
+        write('ModuleInLineComment.lean', ['-- module', '-- another comment', 'import Init']),
+      ),
+    ).toBe(false);
+
+    expect(
+      isModuleFile(write('ModuleInBlockComment.lean', ['/-', 'module', '-/', 'import Init'])),
+    ).toBe(false);
+
+    expect(
+      isModuleFile(write('ModuleOnlyInComment.lean', ['/- outer /- module -/ -/', '-- module'])),
+    ).toBe(false);
+
+    expect(isModuleFile(write('RegularFile.lean', ['import Init', 'def x := 1']))).toBe(false);
   });
 });
