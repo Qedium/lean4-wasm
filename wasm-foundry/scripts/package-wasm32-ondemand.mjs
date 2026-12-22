@@ -82,15 +82,18 @@ export const oleanPathToModule = (relPath) =>
     .replace(/\.olean$/, '')
     .replace(/\//g, '.');
 
-/** 根据文件字节偏移定位所属 pack chunk 的索引。 */
-const findChunkIndex = (offset, chunks) => {
+/** 根据文件字节偏移定位所属 pack chunk 的索引；越界或 chunks 为空时显式抛错。 */
+export const findChunkIndex = (offset, chunks) => {
+  if (!Array.isArray(chunks) || chunks.length === 0) {
+    throw new Error(`无法定位偏移 ${offset}：chunks 不能为空`);
+  }
   for (let i = 0; i < chunks.length; i += 1) {
     const chunk = chunks[i];
     if (offset >= chunk.offset && offset < chunk.offset + chunk.uncompressedBytes) {
       return i;
     }
   }
-  return 0;
+  throw new Error(`文件偏移 ${offset} 超出所有 chunk 范围（共 ${chunks.length} 个 chunk）`);
 };
 
 /** 计算模块到叶子节点的 longest dependency depth（环安全）。 */
@@ -219,9 +222,8 @@ export const buildOnDemandIndex = ({
   const maxChunkBytes = chunkEntries.reduce((max, entry) => Math.max(max, entry.bytes), 0);
   const maxDepth = moduleNames.reduce((max, mod) => Math.max(max, depths.get(mod) ?? 0), 0);
 
-  const payloadWithoutHash = {
+  const payloadForHash = {
     schema: 1,
-    generatedAt,
     mode: 'full',
     roots,
     chunkBytes,
@@ -238,6 +240,6 @@ export const buildOnDemandIndex = ({
       bytesSource: 'artifacts',
     },
   };
-  const indexSha256 = sha256Hex(JSON.stringify(payloadWithoutHash));
-  return { ...payloadWithoutHash, indexSha256 };
+  const indexSha256 = sha256Hex(JSON.stringify(payloadForHash));
+  return { ...payloadForHash, generatedAt, indexSha256 };
 };
