@@ -84,13 +84,18 @@ const local = has('--local');
 const dryRun = has('--dry-run');
 const verifyOnly = has('--verify-only');
 const forceUpload = has('--force-upload');
+const isMain = Boolean(
+  process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url),
+);
 const releaseRef = process.env.GITHUB_REF ?? '';
-const releaseRoute = resolveReleaseRoute(releaseRef);
-const releasePrefix = immutableReleasePrefix({
-  leanVersion: String(manifest.leanVersion ?? ''),
-  cacheKey: String(manifest.cacheKey ?? ''),
-  ref: releaseRef,
-});
+const releaseRoute = isMain ? resolveReleaseRoute(releaseRef) : null;
+const releasePrefix = isMain
+  ? immutableReleasePrefix({
+      leanVersion: String(manifest.leanVersion ?? ''),
+      cacheKey: String(manifest.cacheKey ?? ''),
+      ref: releaseRef,
+    })
+  : '';
 const s3 = has('--s3') || process.env.R2_S3 === '1';
 // 扩展包不进入构建期下载目录；默认读 work/extensions，可用 --extensions 覆盖。
 const extensionDir =
@@ -112,7 +117,7 @@ const {
   manifest,
 });
 const bucket =
-  releaseRoute.channel === 'staging'
+  releaseRoute?.channel === 'staging'
     ? resolveR2BucketForRoute(releaseRoute, {
         prodBucket: configuredBucket,
         stagingBucket:
@@ -531,6 +536,6 @@ const runCli = async () => {
   }
 };
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain) {
   await runCli();
 }

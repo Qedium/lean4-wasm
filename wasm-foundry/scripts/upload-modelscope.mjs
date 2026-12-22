@@ -99,16 +99,21 @@ export const validateRequestedRoot = (requestedRoot) => {
 
 const args = parseCliArgs(process.argv.slice(2));
 
-const releaseRoute = resolveReleaseRoute(process.env.GITHUB_REF ?? '');
-const releasePrefix = immutableReleasePrefix({
-  leanVersion,
-  cacheKey: String(manifest.cacheKey ?? ''),
-  ref: process.env.GITHUB_REF ?? '',
-});
+const isMain = Boolean(
+  process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url),
+);
+const releaseRoute = isMain ? resolveReleaseRoute(process.env.GITHUB_REF ?? '') : null;
+const releasePrefix = isMain
+  ? immutableReleasePrefix({
+      leanVersion,
+      cacheKey: String(manifest.cacheKey ?? ''),
+      ref: process.env.GITHUB_REF ?? '',
+    })
+  : '';
 const configuredRepo = args.get('repo') ?? process.env.MODELSCOPE_REPO ?? '';
 const stagingRepoEnv = (process.env.MODELSCOPE_STAGING_REPO ?? '').trim();
 const repo =
-  releaseRoute.channel === 'staging'
+  releaseRoute?.channel === 'staging'
     ? (args.get('repo') ??
       (stagingRepoEnv ||
         (configuredRepo && configuredRepo !== 'HQZMSu/lean4-assets'
@@ -116,12 +121,12 @@ const repo =
           : resolveModelScopeRepoForRoute(releaseRoute))))
     : configuredRepo;
 const repoType = args.get('type') ?? process.env.MODELSCOPE_REPO_TYPE ?? 'dataset';
-const requestedRoot = validateRequestedRoot(args.get('root'));
-if (releaseRoute.channel === 'production' && requestedRoot?.startsWith(`${STAGING_KEY_ROOT}/`)) {
+const requestedRoot = isMain ? validateRequestedRoot(args.get('root')) : undefined;
+if (releaseRoute?.channel === 'production' && requestedRoot?.startsWith(`${STAGING_KEY_ROOT}/`)) {
   throw new Error('生产发布禁止使用 staging 前缀');
 }
 const rootDir =
-  releaseRoute.channel === 'staging'
+  releaseRoute?.channel === 'staging'
     ? requestedRoot?.startsWith(`${releaseRoute.keyRoot}/`)
       ? requestedRoot
       : `${releaseRoute.keyRoot}/${
@@ -130,7 +135,7 @@ const rootDir =
             : `${leanVersion}-${manifest.cacheKey}`
         }`
     : (requestedRoot ?? releasePrefix);
-const repoBranch = releaseRoute.branch;
+const repoBranch = releaseRoute?.branch ?? 'master';
 const token = process.env.MODELSCOPE_TOKEN ?? '';
 const dryRun = args.has('dry-run');
 const verifyOnly = args.has('verify-only');
@@ -746,7 +751,7 @@ const main = async () => {
   );
 };
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain) {
   main().catch((error) => {
     console.error(`modelscope: ${error instanceof Error ? error.message : String(error)}`);
     process.exit(2);
