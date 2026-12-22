@@ -19,10 +19,10 @@ concurrency:
 jobs:
   auto-merge:
     if: github.event.pull_request.head.repo.full_name == github.repository
-    uses: Qedium/.github/.github/workflows/auto-merge.yml@6534799151773392239f707700846b4309bd3071 # main
+    uses: Qedium/.github/.github/workflows/auto-merge.yml@a92ebe279bf3915b0e3bbc752a700b8ef4177c56 # main
     with:
       pr_number: ${{ format('{0}', github.event.pull_request.number) }}
-      control_plane_ref: 6534799151773392239f707700846b4309bd3071
+      control_plane_ref: a92ebe279bf3915b0e3bbc752a700b8ef4177c56
     permissions:
       contents: write
       pull-requests: write
