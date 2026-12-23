@@ -3,7 +3,7 @@
   "arch": "wasm32",
   "leanVersion": "4.36.0",
   "revision": "14ea5ecbc514b0c87338aebf8f2b567020be5750",
-  "cacheKey": "z95e59062",
+  "cacheKey": "z0d8db4f9",
   "runtime": "Lean 4.36.0 Init",
   "bucket": "lean4-ide-releases",
   "primary": {
@@ -17,12 +17,12 @@
   "mirror": {
     "label": "ModelScope",
     "baseUrl": "https://modelscope.cn/datasets/HQZMSu/lean4-assets/resolve/master/",
-    "prefix": "wasm-lean4/4.36.0"
+    "prefix": "wasm-lean4/4.36.0-z0d8db4f9"
   },
   "assets": [
     {
       "name": "producer-receipt.json",
-      "key": "wasm-lean4/4.36.0/producer-receipt.json",
+      "key": "wasm-lean4/4.36.0-z0d8db4f9/producer-receipt.json",
       "source": "producer-receipt.json",
       "bytes": 4700,
       "sha256": "f39fac0ecab70527e54e534d2119f71b2017da78b7b142a75978bbb933a63e14",
@@ -30,7 +30,7 @@
     },
     {
       "name": "lean.mjs",
-      "key": "wasm-lean4/4.36.0/lean.mjs",
+      "key": "wasm-lean4/4.36.0-z0d8db4f9/lean.mjs",
       "source": "lean.mjs",
       "bytes": 109041,
       "sha256": "249d658040424eff8caace3ad3a6a316f30f29e8cfcf4f7571b76237bdcc5ce1",
@@ -38,7 +38,7 @@
     },
     {
       "name": "lean.wasm.gz.bin",
-      "key": "wasm-lean4/4.36.0/lean.wasm.gz.bin",
+      "key": "wasm-lean4/4.36.0-z0d8db4f9/lean.wasm.gz.bin",
       "source": "lean.wasm.gz",
       "bytes": 10844344,
       "sha256": "45f7d17a00184e8e2b051c35679f23b1f09f3ee1e82e6ee8b25946d969238fe2",
@@ -53,7 +53,7 @@
     },
     {
       "name": "lean-init.index.json",
-      "key": "wasm-lean4/4.36.0/lean-init.index.json",
+      "key": "wasm-lean4/4.36.0-z0d8db4f9/lean-init.index.json",
       "source": "lean-init.index.json",
       "bytes": 331244,
       "sha256": "94302f41317f9b808231e7362444c72b39207964dc36edf7ea9ebc0a9a86c516",
@@ -61,7 +61,7 @@
     },
     {
       "name": "lean-init-00.pack.gz.bin",
-      "key": "wasm-lean4/4.36.0/lean-init-00.pack.gz.bin",
+      "key": "wasm-lean4/4.36.0-z0d8db4f9/lean-init-00.pack.gz.bin",
       "source": "lean-init-00.pack.gz",
       "bytes": 18378509,
       "sha256": "984dc0ae8e9e9c57376ee1ec403d5beb5de45938aa89caaf915827762b96dfbf",
@@ -76,7 +76,7 @@
     },
     {
       "name": "lean-init-01.pack.gz.bin",
-      "key": "wasm-lean4/4.36.0/lean-init-01.pack.gz.bin",
+      "key": "wasm-lean4/4.36.0-z0d8db4f9/lean-init-01.pack.gz.bin",
       "source": "lean-init-01.pack.gz",
       "bytes": 17966358,
       "sha256": "09d4dba267b2da2dc20e38c94603d66fa331b23c001e5109655a4b0a176e3312",
@@ -91,7 +91,7 @@
     },
     {
       "name": "lean-init-02.pack.gz.bin",
-      "key": "wasm-lean4/4.36.0/lean-init-02.pack.gz.bin",
+      "key": "wasm-lean4/4.36.0-z0d8db4f9/lean-init-02.pack.gz.bin",
       "source": "lean-init-02.pack.gz",
       "bytes": 18350244,
       "sha256": "366da1d323d54431e4922bc422f39d374165e5c98f214ed7272063b371227ff7",
@@ -106,7 +106,7 @@
     },
     {
       "name": "lean-init-03.pack.gz.bin",
-      "key": "wasm-lean4/4.36.0/lean-init-03.pack.gz.bin",
+      "key": "wasm-lean4/4.36.0-z0d8db4f9/lean-init-03.pack.gz.bin",
       "source": "lean-init-03.pack.gz",
       "bytes": 17580361,
       "sha256": "605b28f7dd309e10eaaadb6c6fe27912d6d9c3429c0789de3f36224055c75d85",
@@ -121,7 +121,7 @@
     },
     {
       "name": "lean-init-04.pack.gz.bin",
-      "key": "wasm-lean4/4.36.0/lean-init-04.pack.gz.bin",
+      "key": "wasm-lean4/4.36.0-z0d8db4f9/lean-init-04.pack.gz.bin",
       "source": "lean-init-04.pack.gz",
       "bytes": 17137579,
       "sha256": "30c4c852c06049139c4273a5b548221158e50986223487ddcd799db3cecf0d45",
@@ -136,7 +136,7 @@
     },
     {
       "name": "lean-init-05.pack.gz.bin",
-      "key": "wasm-lean4/4.36.0/lean-init-05.pack.gz.bin",
+      "key": "wasm-lean4/4.36.0-z0d8db4f9/lean-init-05.pack.gz.bin",
       "source": "lean-init-05.pack.gz",
       "bytes": 6275913,
       "sha256": "8b90c70f931c1e001660be5eb04b6ff7cb4ff9f8980297461f4f96c0431d6592",
@@ -151,7 +151,7 @@
     },
     {
       "name": "runner-worker.js",
-      "key": "wasm-lean4/4.36.0/runner-worker.js",
+      "key": "wasm-lean4/4.36.0-z0d8db4f9/runner-worker.js",
       "local": "scripts/assets/runner-worker.js",
       "source": "runner-worker.js",
       "bytes": 16049,
@@ -168,42 +168,42 @@
       "assets": [
         {
           "name": "lean-std-00.pack.gz.bin",
-          "key": "wasm-lean4/4.36.0/extensions/std/lean-std-00.pack.gz.bin",
+          "key": "wasm-lean4/4.36.0-z0d8db4f9/extensions/std/lean-std-00.pack.gz.bin",
           "bytes": 16959031,
           "sha256": "af5b784e03e4538f91acaf3c28edd67bd0915442ff25c638e8707f49405cd13c",
           "contentType": "application/octet-stream"
         },
         {
           "name": "lean-std-01.pack.gz.bin",
-          "key": "wasm-lean4/4.36.0/extensions/std/lean-std-01.pack.gz.bin",
+          "key": "wasm-lean4/4.36.0-z0d8db4f9/extensions/std/lean-std-01.pack.gz.bin",
           "bytes": 17144335,
           "sha256": "1ce1319d8d197b9f74abba6bf5078ab7f089efbc7618440361d30cde2752568e",
           "contentType": "application/octet-stream"
         },
         {
           "name": "lean-std-02.pack.gz.bin",
-          "key": "wasm-lean4/4.36.0/extensions/std/lean-std-02.pack.gz.bin",
+          "key": "wasm-lean4/4.36.0-z0d8db4f9/extensions/std/lean-std-02.pack.gz.bin",
           "bytes": 15568579,
           "sha256": "3c8bafc6ccc85c56847ed140aedcddab2d1860a3dc38a081ae70e98492cc2ec7",
           "contentType": "application/octet-stream"
         },
         {
           "name": "lean-std-03.pack.gz.bin",
-          "key": "wasm-lean4/4.36.0/extensions/std/lean-std-03.pack.gz.bin",
+          "key": "wasm-lean4/4.36.0-z0d8db4f9/extensions/std/lean-std-03.pack.gz.bin",
           "bytes": 16685769,
           "sha256": "3043feb68de4cadaf4be625b905b18d973bc74ca9d6120f7f7e5ad0e8ba1edda",
           "contentType": "application/octet-stream"
         },
         {
           "name": "lean-std-04.pack.gz.bin",
-          "key": "wasm-lean4/4.36.0/extensions/std/lean-std-04.pack.gz.bin",
+          "key": "wasm-lean4/4.36.0-z0d8db4f9/extensions/std/lean-std-04.pack.gz.bin",
           "bytes": 5031988,
           "sha256": "0b073151bd0f932ec5fa9dbd6fb151587ae08eef9b25e849530138a62d906404",
           "contentType": "application/octet-stream"
         },
         {
           "name": "lean-std.index.json",
-          "key": "wasm-lean4/4.36.0/extensions/std/lean-std.index.json",
+          "key": "wasm-lean4/4.36.0-z0d8db4f9/extensions/std/lean-std.index.json",
           "bytes": 261456,
           "sha256": "7b7105b004f4399bae6500841ae4e368e43a50ed786edfc7afe241a473cada51",
           "contentType": "application/json"
@@ -220,19 +220,145 @@
       "assets": [
         {
           "name": "lean-batteries-00.pack.gz.bin",
-          "key": "wasm-lean4/4.36.0/extensions/batteries/lean-batteries-00.pack.gz.bin",
+          "key": "wasm-lean4/4.36.0-z0d8db4f9/extensions/batteries/lean-batteries-00.pack.gz.bin",
           "bytes": 4946600,
           "sha256": "d04d2a2f05f5393c74856eee5bf33a93499f223f4f2ac07d45ea6e7c815e51f1",
           "contentType": "application/octet-stream"
         },
         {
           "name": "lean-batteries.index.json",
-          "key": "wasm-lean4/4.36.0/extensions/batteries/lean-batteries.index.json",
+          "key": "wasm-lean4/4.36.0-z0d8db4f9/extensions/batteries/lean-batteries.index.json",
           "bytes": 41940,
           "sha256": "9391ee4688e8698e02eac87cc3fad1f1e67155aa6c71c0fa02831e7488377942",
           "contentType": "application/json"
         }
       ]
+    },
+    {
+      "id": "init-real",
+      "label": "InitReal",
+      "prefix": "InitReal",
+      "requires": [],
+      "assets": [
+        {
+          "name": "lean-init-real-00.pack.gz.bin",
+          "key": "wasm-lean4/4.36.0-z0d8db4f9/extensions/init-real/lean-init-real-00.pack.gz.bin",
+          "bytes": 523463,
+          "sha256": "1652f8e849b1d26dd4f6e44ec52fd7739cdd02ca8161605e89e99843db583f60",
+          "contentType": "application/octet-stream"
+        },
+        {
+          "name": "lean-init-real.index.json",
+          "key": "wasm-lean4/4.36.0-z0d8db4f9/extensions/init-real/lean-init-real.index.json",
+          "bytes": 592,
+          "sha256": "3b012f3fff7b7b07df0fe687bd63f2bc6b7cdd3950046b7682f47daab1902f98",
+          "contentType": "application/json"
+        }
+      ],
+      "mode": "on-demand",
+      "depIndexAsset": {
+        "name": "lean-init-real-ondemand-index.json",
+        "key": "wasm-lean4/4.36.0-z0d8db4f9/extensions/init-real/lean-init-real-ondemand-index.json",
+        "bytes": 652,
+        "sha256": "262b5a79665a133ad08fe16f36b35ae1ea2fcfb58cf6a68ca649a963971635a4",
+        "contentType": "application/json"
+      }
+    },
+    {
+      "id": "teaching-tactics",
+      "label": "Teaching Tactics",
+      "prefix": "TeachTactics",
+      "requires": [],
+      "assets": [
+        {
+          "name": "lean-teaching-tactics-00.pack.gz.bin",
+          "key": "wasm-lean4/4.36.0-z0d8db4f9/extensions/teaching-tactics/lean-teaching-tactics-00.pack.gz.bin",
+          "bytes": 292439,
+          "sha256": "61f5299ec62ec9ebf06d36d56f218c3cf0f400914c26a04b6ded6bbef0d8fe85",
+          "contentType": "application/octet-stream"
+        },
+        {
+          "name": "lean-teaching-tactics.index.json",
+          "key": "wasm-lean4/4.36.0-z0d8db4f9/extensions/teaching-tactics/lean-teaching-tactics.index.json",
+          "bytes": 877,
+          "sha256": "553cab8881c6a11c266f8beced1f52eec3357e0ce5f55a928ded4d85c68ae949",
+          "contentType": "application/json"
+        }
+      ],
+      "mode": "on-demand",
+      "depIndexAsset": {
+        "name": "lean-teaching-tactics-ondemand-index.json",
+        "key": "wasm-lean4/4.36.0-z0d8db4f9/extensions/teaching-tactics/lean-teaching-tactics-ondemand-index.json",
+        "bytes": 1265,
+        "sha256": "72fa76f9cb38029b721ce66794e39b0c47836ba62a7d8d32af68d8b250dd2e55",
+        "contentType": "application/json"
+      }
+    },
+    {
+      "id": "aesop",
+      "label": "Aesop",
+      "prefix": "Aesop",
+      "requires": [
+        "std",
+        "batteries"
+      ],
+      "assets": [
+        {
+          "name": "lean-aesop-00.pack.gz.bin",
+          "key": "wasm-lean4/4.36.0-z0d8db4f9/extensions/aesop/lean-aesop-00.pack.gz.bin",
+          "bytes": 221662,
+          "sha256": "d77bfcde67069bb1efbd4dfb611ba236faa7fa77c8a73cc92619b0fe607bcb32",
+          "contentType": "application/octet-stream"
+        },
+        {
+          "name": "lean-aesop.index.json",
+          "key": "wasm-lean4/4.36.0-z0d8db4f9/extensions/aesop/lean-aesop.index.json",
+          "bytes": 4142,
+          "sha256": "1dbcf8ad15544dffbe8b3297fffd146914786fb7cc854044851e9f1bddf68dc8",
+          "contentType": "application/json"
+        }
+      ],
+      "mode": "on-demand",
+      "depIndexAsset": {
+        "name": "lean-aesop-ondemand-index.json",
+        "key": "wasm-lean4/4.36.0-z0d8db4f9/extensions/aesop/lean-aesop-ondemand-index.json",
+        "bytes": 1678,
+        "sha256": "1a857c4f5f8199043c114220bebe92bc234ae995a1384d96d36d5d3740257907",
+        "contentType": "application/json"
+      }
+    },
+    {
+      "id": "plausible",
+      "label": "Plausible",
+      "prefix": "Plausible",
+      "requires": [
+        "std",
+        "batteries"
+      ],
+      "assets": [
+        {
+          "name": "lean-plausible-00.pack.gz.bin",
+          "key": "wasm-lean4/4.36.0-z0d8db4f9/extensions/plausible/lean-plausible-00.pack.gz.bin",
+          "bytes": 451415,
+          "sha256": "2e3cdadc61f10a51971363b42ec3f56fcded88f9798fe0cdcf8d7c3d2c09399e",
+          "contentType": "application/octet-stream"
+        },
+        {
+          "name": "lean-plausible.index.json",
+          "key": "wasm-lean4/4.36.0-z0d8db4f9/extensions/plausible/lean-plausible.index.json",
+          "bytes": 2762,
+          "sha256": "880165a53fc6b88dc20d9d5209011fab95a8e4888eec4ada2b7898c9928e945f",
+          "contentType": "application/json"
+        }
+      ],
+      "mode": "on-demand",
+      "depIndexAsset": {
+        "name": "lean-plausible-ondemand-index.json",
+        "key": "wasm-lean4/4.36.0-z0d8db4f9/extensions/plausible/lean-plausible-ondemand-index.json",
+        "bytes": 1308,
+        "sha256": "c2c5372e6f073c766341009a6877f483f97d3f68501510a8b64942439ce13679",
+        "contentType": "application/json"
+      }
     }
   ]
 }
