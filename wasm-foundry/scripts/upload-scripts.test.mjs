@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { handleRemoteProbeError, parseOption } from './upload-assets.mjs';
-import { parseCliArgs, validateRequestedRoot, withRetry } from './upload-modelscope.mjs';
+import {
+  buildRangeProbes,
+  parseCliArgs,
+  validateRequestedRoot,
+  verifyRemoteAsset,
+  withRetry,
+} from './upload-modelscope.mjs';
 
 describe('upload-assets', () => {
   it('parseOption 同时兼容 --flag=value（保留值内等号）与 --flag value', () => {
@@ -83,5 +89,129 @@ describe('upload-modelscope', () => {
     expect(result).toBe('ok');
     expect(transientCalls).toBe(3);
     expect(sleep).toHaveBeenCalledTimes(2);
+  });
+
+  it('buildRangeProbes 计算首尾 16 字节探测范围并拦截非法字节数', () => {
+    expect(buildRangeProbes(1024)).toEqual([
+      { label: 'head', start: 0, end: 15, length: 16 },
+      { label: 'tail', start: 1008, end: 1023, length: 16 },
+    ]);
+    expect(buildRangeProbes(10)).toEqual([
+      { label: 'head', start: 0, end: 9, length: 10 },
+      { label: 'tail', start: 0, end: 9, length: 10 },
+    ]);
+    for (const bad of [0, -1, 1.5, Number.NaN]) {
+      expect(() => buildRangeProbes(bad)).toThrow(/非法/);
+    }
+  });
+
+  it('verifyRemoteAsset 对 ranged 资产同时校验首尾分片状态、Content-Range、长度、内容与 CORS', async () => {
+    const payload = new Uint8Array(100);
+    for (let i = 0; i < payload.length; i += 1) payload[i] = i;
+    const head = payload.slice(0, 16);
+    const tail = payload.slice(84, 100);
+    const asset = { name: 'lean.wasm.zst', bytes: 100, ranged: true };
+    const url = 'https://cdn-lfs.modelscope.cn/datasets/org/repo/lean.wasm.zst';
+
+    const makeResponse = (body, { status = 206, contentRange, cors = '*' } = {}) =>
+      new Response(body, {
+        status,
+        headers: {
+          ...(contentRange ? { 'content-range': contentRange } : {}),
+          ...(cors ? { 'access-control-allow-origin': cors } : {}),
+        },
+      });
+
+    const requestedRanges = [];
+    const okFetch = vi.fn(async (_reqUrl, init) => {
+      const range = init.headers.Range;
+      requestedRanges.push(range);
+      if (range === 'bytes=0-15') {
+        return makeResponse(head, { contentRange: 'bytes 0-15/100' });
+      }
+      if (range === 'bytes=84-99') {
+        return makeResponse(tail, { contentRange: 'bytes 84-99/100' });
+      }
+      throw new Error(`unexpected range: ${range}`);
+    });
+    await verifyRemoteAsset(asset, {
+      url,
+      fetchImpl: okFetch,
+      expectedHead: head,
+      expectedTail: tail,
+    });
+    expect(requestedRanges).toEqual(['bytes=0-15', 'bytes=84-99']);
+
+    // 尾部 404 应报 not-ready（即使头部缺 CORS，也不能掩盖尾部未就绪）
+    const tail404Fetch = vi.fn(async (_reqUrl, init) => {
+      if (init.headers.Range === 'bytes=0-15') {
+        return makeResponse(head, { contentRange: 'bytes 0-15/100', cors: '' });
+      }
+      return makeResponse(new Uint8Array(), { status: 404 });
+    });
+    await expect(
+      verifyRemoteAsset(asset, {
+        url,
+        fetchImpl: tail404Fetch,
+        expectedHead: head,
+        expectedTail: tail,
+      }),
+    ).rejects.toMatchObject({ code: 'not-ready', message: expect.stringContaining('(tail)') });
+
+    // 尾部 Content-Range 不符应报 not-ready
+    const badRangeFetch = vi.fn(async (_reqUrl, init) => {
+      if (init.headers.Range === 'bytes=0-15') {
+        return makeResponse(head, { contentRange: 'bytes 0-15/100' });
+      }
+      return makeResponse(tail, { contentRange: 'bytes 84-99/101' });
+    });
+    await expect(verifyRemoteAsset(asset, { url, fetchImpl: badRangeFetch })).rejects.toMatchObject(
+      { code: 'not-ready', message: expect.stringContaining('Content-Range') },
+    );
+
+    // 尾部字节长度不符应报 not-ready
+    const shortTailFetch = vi.fn(async (_reqUrl, init) => {
+      if (init.headers.Range === 'bytes=0-15') {
+        return makeResponse(head, { contentRange: 'bytes 0-15/100' });
+      }
+      return makeResponse(tail.slice(0, 15), { contentRange: 'bytes 84-99/100' });
+    });
+    await expect(
+      verifyRemoteAsset(asset, { url, fetchImpl: shortTailFetch }),
+    ).rejects.toMatchObject({ code: 'not-ready', message: expect.stringContaining('分片长度') });
+
+    // 尾部字节内容不符应报 not-ready
+    const corruptedTail = tail.slice();
+    corruptedTail[15] ^= 0xff;
+    const corruptFetch = vi.fn(async (_reqUrl, init) => {
+      if (init.headers.Range === 'bytes=0-15') {
+        return makeResponse(head, { contentRange: 'bytes 0-15/100' });
+      }
+      return makeResponse(corruptedTail, { contentRange: 'bytes 84-99/100' });
+    });
+    await expect(
+      verifyRemoteAsset(asset, {
+        url,
+        fetchImpl: corruptFetch,
+        expectedHead: head,
+        expectedTail: tail,
+      }),
+    ).rejects.toMatchObject({ code: 'not-ready', message: expect.stringContaining('字节内容') });
+
+    // 首尾分片均就绪且内容正确，但缺 CORS 时应报 cors
+    const missingCorsFetch = vi.fn(async (_reqUrl, init) => {
+      if (init.headers.Range === 'bytes=0-15') {
+        return makeResponse(head, { contentRange: 'bytes 0-15/100' });
+      }
+      return makeResponse(tail, { contentRange: 'bytes 84-99/100', cors: '' });
+    });
+    await expect(
+      verifyRemoteAsset(asset, {
+        url,
+        fetchImpl: missingCorsFetch,
+        expectedHead: head,
+        expectedTail: tail,
+      }),
+    ).rejects.toMatchObject({ code: 'cors', host: 'cdn-lfs.modelscope.cn' });
   });
 });

@@ -17,12 +17,16 @@ if [ -n "$MODE" ] && [ "$MODE" != "--release" ]; then
   exit 2
 fi
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/wasm64-linker-profile.sh
+source "$SCRIPT_DIR/lib/wasm64-linker-profile.sh"
+
 WORK="$ROOT/work"
 BUILD="$WORK/build-wasm"
 OBJ="$WORK/obj"
 GMP="$WORK/gmp-install"
 
-DEBUG_FLAGS=(-sEXCEPTION_STACK_TRACES=1 --profiling-funcs)
+DEBUG_FLAGS=("${WASM64_DEBUG_FLAGS[@]}")
 DIST="$WORK/dist"
 if [ "$MODE" = "--release" ]; then
   DEBUG_FLAGS=()
@@ -30,25 +34,29 @@ if [ "$MODE" = "--release" ]; then
 fi
 mkdir -p "$DIST"
 
-# 初始堆降到 256 MiB（与 wasm32 生产一致），按需扩展到 8 GiB（突破 4 GiB 寻址限制）：
-# 小文件不再无谓提交 512 MiB 线性内存，前端也能真实观测到 memory.grow。
-# 线程池与 wasm32 线上已验证的 16 对齐：48 个预创建 Worker 会让每个 Lean 进程启动时
-# 就占住 48 个 Worker 槽位，而 LSP `-j4` 的实际并发远低于 16；池耗尽时 Emscripten
-# 仍会按需创建新线程，不改变可用并发度。
-# -sMALLOC=mimalloc：多线程下 dlmalloc 的全局锁是分配热点，换成带线程缓存的 mimalloc。
-emcc -sMEMORY64=1 -mtail-call -O3 -pthread -fwasm-exceptions @"$OBJ/objs.rsp" "$OBJ/symtab.o" \
+# 相对于 wasm64-linker-profile.sh 基线的 LSP 目标显式覆盖：
+# - INITIAL_MEMORY=268435456 (256 MiB，基线 512 MiB)：与 wasm32 生产一致，按需扩展到 8 GiB，
+#   小文件不再无谓提交 512 MiB 线性内存，前端也能真实观测到 memory.grow。
+# - DEFAULT_PTHREAD_STACK_SIZE=33554432 (32 MiB，基线 64 MiB)：降低多 worker 驻留栈内存。
+# - PTHREAD_POOL_SIZE=16 (基线 8)：与 wasm32 线上已验证的 16 对齐，避免 48 个预创建 Worker
+#   占满槽位，同时为 LSP `-j4` 留出余量。注意：adapt-glue.ts 补丁 5 已改写 getNewWorker()，
+#   池耗尽时会直接同步抛错（"Lean LSP exhausted its pthread pool (...)"）快速失败，
+#   而不会按需新建线程——这里的 16 是适配后 LSP 运行时的硬上限。
+# - MALLOC=mimalloc：多线程下 dlmalloc 的全局锁是分配热点，沿用带线程缓存的 mimalloc。
+# - PROXY_TO_PTHREAD=1 (基线 0)：把 main 放到 pthread 上，空出主线程泵代理队列。
+WASM64_INITIAL_MEMORY=268435456
+WASM64_DEFAULT_PTHREAD_STACK_SIZE=33554432
+WASM64_PTHREAD_POOL_SIZE=16
+WASM64_MALLOC="mimalloc"
+WASM64_PROXY_TO_PTHREAD=1
+wasm64_build_link_flags
+
+emcc "${WASM64_ARCH_FLAGS[@]}" "$WASM64_OPT_LEVEL" -pthread -fwasm-exceptions @"$OBJ/objs.rsp" "$OBJ/symtab.o" \
   "$BUILD/lib/temp/libleanmain.a" "$BUILD/lib/temp/libleanshell.a" \
   "$BUILD/lib/lean/libleancpp.a" "$BUILD/lib/lean/libleanrt.a" "$GMP/lib/libgmp.a" \
   "$BUILD/libuv/src/libuv/libuv.a" \
-  -Wl,--gc-sections \
-  -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456 -sMAXIMUM_MEMORY=8589934592 \
-  -sSTACK_SIZE=16777216 -sDEFAULT_PTHREAD_STACK_SIZE=33554432 -sPTHREAD_POOL_SIZE=16 \
-  -sMALLOC=mimalloc \
+  "${WASM64_LINK_FLAGS[@]}" \
   "${DEBUG_FLAGS[@]}" \
-  -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createLean -sENVIRONMENT=web,worker,node \
-  -sINVOKE_RUN=0 -sEXIT_RUNTIME=0 -sFORCE_FILESYSTEM=1 -lnodefs.js \
-  -sEXPORTED_RUNTIME_METHODS=FS,callMain,ENV,NODEFS \
-  -sPROXY_TO_PTHREAD=1 \
   -o "$DIST/lean-lsp.mjs"
 
 # emcc -O3 已按精确目标特性（Memory64、tail-call、wasm-exceptions）自动运行 wasm-opt -O3。

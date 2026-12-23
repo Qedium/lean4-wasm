@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url));
 const PATCH_WASM32 = join(SCRIPTS_DIR, 'patch-wasm32.sh');
 const PATCH_WASM64 = join(SCRIPTS_DIR, 'patch-wasm64.sh');
+const WASM64_PROFILE = join(SCRIPTS_DIR, 'lib', 'wasm64-linker-profile.sh');
 
 const SAMPLE_BUILD_SH = `#!/usr/bin/env bash
 SRC="$WORK/lean4"
@@ -72,8 +73,75 @@ describe('patch-wasm32.sh & patch-wasm64.sh', () => {
     expect(patched).toContain('-sINITIAL_MEMORY=2147483648');
     expect(patched).toContain('-sDEFAULT_PTHREAD_STACK_SIZE=67108864');
     expect(patched).toContain('-sPTHREAD_POOL_SIZE=8');
+    expect(patched).toContain('-sEXIT_RUNTIME=0');
     expect(patched).toContain('emcc -sMEMORY64=1 -mtail-call -c -O3');
     expect(patched).toContain('emcc -sMEMORY64=1 -mtail-call -O3 -pthread');
+    expect(patched).not.toContain('-sMALLOC=mimalloc');
+    expect(patched).not.toContain('-sPROXY_TO_PTHREAD=1');
+  });
+
+  it('wasm64-linker-profile.sh supplies shared defaults and link-wasm64-*.sh reconcile flags and comments', () => {
+    const profileScript = readFileSync(WASM64_PROFILE, 'utf8');
+    const lspScript = readFileSync(join(SCRIPTS_DIR, 'link-wasm64-lsp.sh'), 'utf8');
+    const releaseScript = readFileSync(join(SCRIPTS_DIR, 'link-wasm64-release.sh'), 'utf8');
+    const patch64Script = readFileSync(PATCH_WASM64, 'utf8');
+
+    expect(profileScript).toContain('WASM64_OPT_LEVEL="-O3"');
+    for (const [name, src] of [
+      ['link-wasm64-lsp.sh', lspScript],
+      ['link-wasm64-release.sh', releaseScript],
+      ['patch-wasm64.sh', patch64Script],
+    ]) {
+      expect(src, `${name} must source lib/wasm64-linker-profile.sh`).toContain(
+        'lib/wasm64-linker-profile.sh',
+      );
+    }
+
+    // Check comment reconciliation with adapt-glue.ts Patch 5 (fail-fast synchronous throw, no on-demand spawn).
+    expect(lspScript).toContain('adapt-glue.ts');
+    expect(lspScript).toContain('getNewWorker()');
+    expect(lspScript).not.toContain('仍会按需创建新线程');
+
+    const dumpFlags = (overrides) =>
+      execFileSync(
+        'bash',
+        [
+          '-euo',
+          'pipefail',
+          '-c',
+          `source "$1"; ${overrides}; wasm64_build_link_flags; printf '%s\\n' "$WASM64_OPT_LEVEL" "\${WASM64_ARCH_FLAGS[@]}" "\${WASM64_LINK_FLAGS[@]}"`,
+          '--',
+          WASM64_PROFILE,
+        ],
+        { encoding: 'utf8' },
+      )
+        .trim()
+        .split(/\r?\n/);
+
+    const lspFlags = dumpFlags(
+      'WASM64_INITIAL_MEMORY=268435456; WASM64_DEFAULT_PTHREAD_STACK_SIZE=33554432; WASM64_PTHREAD_POOL_SIZE=16; WASM64_MALLOC=mimalloc; WASM64_PROXY_TO_PTHREAD=1',
+    );
+    expect(lspFlags).toContain('-O3');
+    expect(lspFlags).toContain('-sMEMORY64=1');
+    expect(lspFlags).toContain('-mtail-call');
+    expect(lspFlags).toContain('-sINITIAL_MEMORY=268435456');
+    expect(lspFlags).toContain('-sDEFAULT_PTHREAD_STACK_SIZE=33554432');
+    expect(lspFlags).toContain('-sPTHREAD_POOL_SIZE=16');
+    expect(lspFlags).toContain('-sMALLOC=mimalloc');
+    expect(lspFlags).toContain('-sPROXY_TO_PTHREAD=1');
+
+    const releaseFlags = dumpFlags('WASM64_PROXY_TO_PTHREAD=0');
+    expect(releaseFlags).toContain('-O3');
+    expect(releaseFlags).toContain('-sINITIAL_MEMORY=536870912');
+    expect(releaseFlags).toContain('-sDEFAULT_PTHREAD_STACK_SIZE=67108864');
+    expect(releaseFlags).toContain('-sPTHREAD_POOL_SIZE=8');
+    expect(releaseFlags).toContain('-sMALLOC=mimalloc');
+    expect(releaseFlags).not.toContain('-sPROXY_TO_PTHREAD=1');
+
+    const baseFlags = dumpFlags('WASM64_INITIAL_MEMORY=2147483648; WASM64_MALLOC=""');
+    expect(baseFlags).toContain('-sINITIAL_MEMORY=2147483648');
+    expect(baseFlags.some((flag) => flag.startsWith('-sMALLOC='))).toBe(false);
+    expect(baseFlags).not.toContain('-sPROXY_TO_PTHREAD=1');
   });
 
   it('link-wasm64-lsp.sh, link-wasm64-release.sh, and patch-wasm32.sh do not invoke wasm-opt with --all-features', () => {
@@ -102,7 +170,9 @@ describe('patch-wasm32.sh & patch-wasm64.sh', () => {
 
     expect(executableLines(lspScript).join('\n')).not.toContain('WASM_OPT');
     expect(executableLines(releaseScript).join('\n')).not.toContain('WASM_OPT');
-    expect(activeLines(lspScript).join('\n')).toMatch(/emcc\s+[^\n]*-O3/);
-    expect(activeLines(releaseScript).join('\n')).toMatch(/emcc\s+[^\n]*-O3/);
+    expect(activeLines(lspScript).join('\n')).toMatch(/emcc\s+[^\n]*(?:-O3|\$WASM64_OPT_LEVEL)/);
+    expect(activeLines(releaseScript).join('\n')).toMatch(
+      /emcc\s+[^\n]*(?:-O3|\$WASM64_OPT_LEVEL)/,
+    );
   });
 });
