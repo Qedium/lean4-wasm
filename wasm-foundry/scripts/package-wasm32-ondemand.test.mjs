@@ -82,4 +82,86 @@ describe('package-wasm32-ondemand', () => {
       }),
     ).toThrow(/超出所有 chunk 范围/);
   });
+
+  it('buildOnDemandIndex 在缺少 .lean 源文件时显式抛错并包含模块名与 srcDir', () => {
+    const srcDir = join(work, 'missing-src');
+    mkdirSync(srcDir, { recursive: true });
+
+    expect(() =>
+      buildOnDemandIndex({
+        srcDir,
+        prefix: 'Foo',
+        modules: ['Foo.olean'],
+        files: [{ path: 'Foo.olean', offset: 0, bytes: 10 }],
+        chunks: [{ path: 'lean-foo-00.pack.gz.bin', offset: 0, uncompressedBytes: 10 }],
+      }),
+    ).toThrow(new RegExp(`Foo.*${srcDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+  });
+
+  it('buildOnDemandIndex 在缺少 .olean 偏移信息时显式抛错而非默认到 chunk-0000', () => {
+    const srcDir = join(work, 'missing-offset-src');
+    mkdirSync(srcDir, { recursive: true });
+    writeFileSync(join(srcDir, 'Foo.lean'), 'import Init\n');
+
+    expect(() =>
+      buildOnDemandIndex({
+        srcDir,
+        prefix: 'Foo',
+        modules: ['Foo.olean'],
+        files: [{ path: 'Foo.ir', offset: 0, bytes: 10 }],
+        chunks: [{ path: 'lean-foo-00.pack.gz.bin', offset: 0, uncompressedBytes: 10 }],
+      }),
+    ).toThrow(/Foo/);
+  });
+
+  it('buildOnDemandIndex 在 moduleNames 为空时显式抛错', () => {
+    const srcDir = join(work, 'empty-src');
+    mkdirSync(srcDir, { recursive: true });
+
+    expect(() =>
+      buildOnDemandIndex({
+        srcDir,
+        prefix: 'Foo',
+        modules: [],
+        files: [],
+        chunks: [],
+      }),
+    ).toThrow(/模块列表为空/);
+  });
+
+  it('buildOnDemandIndex 对无根子库推导确定性零入度 roots，全环时回退到首模块', () => {
+    const srcDir = join(work, 'rootless-src');
+    mkdirSync(join(srcDir, 'Foo'), { recursive: true });
+    writeFileSync(join(srcDir, 'Foo', 'Z.lean'), 'import Foo.B\n');
+    writeFileSync(join(srcDir, 'Foo', 'A.lean'), 'import Foo.B\n');
+    writeFileSync(join(srcDir, 'Foo', 'B.lean'), 'import Init\n');
+
+    const rootless = buildOnDemandIndex({
+      srcDir,
+      prefix: 'Foo',
+      modules: ['Foo/Z.olean', 'Foo/A.olean', 'Foo/B.olean'],
+      files: [
+        { path: 'Foo/A.olean', offset: 0, bytes: 10 },
+        { path: 'Foo/B.olean', offset: 10, bytes: 10 },
+        { path: 'Foo/Z.olean', offset: 20, bytes: 10 },
+      ],
+      chunks: [{ path: 'lean-foo-00.pack.gz.bin', offset: 0, uncompressedBytes: 30 }],
+    });
+    expect(rootless.roots).toEqual(['Foo.A', 'Foo.Z']);
+
+    // 所有模块均处于环中（入度均 > 0）时，确定性回退到排序后的首模块
+    writeFileSync(join(srcDir, 'Foo', 'A.lean'), 'import Foo.B\n');
+    writeFileSync(join(srcDir, 'Foo', 'B.lean'), 'import Foo.A\n');
+    const cyclic = buildOnDemandIndex({
+      srcDir,
+      prefix: 'Foo',
+      modules: ['Foo/B.olean', 'Foo/A.olean'],
+      files: [
+        { path: 'Foo/A.olean', offset: 0, bytes: 10 },
+        { path: 'Foo/B.olean', offset: 10, bytes: 10 },
+      ],
+      chunks: [{ path: 'lean-foo-00.pack.gz.bin', offset: 0, uncompressedBytes: 20 }],
+    });
+    expect(cyclic.roots).toEqual(['Foo.A']);
+  });
 });

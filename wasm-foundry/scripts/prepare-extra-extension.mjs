@@ -147,18 +147,11 @@ export const topoSortModules = (selected, depsByModule) => {
   return order;
 };
 
-const isModuleFile = (filePath) => {
-  const text = readFileSync(filePath, 'utf8');
+export const isModuleFile = (filePath) => {
+  const text = stripLeanComments(readFileSync(filePath, 'utf8'));
   for (const line of text.split(/\r?\n/)) {
     const trimmed = line.trim();
-    if (
-      !trimmed ||
-      trimmed.startsWith('--') ||
-      trimmed.startsWith('/-') ||
-      trimmed.startsWith('-/')
-    ) {
-      continue;
-    }
+    if (!trimmed) continue;
     return trimmed === 'module';
   }
   return false;

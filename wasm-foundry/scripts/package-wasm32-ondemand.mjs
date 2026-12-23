@@ -168,7 +168,10 @@ export const buildOnDemandIndex = ({
   let externalCount = 0;
   for (const mod of moduleNames) {
     const sourceFile = resolveSourceFile(srcDir, mod);
-    const rawImports = sourceFile ? parseLeanImports(readFileSync(sourceFile, 'utf8')) : [];
+    if (!sourceFile) {
+      throw new Error(`找不到模块 ${mod} 对应的 Lean 源文件（srcDir: ${srcDir}）`);
+    }
+    const rawImports = parseLeanImports(readFileSync(sourceFile, 'utf8'));
     const internal = [];
     for (const imp of rawImports) {
       if (moduleSet.has(imp) && imp !== mod) internal.push(imp);
@@ -186,7 +189,10 @@ export const buildOnDemandIndex = ({
   const moduleEntries = {};
 
   for (const mod of moduleNames) {
-    const offset = oleanOffsetByModule.get(mod) ?? 0;
+    if (!oleanOffsetByModule.has(mod)) {
+      throw new Error(`缺少模块 ${mod} 的 .olean 偏移信息`);
+    }
+    const offset = oleanOffsetByModule.get(mod);
     const chunkIdx = findChunkIndex(offset, chunks);
     const chunkId = chunkIdForIndex(chunkIdx);
     chunkOfModule.set(mod, chunkId);
@@ -217,7 +223,22 @@ export const buildOnDemandIndex = ({
     };
   });
 
-  const roots = moduleSet.has(prefix) ? [prefix] : moduleNames.slice(0, 1);
+  if (moduleNames.length === 0) {
+    throw new Error(`无法构建按需索引：模块列表为空（prefix: ${prefix}）`);
+  }
+  let roots;
+  if (moduleSet.has(prefix)) {
+    roots = [prefix];
+  } else {
+    const importedByOther = new Set();
+    for (const mod of moduleNames) {
+      for (const imp of importsMap.get(mod) ?? []) {
+        if (moduleSet.has(imp) && imp !== mod) importedByOther.add(imp);
+      }
+    }
+    const zeroInDegree = moduleNames.filter((mod) => !importedByOther.has(mod));
+    roots = zeroInDegree.length > 0 ? zeroInDegree : moduleNames.slice(0, 1);
+  }
   const totalBytes = chunkEntries.reduce((sum, entry) => sum + entry.bytes, 0);
   const maxChunkBytes = chunkEntries.reduce((max, entry) => Math.max(max, entry.bytes), 0);
   const maxDepth = moduleNames.reduce((max, mod) => Math.max(max, depths.get(mod) ?? 0), 0);
