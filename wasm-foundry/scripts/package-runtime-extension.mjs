@@ -34,7 +34,15 @@ const oleanDir = path.resolve(args.get('oleans') ?? 'work/olean32');
 const outDir = path.resolve(args.get('out') ?? 'work/extensions');
 const prefix = (args.get('prefix') ?? 'Std').replace(/^\/+|\/+$/g, '');
 const name = args.get('name') ?? `lean-${prefix.toLowerCase()}`;
-const chunkBytes = Number(args.get('chunk-bytes') ?? 48 * 1024 * 1024);
+const rawChunkBytes = args.get('chunk-bytes');
+const chunkBytes = rawChunkBytes === undefined ? 48 * 1024 * 1024 : Number(rawChunkBytes);
+if (
+  (rawChunkBytes !== undefined && !/^\d+$/.test(rawChunkBytes)) ||
+  !Number.isSafeInteger(chunkBytes) ||
+  chunkBytes <= 0
+) {
+  throw new Error(`无效的 --chunk-bytes 值: ${JSON.stringify(rawChunkBytes)}（必须为正安全整数）`);
+}
 const allowMissingIr = args.get('allow-missing-ir') === 'true';
 const srcArg = args.get('src');
 const srcDir = srcArg ? path.resolve(srcArg) : '';

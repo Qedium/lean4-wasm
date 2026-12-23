@@ -224,4 +224,30 @@ describe('package-runtime-extension', () => {
     expect(idx.chunks[0].dependsOn).toEqual(['chunk-0001']);
     expect(idx.chunks[1].dependsOn).toEqual([]);
   });
+
+  it.each(['0', '-16', '1.5', '123abc', 'NaN', '99999999999999999999'])(
+    '拒绝非法 --chunk-bytes=%s 并返回非零退出码',
+    (badValue) => {
+      let error;
+      try {
+        execFileSync(
+          process.execPath,
+          [
+            script,
+            `--oleans=${oleanDir}`,
+            '--prefix=Std',
+            '--name=lean-std',
+            `--out=${outDir}`,
+            `--chunk-bytes=${badValue}`,
+          ],
+          { cwd: process.cwd(), stdio: 'pipe' },
+        );
+      } catch (caught) {
+        error = caught;
+      }
+      expect(error).toBeTruthy();
+      expect(error.status).not.toBe(0);
+      expect(String(error.stderr ?? error.message ?? '')).toContain('--chunk-bytes');
+    },
+  );
 });

@@ -74,18 +74,62 @@ export const OPTIONAL_EXTENSION_SPECS = [
   { id: 'plausible', label: 'Plausible', prefix: 'Plausible', requires: ['std', 'batteries'] },
 ];
 
+const verifyExtensionChunks = (dir, indexName) => {
+  const resolvedDir = path.resolve(dir);
+  const indexPath = path.join(resolvedDir, indexName);
+  const indexData = JSON.parse(readFileSync(indexPath, 'utf8'));
+  if (!indexData || typeof indexData !== 'object' || !Array.isArray(indexData.chunks)) {
+    throw new Error(`${indexPath} 缺少有效的 chunks 数组`);
+  }
+  for (const chunk of indexData.chunks) {
+    if (!chunk || typeof chunk.path !== 'string' || !chunk.path) {
+      throw new Error(`${indexPath} 包含无效的 chunk.path: ${JSON.stringify(chunk?.path)}`);
+    }
+    const resolvedChunk = path.resolve(resolvedDir, chunk.path);
+    const rel = path.relative(resolvedDir, resolvedChunk);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+      throw new Error(`${indexPath} chunk 路径越界: ${JSON.stringify(chunk.path)}`);
+    }
+    if (!existsSync(resolvedChunk)) {
+      throw new Error(`${indexPath} 引用的 chunk 不存在: ${chunk.path}`);
+    }
+    const data = readFileSync(resolvedChunk);
+    if (typeof chunk.bytes !== 'number' || data.length !== chunk.bytes) {
+      throw new Error(
+        `${indexPath} chunk ${chunk.path} 字节数不匹配: 实际 ${data.length}，索引声明 ${chunk.bytes}`,
+      );
+    }
+    const actualSha = createHash('sha256').update(data).digest('hex');
+    const expectedSha = typeof chunk.sha256 === 'string' ? chunk.sha256.toLowerCase() : '';
+    if (!expectedSha || actualSha !== expectedSha) {
+      throw new Error(
+        `${indexPath} chunk ${chunk.path} SHA-256 不匹配: 实际 ${actualSha}，索引声明 ${expectedSha || '(缺失)'}`,
+      );
+    }
+  }
+};
+
 const buildExtension = ({ id, label, prefix, requires, dir }) => {
   if (!dir) throw new Error(`缺少 --${id} 目录`);
   if (!existsSync(dir)) throw new Error(`${dir} 不存在`);
   const entries = readdirSync(dir).sort();
-  const depIndexName = entries.find(isOnDemandIndex);
+  const depIndexNames = entries.filter(isOnDemandIndex);
+  if (depIndexNames.length > 1) {
+    throw new Error(`${dir} 包含多个 *-ondemand-index.json: ${depIndexNames.join(', ')}`);
+  }
+  const depIndexName = depIndexNames[0];
   const names = entries.filter(
     (name) =>
       !isOnDemandIndex(name) && (name.endsWith('.index.json') || name.endsWith('.pack.gz.bin')),
   );
-  if (!names.some((name) => name.endsWith('.index.json'))) {
+  const indexNames = names.filter((name) => name.endsWith('.index.json'));
+  if (indexNames.length === 0) {
     throw new Error(`${dir} 里没有 .index.json`);
   }
+  if (indexNames.length > 1) {
+    throw new Error(`${dir} 包含多个 .index.json: ${indexNames.join(', ')}`);
+  }
+  verifyExtensionChunks(dir, indexNames[0]);
   const assets = names.map((name) => toAsset(dir, id, name));
   const extension = { id, label, prefix, requires, assets };
   if (depIndexName) {
@@ -120,10 +164,12 @@ for (const spec of OPTIONAL_EXTENSION_SPECS) {
 
 manifest.extensions = extensions;
 
+const releaseRef = args.get('ref') ?? process.env.GITHUB_REF ?? '';
 manifest.cacheKey = computeRuntimeCacheKey('wasm32', manifest.assets, manifest.extensions);
 const releasePrefix = immutableReleasePrefix({
   leanVersion: version,
   cacheKey: manifest.cacheKey,
+  ref: releaseRef,
 });
 applyImmutableManifestKeys(manifest, releasePrefix);
 
