@@ -135,4 +135,81 @@ describe('package-runtime-assets', () => {
     expect(error).toBeTruthy();
     expect(String(error?.stderr ?? error?.message ?? '')).toContain('lean.mjs');
   });
+
+  it('routes exp/* ref to staging prefix via --ref or GITHUB_REF', () => {
+    execFileSync(
+      process.execPath,
+      [
+        script,
+        `--artifact=${artifact}`,
+        '--lean-version=9.9.9',
+        '--revision=abc123',
+        `--manifest-out=${join(artifact, 'runtime-manifest.json')}`,
+        '--ref=refs/heads/exp/audit-102',
+      ],
+      { cwd: process.cwd(), stdio: 'pipe' },
+    );
+    const staged = JSON.parse(readFileSync(join(artifact, 'runtime-manifest.json'), 'utf8'));
+    expect(staged.mirror.prefix).toBe(`wasm-lean4-staging/exp-audit-102/9.9.9-${staged.cacheKey}`);
+    expect(staged.assets[0].key.startsWith('wasm-lean4-staging/exp-audit-102/')).toBe(true);
+
+    execFileSync(
+      process.execPath,
+      [
+        script,
+        `--artifact=${artifact}`,
+        '--lean-version=9.9.9',
+        '--revision=abc123',
+        `--manifest-out=${join(artifact, 'runtime-manifest.json')}`,
+      ],
+      {
+        cwd: process.cwd(),
+        stdio: 'pipe',
+        env: { ...process.env, GITHUB_REF: 'refs/heads/exp/env-102' },
+      },
+    );
+    const envStaged = JSON.parse(readFileSync(join(artifact, 'runtime-manifest.json'), 'utf8'));
+    expect(envStaged.mirror.prefix).toBe(
+      `wasm-lean4-staging/exp-env-102/9.9.9-${envStaged.cacheKey}`,
+    );
+  });
+
+  it('defaults to production prefix when --ref and GITHUB_REF are unset, and rejects untrusted refs', () => {
+    const cleanEnv = { ...process.env };
+    delete cleanEnv.GITHUB_REF;
+    execFileSync(
+      process.execPath,
+      [
+        script,
+        `--artifact=${artifact}`,
+        '--lean-version=9.9.9',
+        '--revision=abc123',
+        `--manifest-out=${join(artifact, 'runtime-manifest.json')}`,
+      ],
+      { cwd: process.cwd(), stdio: 'pipe', env: cleanEnv },
+    );
+    const localManifest = JSON.parse(readFileSync(join(artifact, 'runtime-manifest.json'), 'utf8'));
+    expect(localManifest.mirror.prefix).toBe(`wasm-lean4/9.9.9-${localManifest.cacheKey}`);
+
+    let error;
+    try {
+      execFileSync(
+        process.execPath,
+        [
+          script,
+          `--artifact=${artifact}`,
+          '--lean-version=9.9.9',
+          '--revision=abc123',
+          `--manifest-out=${join(artifact, 'runtime-manifest.json')}`,
+          '--ref=refs/heads/feature/untrusted',
+        ],
+        { cwd: process.cwd(), stdio: 'pipe', env: cleanEnv },
+      );
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toBeTruthy();
+    expect(error.status).not.toBe(0);
+    expect(String(error.stderr ?? error.message ?? '')).toContain('refs/heads/main');
+  });
 });

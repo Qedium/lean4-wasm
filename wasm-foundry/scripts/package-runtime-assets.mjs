@@ -58,6 +58,7 @@ const revision = args.get('revision') ?? '14ea5ecbc514b0c87338aebf8f2b567020be57
 const bucket = args.get('bucket') ?? 'lean4-ide-releases';
 const explicitKeyPrefix = args.get('key-prefix');
 const explicitMirrorPrefix = args.get('mirror-prefix');
+const releaseRef = args.get('ref') ?? process.env.GITHUB_REF ?? '';
 const mirrorBase =
   args.get('mirror-base') ?? 'https://modelscope.cn/datasets/HQZMSu/lean4-assets/resolve/master/';
 const fallbackBase =
@@ -160,10 +161,9 @@ const assets = [...zstdAssets, ...plainAssets, runnerAsset].sort((left, right) =
 });
 
 const cacheKey = computeRuntimeCacheKey('wasm32', assets);
-const keyPrefix = (explicitKeyPrefix ?? immutableReleasePrefix({ leanVersion, cacheKey })).replace(
-  /^\/+|\/+$/g,
-  '',
-);
+const keyPrefix = (
+  explicitKeyPrefix ?? immutableReleasePrefix({ leanVersion, cacheKey, ref: releaseRef })
+).replace(/^\/+|\/+$/g, '');
 const mirrorPrefix = (explicitMirrorPrefix ?? keyPrefix).replace(/^\/+|\/+$/g, '');
 for (const asset of assets) asset.key = `${keyPrefix}/${asset.name}`;
 
