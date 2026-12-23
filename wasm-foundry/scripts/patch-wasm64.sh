@@ -18,6 +18,22 @@
 # 进程退出码由 callMain 返回，不依赖析构。
 set -euo pipefail
 ROOT="${1:?usage: patch-wasm64.sh <foundryRoot>}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/wasm64-linker-profile.sh
+source "$SCRIPT_DIR/lib/wasm64-linker-profile.sh"
+
+# 相对于 wasm64-linker-profile.sh 基线的上游 build.sh（smoke/base）目标显式覆盖：
+# - INITIAL_MEMORY=2147483648 (2 GiB，基线 512 MiB)：保留已验证的大初始堆供 smoke/base 使用。
+# - DEFAULT_PTHREAD_STACK_SIZE=67108864 (64 MiB，与基线一致)
+# - PTHREAD_POOL_SIZE=8 (与基线一致)
+# - MALLOC="" (基线 mimalloc)：保留上游 build.sh 默认 dlmalloc，mimalloc 仅在独立链接脚本启用。
+# - PROXY_TO_PTHREAD=0 (与基线一致)：基础构建不启用 PROXY_TO_PTHREAD。
+WASM64_INITIAL_MEMORY=2147483648
+WASM64_DEFAULT_PTHREAD_STACK_SIZE=67108864
+WASM64_PTHREAD_POOL_SIZE=8
+WASM64_MALLOC=""
+WASM64_PROXY_TO_PTHREAD=0
+
 SCRIPT="$ROOT/wasm-llvm/producer/lean-browser/scripts/build.sh"
 GMP="$ROOT/work/gmp-install"
 
@@ -29,12 +45,32 @@ fi
 PY=python3
 command -v python3 > /dev/null 2>&1 || PY=python
 
-"$PY" - "$SCRIPT" "$GMP" <<'PY'
+"$PY" - "$SCRIPT" "$GMP" \
+  "${WASM64_ARCH_FLAGS[*]}" \
+  "$WASM64_OPT_LEVEL" \
+  "${WASM64_DEBUG_FLAGS[*]}" \
+  "$WASM64_INITIAL_MEMORY" \
+  "$WASM64_DEFAULT_PTHREAD_STACK_SIZE" \
+  "$WASM64_PTHREAD_POOL_SIZE" \
+  "$WASM64_EXIT_RUNTIME" \
+  "$WASM64_MALLOC" <<'PY'
 import pathlib
 import sys
 
-path = pathlib.Path(sys.argv[1])
-gmp = sys.argv[2]
+(
+    _prog,
+    script_arg,
+    gmp,
+    arch_flags,
+    opt_level,
+    debug_flags,
+    initial_memory,
+    pthread_stack_size,
+    pthread_pool_size,
+    exit_runtime,
+    malloc_impl,
+) = sys.argv
+path = pathlib.Path(script_arg)
 text = path.read_text()
 
 def replace_once(src: str, old: str, new: str, label: str) -> str:
@@ -66,25 +102,34 @@ text = replace_once(
 )
 
 # tail call：clang 对 wasm 默认不做兄弟调用优化，只有在编译步与链接步都带上 -mtail-call 才会生成 return_call。
-# 优化等级与 wasm32 主线一致使用 -O3。
+# 优化等级与 wasm32 主线一致使用 profile 的 WASM64_OPT_LEVEL (-O3)。
 # Memory64 已改成 CMake option（ADR-06：同一棵源码树同时产出 wasm32 / wasm64），
 # 所以这里必须显式打开，否则 objects 会按 wasm32 ABI 编译，和 -sMEMORY64=1 的链接阶段对不上。
 text = replace_once(
     text,
     "-DCMAKE_BUILD_TYPE=Release",
     "-DCMAKE_BUILD_TYPE=Release -DLEAN_WASM64=ON -DLEAN_GITHASH_OVERRIDE=\"$LEAN_COMMIT\" "
-    "'-DCMAKE_C_FLAGS=-sMEMORY64=1 -mtail-call' "
-    "'-DCMAKE_CXX_FLAGS=-sMEMORY64=1 -mtail-call' "
-    "'-DCMAKE_EXE_LINKER_FLAGS=-sMEMORY64=1 -mtail-call'",
+    f"'-DCMAKE_C_FLAGS={arch_flags}' "
+    f"'-DCMAKE_CXX_FLAGS={arch_flags}' "
+    f"'-DCMAKE_EXE_LINKER_FLAGS={arch_flags}'",
     "CMake Release/flags",
 )
-text = text.replace("emcc -c -O2", "emcc -sMEMORY64=1 -mtail-call -c -O3")
-text = text.replace("emcc -O2 -pthread", "emcc -sMEMORY64=1 -mtail-call -O3 -pthread")
-text = text.replace("-sMODULARIZE=1", "-sEXCEPTION_STACK_TRACES=1 --profiling-funcs -sMODULARIZE=1")
-text = text.replace("-sINITIAL_MEMORY=268435456", "-sINITIAL_MEMORY=2147483648")
-text = text.replace("-sDEFAULT_PTHREAD_STACK_SIZE=8388608", "-sDEFAULT_PTHREAD_STACK_SIZE=67108864")
-text = text.replace("-sEXIT_RUNTIME=1", "-sEXIT_RUNTIME=0")
-text = text.replace("-sPTHREAD_POOL_SIZE=4", "-sPTHREAD_POOL_SIZE=8")
+text = text.replace("emcc -c -O2", f"emcc {arch_flags} -c {opt_level}")
+text = text.replace("emcc -O2 -pthread", f"emcc {arch_flags} {opt_level} -pthread")
+text = text.replace("-sMODULARIZE=1", f"{debug_flags} -sMODULARIZE=1")
+text = text.replace("-sINITIAL_MEMORY=268435456", f"-sINITIAL_MEMORY={initial_memory}")
+text = text.replace(
+    "-sDEFAULT_PTHREAD_STACK_SIZE=8388608",
+    f"-sDEFAULT_PTHREAD_STACK_SIZE={pthread_stack_size}",
+)
+text = text.replace("-sEXIT_RUNTIME=1", f"-sEXIT_RUNTIME={exit_runtime}")
+text = text.replace("-sPTHREAD_POOL_SIZE=4", f"-sPTHREAD_POOL_SIZE={pthread_pool_size}")
+if malloc_impl:
+    text = text.replace(
+        f"-sINITIAL_MEMORY={initial_memory}",
+        f"-sINITIAL_MEMORY={initial_memory} -sMALLOC={malloc_impl}",
+        1,
+    )
 text = text.replace("-DUSE_GMP=OFF", f"-DUSE_GMP=ON -DGMP_INSTALL_PREFIX={gmp}")
 text = text.replace('-I"$BUILD/include"', f'-I"$BUILD/include" -I"{gmp}/include"')
 text = text.replace('"$BUILD/lib/lean/libleanrt.a"', f'"$BUILD/lib/lean/libleanrt.a" "{gmp}/lib/libgmp.a"')
@@ -92,7 +137,7 @@ text = text.replace('"$BUILD/lib/lean/libleanrt.a"', f'"$BUILD/lib/lean/libleanr
 path.write_text(text)
 PY
 
-for marker in '-O3' 'WASM_LLVM_LEAN_SRC_DIR' 'LEAN_WASM64=ON' 'LEAN_GITHASH_OVERRIDE' 'MEMORY64' 'GMP_INSTALL_PREFIX'; do
+for marker in "$WASM64_OPT_LEVEL" 'WASM_LLVM_LEAN_SRC_DIR' 'LEAN_WASM64=ON' 'LEAN_GITHASH_OVERRIDE' 'MEMORY64' 'GMP_INSTALL_PREFIX'; do
   grep -q -- "$marker" "$SCRIPT" || {
     echo "build.sh 缺少必需注入标记: $marker" >&2
     exit 1

@@ -6,6 +6,10 @@
 # 用法: bash scripts/link-wasm64-release.sh <repoRoot>   （需要已 source emsdk）
 set -euo pipefail
 ROOT="${1:?usage: link-wasm64-release.sh <repoRoot>}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/wasm64-linker-profile.sh
+source "$SCRIPT_DIR/lib/wasm64-linker-profile.sh"
+
 WORK="$ROOT/work"
 BUILD="$WORK/build-wasm"
 OBJ="$WORK/obj"
@@ -13,17 +17,24 @@ DIST="$WORK/release"
 GMP="$WORK/gmp-install"
 mkdir -p "$DIST"
 
-emcc -sMEMORY64=1 -mtail-call -O3 -pthread -fwasm-exceptions @"$OBJ/objs.rsp" "$OBJ/symtab.o" \
+# CLI release 显式声明相对 wasm64-linker-profile.sh 基线的目标参数（与基线一致）：
+# - INITIAL_MEMORY=536870912 (512 MiB)
+# - DEFAULT_PTHREAD_STACK_SIZE=67108864 (64 MiB)
+# - PTHREAD_POOL_SIZE=8
+# - MALLOC=mimalloc
+# - PROXY_TO_PTHREAD=0（CLI main 跑在主 JS 线程，不经 pthread 代理）
+WASM64_INITIAL_MEMORY=536870912
+WASM64_DEFAULT_PTHREAD_STACK_SIZE=67108864
+WASM64_PTHREAD_POOL_SIZE=8
+WASM64_MALLOC="mimalloc"
+WASM64_PROXY_TO_PTHREAD=0
+wasm64_build_link_flags
+
+emcc "${WASM64_ARCH_FLAGS[@]}" "$WASM64_OPT_LEVEL" -pthread -fwasm-exceptions @"$OBJ/objs.rsp" "$OBJ/symtab.o" \
   "$BUILD/lib/temp/libleanmain.a" "$BUILD/lib/temp/libleanshell.a" \
   "$BUILD/lib/lean/libleancpp.a" "$BUILD/lib/lean/libleanrt.a" "$GMP/lib/libgmp.a" \
   "$BUILD/libuv/src/libuv/libuv.a" \
-  -Wl,--gc-sections \
-  -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=536870912 -sMAXIMUM_MEMORY=8589934592 \
-  -sSTACK_SIZE=16777216 -sDEFAULT_PTHREAD_STACK_SIZE=67108864 -sPTHREAD_POOL_SIZE=8 \
-  -sMALLOC=mimalloc \
-  -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createLean -sENVIRONMENT=web,worker,node \
-  -sINVOKE_RUN=0 -sEXIT_RUNTIME=0 -sFORCE_FILESYSTEM=1 -lnodefs.js \
-  -sEXPORTED_RUNTIME_METHODS=FS,callMain,ENV,NODEFS \
+  "${WASM64_LINK_FLAGS[@]}" \
   -o "$DIST/lean.mjs"
 
 # emcc -O3 已按精确目标特性（Memory64、tail-call、wasm-exceptions）自动运行 wasm-opt -O3，

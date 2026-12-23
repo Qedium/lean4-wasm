@@ -6,7 +6,7 @@
       "name": "lean-techcore",
       "repo": "Qedium/lean-techcore",
       "url": "https://github.com/Qedium/lean-techcore.git",
-      "commit": "7638a0a496105087bdc5347fca365b6837738348",
+      "commit": "0fa7aad59792a68fe7a1f9cbbba108a1b6287b27",
       "toolchain": "leanprover/lean4:v4.36.0",
       "packageType": "lean-extension",
       "lakePackage": "TechCore",

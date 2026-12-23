@@ -21,11 +21,14 @@
 import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
+  closeSync,
   copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
+  readSync,
   readdirSync,
   rmSync,
   writeFileSync,
@@ -265,62 +268,147 @@ const VERIFY_CONCURRENCY = 4;
 const taggedError = (code, message, extra = {}) =>
   Object.assign(new Error(message), { code, ...extra });
 
-const verifyRemoteAsset = async (asset) => {
-  const url = remoteUrl(asset.name);
+const RANGE_PROBE_BYTES = 16;
+
+const bytesEqual = (actual, expected) => {
+  if (actual.byteLength !== expected.byteLength) return false;
+  for (let i = 0; i < actual.byteLength; i += 1) {
+    if (actual[i] !== expected[i]) return false;
+  }
+  return true;
+};
+
+const readLocalSlice = (filePath, start, length) => {
+  const fd = openSync(filePath, 'r');
+  try {
+    const buffer = Buffer.allocUnsafe(length);
+    let offset = 0;
+    while (offset < length) {
+      const read = readSync(fd, buffer, offset, length - offset, start + offset);
+      if (read === 0) {
+        throw new Error(
+          `${filePath} 在偏移 ${start + offset} 处提前结束（期望读取 ${length} 字节）`,
+        );
+      }
+      offset += read;
+    }
+    return new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+  } finally {
+    closeSync(fd);
+  }
+};
+
+/** 生成 ranged 资产的首尾探测窗口（默认各 16 字节，文件不足时取全长）。 */
+export const buildRangeProbes = (totalBytes, chunkSize = RANGE_PROBE_BYTES) => {
+  if (!Number.isSafeInteger(totalBytes) || totalBytes <= 0) {
+    throw taggedError(NOT_READY, `ranged 资产字节数非法：${String(totalBytes)}`);
+  }
+  const size = Math.min(chunkSize, totalBytes);
+  return [
+    { label: 'head', start: 0, end: size - 1, length: size },
+    { label: 'tail', start: totalBytes - size, end: totalBytes - 1, length: size },
+  ];
+};
+
+export const verifyRemoteAsset = async (
+  asset,
+  {
+    url = remoteUrl(asset.name),
+    fetchImpl = fetch,
+    expectedHead,
+    expectedTail,
+    origin = 'https://criticalthinking.de5.net',
+  } = {},
+) => {
   const ranged = asset.ranged === true;
+
+  // 大文件走 LFS CDN 并支持 Range：同时探测首尾 16 字节（状态 206、Content-Range、长度与可选本地字节比对）；
+  // 小文件是普通对象，直接 200 全量返回并校验 SHA-256。
+  if (ranged) {
+    const probes = buildRangeProbes(asset.bytes);
+    const expectedSlices = { head: expectedHead, tail: expectedTail };
+    let corsFailure;
+    for (const probe of probes) {
+      let response;
+      try {
+        response = await fetchImpl(url, {
+          headers: {
+            Range: `bytes=${probe.start}-${probe.end}`,
+            Origin: origin,
+          },
+          redirect: 'follow',
+          signal: AbortSignal.timeout(30000),
+        });
+      } catch (error) {
+        throw taggedError(NOT_READY, `${asset.name} (${probe.label}) 请求失败：${error.message}`);
+      }
+      if (response.status !== 206) {
+        throw taggedError(
+          NOT_READY,
+          `${asset.name} (${probe.label}) 远端期望 206，实际 ${response.status}`,
+        );
+      }
+      const range = response.headers.get('content-range');
+      const expectedRange = `bytes ${probe.start}-${probe.end}/${asset.bytes}`;
+      if (range !== expectedRange) {
+        throw taggedError(
+          NOT_READY,
+          `${asset.name} (${probe.label}) Content-Range=${range ?? '(缺失)'}，期望 ${expectedRange}`,
+        );
+      }
+      const body = new Uint8Array(await response.arrayBuffer());
+      if (body.byteLength !== probe.length) {
+        throw taggedError(
+          NOT_READY,
+          `${asset.name} (${probe.label}) 分片长度 ${body.byteLength}，期望 ${probe.length}`,
+        );
+      }
+      const expectedBytes = expectedSlices[probe.label];
+      if (expectedBytes !== undefined && !bytesEqual(body, expectedBytes)) {
+        throw taggedError(NOT_READY, `${asset.name} (${probe.label}) 字节内容与本地不一致`);
+      }
+      if (!corsFailure && !response.headers.get('access-control-allow-origin')) {
+        const host = new URL(response.url || url).host;
+        corsFailure = taggedError(
+          CORS_MISSING,
+          `${asset.name} (${probe.label}) 缺少 Access-Control-Allow-Origin（HTTP ${response.status}, ${host}）`,
+          { host },
+        );
+      }
+    }
+    if (corsFailure) throw corsFailure;
+    return;
+  }
+
   let response;
   try {
-    response = await fetch(url, {
-      headers: {
-        ...(ranged ? { Range: 'bytes=0-15' } : {}),
-        Origin: 'https://criticalthinking.de5.net',
-      },
+    response = await fetchImpl(url, {
+      headers: { Origin: origin },
       redirect: 'follow',
       signal: AbortSignal.timeout(30000),
     });
   } catch (error) {
     throw taggedError(NOT_READY, `${asset.name} 请求失败：${error.message}`);
   }
-
-  // 大文件走 LFS CDN 并支持 Range；小文件是普通对象，直接 200 全量返回。
-  if (ranged) {
-    if (response.status !== 206) {
-      throw taggedError(NOT_READY, `${asset.name} 远端期望 206，实际 ${response.status}`);
-    }
-    const range = response.headers.get('content-range');
-    const expected = `bytes 0-15/${asset.bytes}`;
-    if (range !== expected) {
-      throw taggedError(
-        NOT_READY,
-        `${asset.name} Content-Range=${range ?? '(缺失)'}，期望 ${expected}`,
-      );
-    }
-    const body = await response.arrayBuffer();
-    if (body.byteLength !== 16) {
-      throw taggedError(NOT_READY, `${asset.name} 分片长度 ${body.byteLength}，期望 16`);
-    }
-  } else {
-    if (response.status !== 200) {
-      throw taggedError(NOT_READY, `${asset.name} 远端期望 200，实际 ${response.status}`);
-    }
-    const body = await response.arrayBuffer();
-    if (body.byteLength !== asset.bytes) {
-      throw taggedError(
-        NOT_READY,
-        `${asset.name} 远端 ${body.byteLength} 字节，清单要求 ${asset.bytes}`,
-      );
-    }
-    const digest = sha256Hex(new Uint8Array(body));
-    if (digest !== asset.sha256) {
-      throw taggedError(
-        NOT_READY,
-        `${asset.name} 远端 SHA-256 ${digest} 与清单 ${asset.sha256} 不一致`,
-      );
-    }
+  if (response.status !== 200) {
+    throw taggedError(NOT_READY, `${asset.name} 远端期望 200，实际 ${response.status}`);
   }
-
+  const body = await response.arrayBuffer();
+  if (body.byteLength !== asset.bytes) {
+    throw taggedError(
+      NOT_READY,
+      `${asset.name} 远端 ${body.byteLength} 字节，清单要求 ${asset.bytes}`,
+    );
+  }
+  const digest = sha256Hex(new Uint8Array(body));
+  if (digest !== asset.sha256) {
+    throw taggedError(
+      NOT_READY,
+      `${asset.name} 远端 SHA-256 ${digest} 与清单 ${asset.sha256} 不一致`,
+    );
+  }
   if (!response.headers.get('access-control-allow-origin')) {
-    const host = new URL(response.url).host;
+    const host = new URL(response.url || url).host;
     throw taggedError(
       CORS_MISSING,
       `${asset.name} 缺少 Access-Control-Allow-Origin（HTTP ${response.status}, ${host}）`,
@@ -355,9 +443,20 @@ const verifyRemote = async () => {
   const failures = await runWithConcurrency(selectedAssets, VERIFY_CONCURRENCY, async (asset) => {
     let lastError;
     let corsStreak = 0;
+    let expectedSlices = {};
+    if (asset.ranged === true) {
+      const localFile = localFileOf(asset);
+      if (existsSync(localFile)) {
+        const [headProbe, tailProbe] = buildRangeProbes(asset.bytes);
+        expectedSlices = {
+          expectedHead: readLocalSlice(localFile, headProbe.start, headProbe.length),
+          expectedTail: readLocalSlice(localFile, tailProbe.start, tailProbe.length),
+        };
+      }
+    }
     for (let attempt = 1; attempt <= VERIFY_ATTEMPTS; attempt += 1) {
       try {
-        await verifyRemoteAsset(asset);
+        await verifyRemoteAsset(asset, expectedSlices);
         lastError = undefined;
         break;
       } catch (error) {
