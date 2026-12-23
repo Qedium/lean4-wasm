@@ -121,14 +121,14 @@ export const evaluatePrBody = (options: {
   const rawBody = options.body ?? '';
   const errors: string[] = [];
 
+  const stripped = stripHtmlComments(rawBody);
   for (const placeholder of TEMPLATE_PLACEHOLDERS) {
-    if (rawBody.includes(placeholder)) {
+    if (stripped.includes(placeholder)) {
       errors.push(`PR 描述仍残留未填写的默认模板占位文字：「${placeholder}」`);
       break;
     }
   }
 
-  const stripped = stripHtmlComments(rawBody);
   if (countNonWhitespace(stripped) < 15) {
     errors.push('PR 描述不能为空（去掉注释后至少需要 15 个非空白字符说明改动原因与内容）。');
   }
@@ -173,10 +173,16 @@ export const evaluatePrBody = (options: {
 
   const hasAnyCheckbox = /^\s*[-*]\s+\[[ xX]\]/m.test(stripped);
   const hasCheckedBox = /^\s*[-*]\s+\[[xX]\]/m.test(stripped);
-  if (hasAnyCheckbox && !hasCheckedBox) {
-    errors.push(
-      'PR 描述包含验证/自查复选框，但全部为未勾选 `[ ]`；请如实勾选已完成项 `[x]`（或说明原因）。',
-    );
+  if (!hasCheckedBox) {
+    if (hasAnyCheckbox) {
+      errors.push(
+        'PR 描述包含验证/自查复选框，但全部为未勾选 `[ ]`；请如实勾选已完成项 `[x]`（或说明原因）。',
+      );
+    } else {
+      errors.push(
+        'PR 描述缺少已勾选的验证/自查复选框 `- [x]`（禁止删光复选框以绕过验证清单）；请如实列出并勾选已完成项 `[x]`。',
+      );
+    }
   }
 
   return { ok: errors.length === 0, errors };
