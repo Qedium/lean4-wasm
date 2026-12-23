@@ -23,6 +23,31 @@ describe('PR 描述双语与防摆设门禁（check-pr-body）', () => {
     expect(evaluatePrBody({ body: valid, author: 'alice' }).ok).toBe(true);
   });
 
+  it('已如实填写双语正文但保留 HTML 注释内模板占位提示的 PR 描述应当放行', () => {
+    const validWithComments = [
+      '<details>',
+      '<summary>简体中文</summary>',
+      '<!-- 用简体中文简述改了什么、为什么改 -->',
+      '',
+      '修正 PR 描述门禁，避免 HTML 注释内的模板提示误拦合法双语描述。',
+      '</details>',
+      '',
+      '## Summary',
+      '<!-- Describe what changed, why it matters, and any runtime/ABI impact in English. -->',
+      '',
+      'Strip HTML comments before checking template placeholders and require at least one checked box.',
+      '',
+      '## Verification',
+      '',
+      '- [x] `pnpm --dir wasm-foundry test`',
+    ].join('\n');
+
+    expect(evaluatePrBody({ body: validWithComments, author: 'alice' })).toEqual({
+      ok: true,
+      errors: [],
+    });
+  });
+
   it('将简体中文折叠块塞在英文 Summary 下方的 PR 描述应当被拦截', () => {
     const bottomFold = [
       '## Summary',
@@ -88,13 +113,13 @@ describe('PR 描述双语与防摆设门禁（check-pr-body）', () => {
     expect(detailsRes.errors.some((e) => e.includes('折叠块不能为空'))).toBe(true);
   });
 
-  it('空描述、模板占位注释未清、空变更摘要或全空复选框均应拦截', () => {
+  it('空描述、未清除的模板占位文字、空变更摘要、全空复选框或删光复选框均应拦截', () => {
     expect(evaluatePrBody({ body: '', author: 'alice' }).ok).toBe(false);
     expect(evaluatePrBody({ body: '<!<!-- x -->-- hidden -->', author: 'alice' }).ok).toBe(false);
 
     const untouchedTemplate = [
       '## Summary',
-      '<!-- Describe what changed, why it matters, and any runtime/ABI impact in English. -->',
+      'Describe what changed, why it matters, and any runtime/ABI impact in English.',
       '- [ ] `pnpm test`',
     ].join('\n');
     const templateRes = evaluatePrBody({ body: untouchedTemplate, author: 'alice' });
@@ -121,6 +146,22 @@ describe('PR 描述双语与防摆设门禁（check-pr-body）', () => {
     const checkboxRes = evaluatePrBody({ body: allUnchecked, author: 'alice' });
     expect(checkboxRes.ok).toBe(false);
     expect(checkboxRes.errors.some((e) => e.includes('未勾选'))).toBe(true);
+
+    const deletedCheckboxes = [
+      '<details>',
+      '<summary>简体中文</summary>',
+      '',
+      '修复边界条件并补充单测。',
+      '</details>',
+      '',
+      '## Summary',
+      '',
+      'Fix a boundary condition and add unit tests without verification checklist.',
+    ].join('\n');
+    const deletedRes = evaluatePrBody({ body: deletedCheckboxes, author: 'alice' });
+    expect(deletedRes.ok).toBe(false);
+    expect(deletedRes.errors.some((e) => e.includes('删光复选框'))).toBe(true);
+    expect(deletedRes.errors.some((e) => e.includes('未勾选'))).toBe(false);
   });
 
   it('自动化依赖机器人（dependabot / renovate / github-actions）默认跳过', () => {
