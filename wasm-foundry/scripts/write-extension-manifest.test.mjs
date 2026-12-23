@@ -10,6 +10,12 @@ const foundryRoot = resolve(import.meta.dirname, '..');
 const script = resolve(foundryRoot, 'scripts/write-extension-manifest.mjs');
 const baseManifestPath = resolve(foundryRoot, 'config/lean4-runtime.json');
 
+const cleanEnv = () => {
+  const env = { ...process.env };
+  delete env.GITHUB_REF;
+  return env;
+};
+
 let work;
 let manifestFile;
 
@@ -48,7 +54,7 @@ describe('write-extension-manifest', () => {
     execFileSync(
       process.execPath,
       [script, `--manifest=${manifestFile}`, `--std=${stdDir}`, `--batteries=${batDir}`],
-      { cwd: foundryRoot, stdio: 'pipe' },
+      { cwd: foundryRoot, stdio: 'pipe', env: cleanEnv() },
     );
 
     const manifest = JSON.parse(readFileSync(manifestFile, 'utf8'));
@@ -83,7 +89,7 @@ describe('write-extension-manifest', () => {
         `--aesop=${aesopDir}`,
         `--plausible=${plausibleDir}`,
       ],
-      { cwd: foundryRoot, stdio: 'pipe' },
+      { cwd: foundryRoot, stdio: 'pipe', env: cleanEnv() },
     );
 
     const manifest = JSON.parse(readFileSync(manifestFile, 'utf8'));
@@ -147,7 +153,7 @@ describe('write-extension-manifest', () => {
         execFileSync(
           process.execPath,
           [script, `--manifest=${manifestFile}`, `--std=${stdDir}`, `--batteries=${batDir}`],
-          { cwd: foundryRoot, stdio: 'pipe' },
+          { cwd: foundryRoot, stdio: 'pipe', env: cleanEnv() },
         );
       } catch (caught) {
         error = caught;
@@ -173,7 +179,7 @@ describe('write-extension-manifest', () => {
     execFileSync(
       process.execPath,
       [script, `--manifest=${manifestFile}`, `--std=${validStd}`, `--batteries=${validBat}`],
-      { cwd: foundryRoot, stdio: 'pipe' },
+      { cwd: foundryRoot, stdio: 'pipe', env: cleanEnv() },
     );
     expect(JSON.parse(readFileSync(manifestFile, 'utf8')).extensions).toHaveLength(2);
 
@@ -219,7 +225,7 @@ describe('write-extension-manifest', () => {
       execFileSync(
         process.execPath,
         [script, `--manifest=${manifestFile}`, `--std=${stdDir}`, `--batteries=${batDir}`],
-        { cwd: foundryRoot, stdio: 'pipe' },
+        { cwd: foundryRoot, stdio: 'pipe', env: cleanEnv() },
       );
     } catch (caught) {
       error = caught;
