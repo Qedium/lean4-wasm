@@ -51,16 +51,9 @@ emcc -sMEMORY64=1 -mtail-call -O3 -pthread -fwasm-exceptions @"$OBJ/objs.rsp" "$
   -sPROXY_TO_PTHREAD=1 \
   -o "$DIST/lean-lsp.mjs"
 
-# Issue #12 / B8：链接后用 emsdk 自带的 wasm-opt 跑一遍全特性 -O3。
-# --all-features 让 Memory64、tail-call 与 wasm-exceptions 都能通过校验；若 wasm-opt
-# 不认这些特性会直接非零退出，不会静默跳过一次优化。
-WASM_OPT="${WASM_OPT:-$(command -v wasm-opt || printf '%s\n' "${EMSDK:-}/upstream/bin/wasm-opt")}"
-test -x "$WASM_OPT" || { echo "找不到 wasm-opt（先 source emsdk/emsdk_env.sh）" >&2; exit 1; }
-BEFORE="$(stat -c%s "$DIST/lean-lsp.wasm")"
-"$WASM_OPT" -O3 --all-features "$DIST/lean-lsp.wasm" -o "$DIST/lean-lsp.wasm.tmp"
-mv "$DIST/lean-lsp.wasm.tmp" "$DIST/lean-lsp.wasm"
-AFTER="$(stat -c%s "$DIST/lean-lsp.wasm")"
-echo "wasm-opt -O3: $((BEFORE / 1048576)) MiB -> $((AFTER / 1048576)) MiB"
+# emcc -O3 已按精确目标特性（Memory64、tail-call、wasm-exceptions）自动运行 wasm-opt -O3。
+# 禁止再额外追加 `wasm-opt -O3 --all-features`：既重复耗费 6–10 GB 峰值 CI 内存，
+# 也可能引入不兼容 Safari 27.3 Memory64 的 post-MVP 指令。
 
 ls -l "$DIST/lean-lsp.mjs" "$DIST/lean-lsp.wasm"
 if [ "$MODE" = "--release" ]; then
