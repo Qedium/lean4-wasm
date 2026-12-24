@@ -140,7 +140,11 @@ export const extractManifestAssetUrls = (
   for (const asset of collectManifestAssets(manifest)) {
     const cleanKey = asset.key.trim().replace(/^\/+/, '');
     const cleanName = asset.name.trim().replace(/^\/+/, '');
-    if (!cleanKey || !cleanName) continue;
+    if (!cleanKey || !cleanName) {
+      throw new Error(
+        `Invalid manifest asset entry in ${manifestPath}: name=${JSON.stringify(asset.name)}, key=${JSON.stringify(asset.key)}`,
+      );
+    }
 
     if (mirrorBaseUrl) {
       const mirrorPath = mirrorPrefix ? `${mirrorPrefix}/${cleanName}` : cleanKey;

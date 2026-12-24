@@ -93,11 +93,19 @@ export const parseCliArgs = (argv) => {
 
 export const validateRequestedRoot = (requestedRoot) => {
   if (requestedRoot === undefined) return undefined;
-  const segments = requestedRoot.split(/[\\/]+/);
-  if (segments.includes('..')) {
-    throw new Error(`--root 不允许包含路径遍历段 "..": ${requestedRoot}`);
+  const normalized = requestedRoot.trim().replace(/\\/g, '/');
+  if (normalized.startsWith('/')) {
+    throw new Error(`--root 不允许以 "/" 开头: ${requestedRoot}`);
   }
-  return requestedRoot;
+  const stripped = normalized.replace(/\/+$/, '');
+  if (!stripped) {
+    throw new Error(`--root 不能为空: ${requestedRoot}`);
+  }
+  const segments = stripped.split('/');
+  if (segments.some((segment) => segment === '' || segment === '.' || segment === '..')) {
+    throw new Error(`--root 不允许包含空段、"." 或路径遍历段 "..": ${requestedRoot}`);
+  }
+  return segments.join('/');
 };
 
 const args = parseCliArgs(process.argv.slice(2));
@@ -125,7 +133,10 @@ const repo =
     : configuredRepo;
 const repoType = args.get('type') ?? process.env.MODELSCOPE_REPO_TYPE ?? 'dataset';
 const requestedRoot = isMain ? validateRequestedRoot(args.get('root')) : undefined;
-if (releaseRoute?.channel === 'production' && requestedRoot?.startsWith(`${STAGING_KEY_ROOT}/`)) {
+if (
+  releaseRoute?.channel === 'production' &&
+  (requestedRoot === STAGING_KEY_ROOT || requestedRoot?.startsWith(`${STAGING_KEY_ROOT}/`))
+) {
   throw new Error('生产发布禁止使用 staging 前缀');
 }
 const rootDir =
