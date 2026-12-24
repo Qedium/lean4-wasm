@@ -10,6 +10,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CliError, optionalString, parseArgs, runCli, type FlagSpec } from '../lib/cli.ts';
 import { isMainModule } from '../lib/entry.ts';
+import { normalizeReleasePath } from '../lib/release-paths.ts';
 
 export interface ManifestAssetRecord {
   readonly name: string;
@@ -95,8 +96,6 @@ const normalizeBaseUrl = (raw: string): string => {
   return trimmed.endsWith('/') ? trimmed : `${trimmed}/`;
 };
 
-const trimSlashes = (raw: string): string => raw.trim().replace(/^\/+|\/+$/g, '');
-
 const collectManifestAssets = (manifest: RuntimeManifestDocument): ManifestAssetRecord[] => {
   const items: ManifestAssetRecord[] = [];
   for (const asset of manifest.assets ?? []) {
@@ -124,7 +123,11 @@ export const extractManifestAssetUrls = (
   const manifestPath = options.manifestPath ?? 'manifest.json';
   const includeMirror = options.includeMirror ?? true;
   const mirrorBaseUrl = includeMirror ? normalizeBaseUrl(manifest.mirror?.baseUrl ?? '') : '';
-  const mirrorPrefix = trimSlashes(manifest.mirror?.prefix ?? manifest.cacheKey ?? '');
+  const mirrorPrefix = normalizeReleasePath(manifest.mirror?.prefix ?? manifest.cacheKey ?? '', {
+    label: `${manifestPath} mirror.prefix`,
+    stripTrailingSlash: true,
+    allowEmpty: true,
+  });
   const r2BaseUrl = normalizeBaseUrl(options.r2BaseUrl ?? '');
 
   const targets: LiveAssetTarget[] = [];
@@ -138,11 +141,16 @@ export const extractManifestAssetUrls = (
   };
 
   for (const asset of collectManifestAssets(manifest)) {
-    const cleanKey = asset.key.trim().replace(/^\/+/, '');
-    const cleanName = asset.name.trim().replace(/^\/+/, '');
-    if (!cleanKey || !cleanName) {
+    let cleanKey: string;
+    let cleanName: string;
+    try {
+      cleanKey = normalizeReleasePath(asset.key, { label: `${manifestPath} asset.key` });
+      cleanName = normalizeReleasePath(asset.name, { label: `${manifestPath} asset.name` });
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
       throw new Error(
-        `Invalid manifest asset entry in ${manifestPath}: name=${JSON.stringify(asset.name)}, key=${JSON.stringify(asset.key)}`,
+        `Invalid manifest asset entry in ${manifestPath}: name=${JSON.stringify(asset.name)}, key=${JSON.stringify(asset.key)} (${detail})`,
+        { cause: error },
       );
     }
 

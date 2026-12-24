@@ -44,9 +44,10 @@ import {
   withExponentialBackoff,
 } from './lib/publish-primitives.ts';
 import {
-  STAGING_KEY_ROOT,
   classifyExistingReleaseFile,
   immutableReleasePrefix,
+  isStagingReleasePath,
+  normalizeReleasePath,
   orderAssetsPointerLast,
   releaseRelativePath,
   resolveModelScopeRepoForRoute,
@@ -93,19 +94,10 @@ export const parseCliArgs = (argv) => {
 
 export const validateRequestedRoot = (requestedRoot) => {
   if (requestedRoot === undefined) return undefined;
-  const normalized = requestedRoot.trim().replace(/\\/g, '/');
-  if (normalized.startsWith('/')) {
-    throw new Error(`--root 不允许以 "/" 开头: ${requestedRoot}`);
-  }
-  const stripped = normalized.replace(/\/+$/, '');
-  if (!stripped) {
-    throw new Error(`--root 不能为空: ${requestedRoot}`);
-  }
-  const segments = stripped.split('/');
-  if (segments.some((segment) => segment === '' || segment === '.' || segment === '..')) {
-    throw new Error(`--root 不允许包含空段、"." 或路径遍历段 "..": ${requestedRoot}`);
-  }
-  return segments.join('/');
+  return normalizeReleasePath(requestedRoot, {
+    label: '--root',
+    stripTrailingSlash: true,
+  });
 };
 
 const args = parseCliArgs(process.argv.slice(2));
@@ -135,7 +127,8 @@ const repoType = args.get('type') ?? process.env.MODELSCOPE_REPO_TYPE ?? 'datase
 const requestedRoot = isMain ? validateRequestedRoot(args.get('root')) : undefined;
 if (
   releaseRoute?.channel === 'production' &&
-  (requestedRoot === STAGING_KEY_ROOT || requestedRoot?.startsWith(`${STAGING_KEY_ROOT}/`))
+  requestedRoot !== undefined &&
+  isStagingReleasePath(requestedRoot)
 ) {
   throw new Error('生产发布禁止使用 staging 前缀');
 }

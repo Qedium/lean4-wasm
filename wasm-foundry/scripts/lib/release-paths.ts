@@ -152,9 +152,52 @@ export const immutableReleasePrefix = (options: {
   return `${route.keyRoot}/${leanVersion}-${cacheKey}`;
 };
 
+export interface NormalizeReleasePathOptions {
+  readonly label?: string;
+  readonly stripTrailingSlash?: boolean;
+  readonly allowEmpty?: boolean;
+}
+
+/**
+ * 规范化不可变发布相对路径（统一 POSIX `/`、拒绝前导 `/`、空段 `//`、`.` 与 `..`）。
+ * 供 `release-paths.ts`、`upload-modelscope.mjs` 与 `verify-live-manifest.ts` 共用，防止多点漂移。
+ */
+export const normalizeReleasePath = (
+  raw: string,
+  options: NormalizeReleasePathOptions = {},
+): string => {
+  const label = options.label ?? 'release path';
+  const normalized = raw.trim().replace(/\\/g, '/');
+  if (!normalized) {
+    if (options.allowEmpty) return '';
+    throw new Error(`${label} 不能为空: ${JSON.stringify(raw)}`);
+  }
+  if (normalized.startsWith('/')) {
+    throw new Error(`${label} 不允许以 "/" 开头: ${JSON.stringify(raw)}`);
+  }
+  const candidate = options.stripTrailingSlash ? normalized.replace(/\/+$/, '') : normalized;
+  if (!candidate) {
+    if (options.allowEmpty) return '';
+    throw new Error(`${label} 不能为空: ${JSON.stringify(raw)}`);
+  }
+  const segments = candidate.split('/');
+  if (segments.some((segment) => segment === '' || segment === '.' || segment === '..')) {
+    throw new Error(`${label} 不允许包含空段、"." 或路径遍历段 "..": ${JSON.stringify(raw)}`);
+  }
+  return segments.join('/');
+};
+
+/** 判断规范化后的路径是否落在 staging 根目录或其子路径下。 */
+export const isStagingReleasePath = (canonicalPath: string): boolean =>
+  canonicalPath === STAGING_KEY_ROOT || canonicalPath.startsWith(`${STAGING_KEY_ROOT}/`);
+
 /** 从旧版 `wasm-lean4/<version>/...` 或新版前缀中取出相对资产路径。 */
 export const releaseRelativePath = (key: string, fallbackName?: string): string => {
-  const clean = key.trim().replace(/\\/g, '/').replace(/^\/+/, '');
+  const clean = normalizeReleasePath(key, {
+    label: 'release: asset.key',
+    stripTrailingSlash: true,
+    allowEmpty: true,
+  });
   if (clean) {
     const parts = clean.split('/');
     const rootIndex = parts.findIndex(
@@ -168,7 +211,12 @@ export const releaseRelativePath = (key: string, fallbackName?: string): string 
     const extensionIndex = clean.indexOf('/extensions/');
     if (extensionIndex >= 0) return clean.slice(extensionIndex + 1);
   }
-  if (fallbackName && fallbackName.trim()) return fallbackName.trim().replace(/^\/+/, '');
+  if (fallbackName && fallbackName.trim()) {
+    return normalizeReleasePath(fallbackName, {
+      label: 'release: asset.name',
+      stripTrailingSlash: true,
+    });
+  }
   return clean;
 };
 
@@ -178,8 +226,10 @@ export const resolveImmutableAssetKey = (asset: {
   readonly id?: string;
   readonly prefix: string;
 }): string => {
-  const prefix = asset.prefix.trim().replace(/\/+$/, '');
-  if (!prefix) throw new Error('release: immutable prefix 不能为空');
+  const prefix = normalizeReleasePath(asset.prefix, {
+    label: 'release: immutable prefix',
+    stripTrailingSlash: true,
+  });
   let relative: string;
   if (asset.key && asset.key.trim()) {
     relative = releaseRelativePath(asset.key, asset.name);
@@ -190,10 +240,8 @@ export const resolveImmutableAssetKey = (asset: {
   } else {
     throw new Error('release: 资产缺少 key 与 name');
   }
-  if (!relative || relative.includes('..') || relative.startsWith('/')) {
-    throw new Error(`release: 非法相对资产路径 ${JSON.stringify(relative)}`);
-  }
-  return `${prefix}/${relative}`;
+  const safeRelative = normalizeReleasePath(relative, { label: 'release: 非法相对资产路径' });
+  return `${prefix}/${safeRelative}`;
 };
 
 /** 将清单中全部资产 key 与 mirror.prefix 统一改写为不可变前缀（就地修改并返回）。 */
@@ -201,8 +249,10 @@ export const applyImmutableManifestKeys = <T extends ReleaseManifestLike>(
   manifest: T,
   prefix: string,
 ): T => {
-  const normalized = prefix.trim().replace(/\/+$/, '');
-  if (!normalized) throw new Error('release: immutable prefix 不能为空');
+  const normalized = normalizeReleasePath(prefix, {
+    label: 'release: immutable prefix',
+    stripTrailingSlash: true,
+  });
   for (const asset of manifest.assets ?? []) {
     asset.key = resolveImmutableAssetKey({ key: asset.key, name: asset.name, prefix: normalized });
   }

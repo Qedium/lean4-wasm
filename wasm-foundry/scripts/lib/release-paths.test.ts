@@ -7,6 +7,8 @@ import {
   deriveLeanVersionFromManifest,
   immutableReleasePrefix,
   isPreconditionFailed,
+  isStagingReleasePath,
+  normalizeReleasePath,
   orderAssetsPointerLast,
   parseLfsPointerSha256,
   releaseRefSlug,
@@ -119,6 +121,52 @@ describe('release-paths: 不可变路径与分支路由', () => {
     expect(manifest.extensions[0]?.depIndexAsset?.key).toBe(
       'wasm-lean4/4.36.0-w64-daa8b4b1/extensions/mathlib-ondemand-index.json.zst',
     );
+  });
+
+  it('normalizeReleasePath 统一规范化发布路径并拒绝前导斜杠、空段、. 与 ..', () => {
+    expect(normalizeReleasePath('wasm-lean4/4.36.0-z123')).toBe('wasm-lean4/4.36.0-z123');
+    expect(normalizeReleasePath('wasm-lean4/v..1')).toBe('wasm-lean4/v..1');
+    expect(normalizeReleasePath('wasm-lean4\\4.36.0\\a.bin')).toBe('wasm-lean4/4.36.0/a.bin');
+    expect(normalizeReleasePath('  wasm-lean4/4.36.0///  ', { stripTrailingSlash: true })).toBe(
+      'wasm-lean4/4.36.0',
+    );
+    expect(normalizeReleasePath('   ', { allowEmpty: true })).toBe('');
+
+    for (const bad of [
+      '',
+      '   ',
+      '/wasm-lean4/4.36.0',
+      '\\wasm-lean4/4.36.0',
+      './wasm-lean4/4.36.0',
+      'wasm-lean4/./4.36.0',
+      'wasm-lean4//4.36.0',
+      'wasm-lean4/4.36.0/',
+      '..',
+      '../outside',
+      'wasm-lean4/../other',
+      'wasm-lean4\\..\\other',
+    ]) {
+      expect(() => normalizeReleasePath(bad)).toThrow();
+    }
+
+    expect(isStagingReleasePath('wasm-lean4-staging')).toBe(true);
+    expect(isStagingReleasePath('wasm-lean4-staging/exp-a/4.36.0')).toBe(true);
+    expect(isStagingReleasePath('wasm-lean4-staging-other/4.36.0')).toBe(false);
+    expect(isStagingReleasePath('wasm-lean4/4.36.0')).toBe(false);
+
+    expect(() =>
+      resolveImmutableAssetKey({
+        key: 'wasm-lean4/4.36.0/./lean.mjs',
+        name: 'lean.mjs',
+        prefix: 'wasm-lean4/4.36.0-z95e59062',
+      }),
+    ).toThrow();
+    expect(() =>
+      resolveImmutableAssetKey({
+        name: 'a//b.bin',
+        prefix: 'wasm-lean4/4.36.0-z95e59062',
+      }),
+    ).toThrow();
   });
 
   it('从清单推导 Lean 版本（优先 leanVersion，其次 key）', () => {
