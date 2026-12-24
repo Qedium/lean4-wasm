@@ -252,8 +252,9 @@ export const slice = (
   if (skipped.length)
     log(`package boundary: 跳过超大包（>${PACKAGE_EXPAND_LIMIT}）：${skipped.sort().join(',')}`);
   const packageWide = [...index.keys()].filter((module) => expandable.has(packageOf(module)));
-  if (packageWide.length > closure.order.length) {
-    const expanded = collectClosures(index, packageWide, readSource);
+  const closureSet = new Set(closure.order);
+  if (packageWide.some((module) => !closureSet.has(module))) {
+    const expanded = collectClosures(index, [...packageWide, ...closure.order], readSource);
     if (expanded.order.length > max) {
       log(
         `package boundary: 需要 ${expanded.order.length} 个模块，超过上限 ${max}，保留原闭包 ` +

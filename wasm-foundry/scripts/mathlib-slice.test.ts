@@ -190,6 +190,47 @@ describe('slice', () => {
     const result = slice({ root, targets: ['A.Main'], out, manifest, max: 1 });
     expect(result?.modules).toEqual(['A.Main']);
   });
+
+  it('超大包（>500 模块）与小包同现时，扩小包不丢超大包目标且不受模块数量比较遮蔽', () => {
+    const root = mkdtempSync(join(tmpdir(), 'mathlib-slice-big-small-'));
+    mkdirSync(join(root, 'big', 'Big'), { recursive: true });
+    mkdirSync(join(root, 'small', 'Small'), { recursive: true });
+    // 构造 501 个 Big 模块，使 Big 被判定为超大包而不整包扩张
+    for (let i = 0; i < 501; i++) {
+      writeFileSync(join(root, 'big', 'Big', `M${i}.lean`), '');
+    }
+    // 构造一条 Big 依赖链（长度 5 > Small 总模块数 2），最后依赖 Small.A
+    writeFileSync(join(root, 'big', 'Big', 'M0.lean'), 'import Small.A\n');
+    writeFileSync(join(root, 'big', 'Big', 'M1.lean'), 'import Big.M0\n');
+    writeFileSync(join(root, 'big', 'Big', 'M2.lean'), 'import Big.M1\n');
+    writeFileSync(join(root, 'big', 'Big', 'M3.lean'), 'import Big.M2\n');
+    writeFileSync(join(root, 'small', 'Small', 'A.lean'), '');
+    writeFileSync(join(root, 'small', 'Small', 'B.lean'), '');
+    const out = join(root, 'out');
+    const manifest = join(root, 'slice.json');
+    const result = slice({ root, targets: ['Big.M3'], out, manifest, max: 20 });
+    expect(result?.modules).toEqual(['Small.A', 'Small.B', 'Big.M0', 'Big.M1', 'Big.M2', 'Big.M3']);
+  });
+
+  it('小包模块数多于原闭包时，扩小包仍完整保留超大包目标', () => {
+    const root = mkdtempSync(join(tmpdir(), 'mathlib-slice-big-retain-'));
+    mkdirSync(join(root, 'big', 'Big'), { recursive: true });
+    mkdirSync(join(root, 'small', 'Small'), { recursive: true });
+    for (let i = 0; i < 501; i++) {
+      writeFileSync(join(root, 'big', 'Big', `M${i}.lean`), '');
+    }
+    writeFileSync(join(root, 'big', 'Big', 'M0.lean'), 'import Small.A\n');
+    writeFileSync(join(root, 'small', 'Small', 'A.lean'), '');
+    writeFileSync(join(root, 'small', 'Small', 'B.lean'), '');
+    writeFileSync(join(root, 'small', 'Small', 'C.lean'), '');
+    writeFileSync(join(root, 'small', 'Small', 'D.lean'), '');
+    const out = join(root, 'out');
+    const manifest = join(root, 'slice.json');
+    const result = slice({ root, targets: ['Big.M0'], out, manifest, max: 20 });
+    expect(result?.modules).toContain('Big.M0');
+    expect(result?.modules).toContain('Small.D');
+    expect(result?.modules).toHaveLength(5);
+  });
 });
 
 describe('collectClosures', () => {

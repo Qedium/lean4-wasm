@@ -2,7 +2,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { packageWasm64Extensions } from './package-wasm64-extensions.ts';
+import { collectModuleArtifacts, packageWasm64Extensions } from './package-wasm64-extensions.ts';
 
 const dirs: string[] = [];
 
@@ -203,6 +203,47 @@ describe('packageWasm64Extensions', () => {
     );
     expect(() => packageWasm64Extensions({ specPath, outDir: join(root, 'out') })).toThrow(
       /缺少 \.olean\.private/,
+    );
+  });
+
+  it('拒绝非法模块名（斜杠、反斜杠、空段、首尾点、空白、NUL），并放行合法 Unicode/撇号/法文引号模块名', () => {
+    const root = workspace();
+    const libDir = join(root, 'lib');
+    const invalidNames = [
+      '',
+      ' ',
+      'Mathlib/Basic',
+      'Mathlib\\Basic',
+      'Mathlib..Basic',
+      '.Mathlib.Basic',
+      'Mathlib.Basic.',
+      'Mathlib.Basic\0',
+      'Mathlib. Basic',
+    ];
+    for (const bad of invalidNames) {
+      expect(() => collectModuleArtifacts(libDir, [bad])).toThrow(/非法模块名/);
+    }
+
+    writeLib(libDir, {
+      "Mathlib/α'/«Foo»/Basic.olean": 'ok',
+      "Mathlib/α'/«Foo»/Basic.olean.private": 'ok-priv',
+    });
+    const artifacts = collectModuleArtifacts(libDir, ["Mathlib.α'.«Foo».Basic"]);
+    expect(artifacts).toEqual([
+      "Mathlib/α'/«Foo»/Basic.olean",
+      "Mathlib/α'/«Foo»/Basic.olean.private",
+    ]);
+  });
+
+  it('按规范化相对路径去重模块清单', () => {
+    const root = workspace();
+    const libDir = join(root, 'lib');
+    writeLib(libDir, {
+      'Mathlib/Basic.olean': 'ok',
+      'Mathlib/Basic.olean.private': 'ok-priv',
+    });
+    expect(() => collectModuleArtifacts(libDir, ['Mathlib.Basic', 'Mathlib.Basic'])).toThrow(
+      /模块清单重复/,
     );
   });
 });

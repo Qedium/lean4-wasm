@@ -6,7 +6,7 @@
 // 浏览器加载器按 manifest.extensions[].assets 单独校验与挂载。
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import { collectOleanManifest } from './ci/gen-olean-manifest.ts';
 import {
   CliError,
@@ -122,21 +122,38 @@ const MODULE_ARTIFACT_SUFFIXES = [
  * 按显式模块清单收集编译产物：保留全部 6 类后缀，且要求 .olean 与 .olean.private 必须存在。
  * 显式清单用于闭包新增部分，避免把整个 Mathlib 目录（上万模块）误打进增量扩展。
  */
+const normalizeModuleRelPath = (module: string): string => {
+  if (module.length === 0 || /[\s/\\\0]/.test(module)) {
+    throw new CliError(`非法模块名: ${JSON.stringify(module)}`);
+  }
+  const segments = module.split('.');
+  if (segments.some((segment) => segment.length === 0 || segment === '.' || segment === '..')) {
+    throw new CliError(`非法模块名: ${JSON.stringify(module)}`);
+  }
+  return segments.join('/');
+};
+
 export const collectModuleArtifacts = (libDir: string, modules: readonly string[]): string[] => {
+  const libRoot = resolve(libDir);
   const out: string[] = [];
   const seen = new Set<string>();
   for (const module of modules) {
-    if (seen.has(module)) throw new CliError(`模块清单重复: ${module}`);
-    seen.add(module);
-    const rel = module.replaceAll('.', '/');
+    const rel = normalizeModuleRelPath(module);
+    if (seen.has(rel)) throw new CliError(`模块清单重复: ${module}`);
+    seen.add(rel);
+    const oleanPath = resolve(libRoot, `${rel}.olean`);
+    const relCheck = relative(libRoot, oleanPath);
+    if (relCheck === '' || relCheck.startsWith('..') || isAbsolute(relCheck)) {
+      throw new CliError(`模块路径越界: ${module}`);
+    }
     for (const suffix of MODULE_ARTIFACT_SUFFIXES) {
-      const file = join(libDir, `${rel}${suffix}`);
+      const file = join(libRoot, `${rel}${suffix}`);
       if (existsSync(file)) out.push(`${rel}${suffix}`);
     }
-    if (!existsSync(join(libDir, `${rel}.olean`))) {
+    if (!existsSync(oleanPath)) {
       throw new CliError(`模块缺少 .olean: ${module}`);
     }
-    if (!existsSync(join(libDir, `${rel}.olean.private`))) {
+    if (!existsSync(join(libRoot, `${rel}.olean.private`))) {
       throw new CliError(`模块缺少 .olean.private（私有声明会丢）: ${module}`);
     }
   }
