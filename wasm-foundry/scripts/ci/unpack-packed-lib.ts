@@ -2,7 +2,7 @@
 // 原始 .olean / .ilean 目录结构，用于独立验证每个扩展包在纯净环境下的传递依赖闭环。
 // 同时提供 collectExtensionRoots 收集非核心模块根目录（避免漏打 Batteries / Qq 等依赖）。
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { zstdDecompressSync } from 'node:zlib';
 import {
   CliError,
@@ -14,6 +14,7 @@ import {
 } from '../lib/cli.ts';
 import { isMainModule } from '../lib/entry.ts';
 import { requireDir, requireFile } from '../lib/fs-guards.ts';
+import { normalizeReleasePath } from '../lib/release-paths.ts';
 import type { PackChunk, PackFileEntry } from '../pack-lean-lib.ts';
 
 export const CORE_BUNDLED_ROOTS = new Set(['Init', 'Std', 'Lean', 'Lake']);
@@ -60,8 +61,28 @@ export const collectExtensionRoots = (
   return [...roots].sort();
 };
 
+const resolveContainedPath = (baseDir: string, rawPath: string, label: string): string => {
+  if (typeof rawPath !== 'string' || rawPath.includes('\0')) {
+    throw new CliError(`${label} 路径非法: ${JSON.stringify(rawPath)}`);
+  }
+  let canonical: string;
+  try {
+    canonical = normalizeReleasePath(rawPath, { label });
+  } catch (error) {
+    throw new CliError(error instanceof Error ? error.message : String(error));
+  }
+  const root = resolve(baseDir);
+  const target = resolve(root, canonical);
+  const rel = relative(root, target);
+  if (!rel || rel === '..' || rel.startsWith('../') || rel.startsWith('..\\') || isAbsolute(rel)) {
+    throw new CliError(`${label} 越界访问目标目录: ${rawPath}`);
+  }
+  return target;
+};
+
 const resolveChunkFile = (chunksDir: string, chunkPath: string): string => {
-  const candidates = [join(chunksDir, `${chunkPath}.bin`), join(chunksDir, chunkPath)];
+  const exact = resolveContainedPath(chunksDir, chunkPath, 'chunk.path');
+  const candidates = [`${exact}.bin`, exact];
   for (const candidate of candidates) {
     if (existsSync(candidate)) return candidate;
   }
@@ -93,14 +114,20 @@ export const unpackPackedLib = (options: UnpackOptions): UnpackResult => {
 
   let totalBytes = 0;
   for (const entry of parsed.files) {
-    if (entry.path.startsWith('/') || entry.path.includes('..') || entry.path.includes('\\')) {
-      throw new CliError(`索引文件路径非法: ${entry.path}`);
+    const dest = resolveContainedPath(options.outDir, entry.path, 'entry.path');
+    if (
+      !Number.isSafeInteger(entry.offset) ||
+      entry.offset < 0 ||
+      !Number.isSafeInteger(entry.bytes) ||
+      entry.bytes < 0 ||
+      entry.offset + entry.bytes > combined.byteLength
+    ) {
+      throw new CliError(`文件偏移越界: ${entry.path}`);
     }
     const slice = combined.subarray(entry.offset, entry.offset + entry.bytes);
     if (slice.byteLength !== entry.bytes) {
       throw new CliError(`文件偏移越界: ${entry.path}`);
     }
-    const dest = join(options.outDir, entry.path);
     mkdirSync(dirname(dest), { recursive: true });
     writeFileSync(dest, slice);
     totalBytes += slice.byteLength;

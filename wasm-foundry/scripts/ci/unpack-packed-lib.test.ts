@@ -75,4 +75,66 @@ describe('unpackPackedLib', () => {
       expect(readFileSync(join(unpackedDir, rel), 'utf8')).toBe(`payload:${rel}`);
     }
   });
+
+  it('rejects path traversal in chunk.path and entry.path as well as invalid offsets', () => {
+    const src = makeTempDir();
+    const packedDir = makeTempDir();
+    const outDir = makeTempDir();
+    writeFileSync(join(src, 'Mathlib.olean'), 'payload');
+    packLibrary({
+      libDir: src,
+      files: ['Mathlib.olean'],
+      outDir: packedDir,
+      prefix: 'lean-mathlib-64',
+      chunkBytes: 32,
+      level: 1,
+    });
+    const indexPath = join(packedDir, 'lean-mathlib-64.index.json');
+    const validIndex = JSON.parse(readFileSync(indexPath, 'utf8')) as {
+      chunks: Array<{ path: string; uncompressedBytes: number }>;
+      files: Array<{ path: string; offset: number; bytes: number }>;
+    };
+
+    // 1. chunk.path traversal
+    const badChunkIndex = join(packedDir, 'bad-chunk.index.json');
+    writeFileSync(
+      badChunkIndex,
+      JSON.stringify({
+        ...validIndex,
+        chunks: [{ ...validIndex.chunks[0]!, path: '../escape.pack' }],
+      }),
+    );
+    expect(() => unpackPackedLib({ indexPath: badChunkIndex, outDir })).toThrow(/chunk\.path/);
+
+    // 2. entry.path traversal & null byte
+    for (const badPath of ['../outside.olean', 'Mathlib\0.olean', '/abs/path.olean']) {
+      const badEntryIndex = join(packedDir, 'bad-entry.index.json');
+      writeFileSync(
+        badEntryIndex,
+        JSON.stringify({
+          ...validIndex,
+          files: [{ ...validIndex.files[0]!, path: badPath }],
+        }),
+      );
+      expect(() => unpackPackedLib({ indexPath: badEntryIndex, outDir })).toThrow(/entry\.path/);
+    }
+
+    // 3. negative / non-integer / out-of-bounds offsets
+    for (const badSlice of [
+      { offset: -1, bytes: 2 },
+      { offset: 0, bytes: -1 },
+      { offset: 0.5, bytes: 2 },
+      { offset: 5, bytes: 10 },
+    ]) {
+      const badOffsetIndex = join(packedDir, 'bad-offset.index.json');
+      writeFileSync(
+        badOffsetIndex,
+        JSON.stringify({
+          ...validIndex,
+          files: [{ ...validIndex.files[0]!, ...badSlice }],
+        }),
+      );
+      expect(() => unpackPackedLib({ indexPath: badOffsetIndex, outDir })).toThrow(/文件偏移越界/);
+    }
+  });
 });

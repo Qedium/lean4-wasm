@@ -31,11 +31,37 @@ import {
   classifyExistingReleaseFile,
   immutableReleasePrefix,
   isPreconditionFailed,
+  normalizeReleasePath,
   orderAssetsPointerLast,
   resolveImmutableAssetKey,
   resolveModelScopeRepoForRoute,
   resolveReleaseRoute,
 } from '../lib/release-paths.ts';
+
+const resolveContainedFile = (
+  baseDir: string,
+  rawPath: string,
+  label: string,
+  stripTrailingSlash = false,
+): string => {
+  if (typeof rawPath !== 'string' || rawPath.includes('\0')) {
+    throw new Error(`${label} 路径非法: ${JSON.stringify(rawPath)}`);
+  }
+  const canonical = normalizeReleasePath(rawPath, { label, stripTrailingSlash });
+  const root = path.resolve(baseDir);
+  const target = path.resolve(root, canonical);
+  const rel = path.relative(root, target);
+  if (
+    !rel ||
+    rel === '..' ||
+    rel.startsWith('../') ||
+    rel.startsWith('..\\') ||
+    path.isAbsolute(rel)
+  ) {
+    throw new Error(`${label} 越界访问目标目录: ${rawPath}`);
+  }
+  return target;
+};
 
 export { withExponentialBackoff };
 export type { RetryOptions };
@@ -129,8 +155,9 @@ export const buildPublishPlan = (options: {
 
   const uploadEntries: UploadEntry[] = [];
   for (const asset of base.assets) {
-    const fileName = asset.source ?? asset.name;
-    const filePath = path.join(packDir, fileName);
+    const safeName = normalizeReleasePath(asset.name, { label: 'asset.name' });
+    const fileName = asset.source ?? safeName;
+    const filePath = resolveContainedFile(packDir, fileName, 'asset.source');
     if (!existsSync(filePath)) {
       throw new Error(`缺失扩展资产文件: ${filePath}`);
     }
@@ -486,19 +513,20 @@ export const uploadPlanToModelScope = (options: {
   const attrPath = path.join(options.workDir, '.gitattributes');
   ensureLfsGitattributes(attrPath);
 
+  const prefixDir = resolveContainedFile(options.workDir, options.prefix, 'prefix', true);
   // 清理历史误落在 `<prefix>/extensions/<extensionId>` 下的重复子目录，保持与前端 `assetSources()` 扁平布局一致。
-  const staleNestedDir = path.join(
-    options.workDir,
-    options.prefix,
-    'extensions',
-    options.extensionId,
+  const staleNestedDir = resolveContainedFile(
+    prefixDir,
+    `extensions/${options.extensionId}`,
+    'extensionId',
+    true,
   );
   if (existsSync(staleNestedDir)) {
     rmSync(staleNestedDir, { recursive: true, force: true });
   }
 
   for (const entry of orderAssetsPointerLast(options.entries)) {
-    const target = path.join(options.workDir, options.prefix, entry.name);
+    const target = resolveContainedFile(prefixDir, entry.name, 'entry.name');
     mkdirSync(path.dirname(target), { recursive: true });
     if (existsSync(target)) {
       const raw = readFileSync(target);
