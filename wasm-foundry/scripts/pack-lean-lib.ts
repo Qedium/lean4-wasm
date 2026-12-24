@@ -5,7 +5,7 @@
 //   node scripts/pack-lean-lib.ts --lib <libDir> --manifest <manifest.json> --out <outDir> [--prefix lean-mathlib] [--chunk-bytes 50331648]
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import { constants as zlibConstants, zstdCompressSync } from 'node:zlib';
 import {
   CliError,
@@ -18,6 +18,7 @@ import {
 } from './lib/cli.ts';
 import { isMainModule } from './lib/entry.ts';
 import { requireDir, requireFile } from './lib/fs-guards.ts';
+import { normalizeReleasePath } from './lib/release-paths.ts';
 
 export const DEFAULT_CHUNK_BYTES = 48 * 1024 * 1024;
 export const DEFAULT_ZSTD_LEVEL = 6;
@@ -115,9 +116,25 @@ export const packLibrary = (options: {
     partBytes = 0;
   };
 
+  const resolvedLibDir = resolve(libDir);
   for (const rel of options.files) {
-    const clean = rel.replaceAll('\\', '/');
-    const data = readFileSync(join(libDir, clean));
+    let clean: string;
+    try {
+      clean = normalizeReleasePath(rel, { label: 'manifest file' });
+    } catch (error) {
+      throw new CliError(error instanceof Error ? error.message : String(error));
+    }
+    const targetPath = resolve(resolvedLibDir, clean);
+    const relFromLib = relative(resolvedLibDir, targetPath);
+    if (
+      relFromLib === '..' ||
+      relFromLib.startsWith('../') ||
+      relFromLib.startsWith('..\\') ||
+      isAbsolute(relFromLib)
+    ) {
+      throw new CliError(`清单路径越界，必须位于 libDir 内: ${JSON.stringify(rel)}`);
+    }
+    const data = readFileSync(targetPath);
     entries.push({ path: clean, offset: fileOffset, bytes: data.byteLength });
     fileOffset += data.byteLength;
     let position = 0;

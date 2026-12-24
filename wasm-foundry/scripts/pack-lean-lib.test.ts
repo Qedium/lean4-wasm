@@ -63,4 +63,18 @@ describe('packLibrary', () => {
       packLibrary({ libDir, files: ['Init.olean'], outDir: join(root, 'out'), level: 99 }),
     ).toThrowError(CliError);
   });
+
+  it('拒绝清单中的路径遍历段或绝对路径并抛出 CliError', () => {
+    const root = mkdtempSync(join(tmpdir(), 'pack-lean-traversal-'));
+    const libDir = join(root, 'lib');
+    mkdirSync(libDir);
+    writeFileSync(join(root, 'secret.olean'), Buffer.from('top-secret'));
+    writeFileSync(join(libDir, 'Init.olean'), Buffer.from('ok'));
+
+    for (const badPath of ['../secret.olean', '/etc/passwd', 'Mathlib/../Init.olean', '']) {
+      expect(() =>
+        packLibrary({ libDir, files: [badPath], outDir: join(root, 'out') }),
+      ).toThrowError(CliError);
+    }
+  });
 });
