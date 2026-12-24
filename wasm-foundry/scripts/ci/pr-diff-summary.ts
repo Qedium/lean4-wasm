@@ -23,6 +23,7 @@ export type ImpactLabel = 'impact:runtime' | 'impact:tcb';
 
 export interface FileNumstat {
   readonly path: string;
+  readonly oldPath?: string;
   readonly added: number;
   readonly deleted: number;
   readonly binary: boolean;
@@ -111,6 +112,59 @@ export const isDocsOrGovernanceFile = (path: string): boolean => {
   return norm === 'AGENTS.md' || norm.startsWith('doc/') || DOC_FILE_RE.test(norm);
 };
 
+const unquoteGitPath = (raw: string): string => {
+  const trimmed = raw.trim();
+  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    return trimmed.slice(1, -1).replace(/\\(["\\])/g, '$1');
+  }
+  return trimmed;
+};
+
+const normalizeCleanPath = (raw: string): string =>
+  normalizePath(unquoteGitPath(raw)).replace(/\/+/g, '/').replace(/^\//, '');
+
+/** 展开 git numstat 的重命名语法（`prefix{old => new}suffix` 或 `old => new`）。 */
+export const expandNumstatRename = (
+  pathRaw: string,
+): { readonly path: string; readonly oldPath?: string } => {
+  const braceMatch = /^(.*)\{([^{}]*) => ([^{}]*)\}(.*)$/.exec(pathRaw);
+  if (braceMatch) {
+    const [, prefix = '', oldMid = '', newMid = '', suffix = ''] = braceMatch;
+    const oldPath = normalizeCleanPath(`${prefix}${oldMid}${suffix}`);
+    const newPath = normalizeCleanPath(`${prefix}${newMid}${suffix}`);
+    return oldPath && oldPath !== newPath ? { path: newPath, oldPath } : { path: newPath };
+  }
+  const arrowIndex = pathRaw.indexOf(' => ');
+  if (arrowIndex !== -1) {
+    const oldPath = normalizeCleanPath(pathRaw.slice(0, arrowIndex));
+    const newPath = normalizeCleanPath(pathRaw.slice(arrowIndex + 4));
+    return oldPath && oldPath !== newPath ? { path: newPath, oldPath } : { path: newPath };
+  }
+  return { path: normalizeCleanPath(pathRaw) };
+};
+
+const parseDiffGitHeader = (
+  line: string,
+): { readonly oldPath: string; readonly newPath: string } | null => {
+  if (!line.startsWith('diff --git ')) return null;
+  const rest = line.slice('diff --git '.length).trim();
+  const quoted = /^"a\/((?:[^"\\]|\\.)*)"\s+"b\/((?:[^"\\]|\\.)*)"$/.exec(rest);
+  if (quoted) {
+    return {
+      oldPath: normalizeCleanPath(`"${quoted[1] ?? ''}"`),
+      newPath: normalizeCleanPath(`"${quoted[2] ?? ''}"`),
+    };
+  }
+  const plain = /^a\/(.+?) b\/(.+)$/.exec(rest);
+  if (plain) {
+    return {
+      oldPath: normalizeCleanPath(plain[1] ?? ''),
+      newPath: normalizeCleanPath(plain[2] ?? ''),
+    };
+  }
+  return null;
+};
+
 export const parseNumstat = (stdout: string): FileNumstat[] => {
   const stats: FileNumstat[] = [];
   for (const rawLine of stdout.split(/\r?\n/)) {
@@ -124,8 +178,10 @@ export const parseNumstat = (stdout: string): FileNumstat[] => {
     const binary = addedRaw === '-' || deletedRaw === '-';
     const added = binary ? 0 : Number.parseInt(addedRaw, 10) || 0;
     const deleted = binary ? 0 : Number.parseInt(deletedRaw, 10) || 0;
+    const expanded = expandNumstatRename(pathRaw);
     stats.push({
-      path: normalizePath(pathRaw),
+      path: expanded.path,
+      ...(expanded.oldPath ? { oldPath: expanded.oldPath } : {}),
       added,
       deleted,
       binary,
@@ -147,9 +203,8 @@ export const countAssertionDelta = (
 
   for (const line of unifiedDiff.split(/\r?\n/)) {
     if (line.startsWith('diff --git ')) {
-      const match = /^diff --git a\/(.+?) b\/(.+)$/.exec(line);
-      const target = match?.[2] ?? '';
-      inTestFile = isTestFile(target);
+      const parsed = parseDiffGitHeader(line);
+      inTestFile = parsed ? isTestFile(parsed.oldPath) || isTestFile(parsed.newPath) : false;
       continue;
     }
     if (!inTestFile) continue;
@@ -168,6 +223,9 @@ export const countAssertionDelta = (
   };
 };
 
+const statAllPaths = (stat: FileNumstat): readonly string[] =>
+  stat.oldPath && stat.oldPath !== stat.path ? [stat.oldPath, stat.path] : [stat.path];
+
 export const analyzePrDiff = (options: {
   readonly baseRef: string;
   readonly headRef: string;
@@ -175,11 +233,11 @@ export const analyzePrDiff = (options: {
   readonly unifiedDiff?: string;
 }): PrDiffReport => {
   const sortedStats = [...options.numstats].sort((a, b) => a.path.localeCompare(b.path));
-  const foundryFiles: string[] = [];
-  const docsAndGovernanceFiles: string[] = [];
-  const runtimeFiles: string[] = [];
-  const tcbFiles: string[] = [];
-  const testFiles: string[] = [];
+  const foundrySet = new Set<string>();
+  const docsSet = new Set<string>();
+  const runtimeSet = new Set<string>();
+  const tcbSet = new Set<string>();
+  const testSet = new Set<string>();
 
   let addedLines = 0;
   let deletedLines = 0;
@@ -188,12 +246,20 @@ export const analyzePrDiff = (options: {
     addedLines += stat.added;
     deletedLines += stat.deleted;
 
-    if (isFoundryFile(stat.path)) foundryFiles.push(stat.path);
-    if (isDocsOrGovernanceFile(stat.path)) docsAndGovernanceFiles.push(stat.path);
-    if (isRuntimeFile(stat.path)) runtimeFiles.push(stat.path);
-    if (isTcbFile(stat.path)) tcbFiles.push(stat.path);
-    if (isTestFile(stat.path)) testFiles.push(stat.path);
+    for (const candidate of statAllPaths(stat)) {
+      if (isFoundryFile(candidate)) foundrySet.add(candidate);
+      if (isDocsOrGovernanceFile(candidate)) docsSet.add(candidate);
+      if (isRuntimeFile(candidate)) runtimeSet.add(candidate);
+      if (isTcbFile(candidate)) tcbSet.add(candidate);
+      if (isTestFile(candidate)) testSet.add(candidate);
+    }
   }
+
+  const foundryFiles = [...foundrySet].sort((a, b) => a.localeCompare(b));
+  const docsAndGovernanceFiles = [...docsSet].sort((a, b) => a.localeCompare(b));
+  const runtimeFiles = [...runtimeSet].sort((a, b) => a.localeCompare(b));
+  const tcbFiles = [...tcbSet].sort((a, b) => a.localeCompare(b));
+  const testFiles = [...testSet].sort((a, b) => a.localeCompare(b));
 
   const assertionStats = countAssertionDelta(options.unifiedDiff ?? '');
   const totalChurn = addedLines + deletedLines;
@@ -208,7 +274,9 @@ export const analyzePrDiff = (options: {
 
   const allDocsOrTests =
     sortedStats.length > 0 &&
-    sortedStats.every((stat) => isDocsOrGovernanceFile(stat.path) || isTestFile(stat.path));
+    sortedStats.every((stat) =>
+      statAllPaths(stat).every((p) => isDocsOrGovernanceFile(p) || isTestFile(p)),
+    );
 
   if (impact.length > 0) {
     review = 'review:deep';

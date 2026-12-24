@@ -129,4 +129,58 @@ describe('Zero-LLM L1/L2/L3 PR Diff 引擎（pr-diff-summary）', () => {
     expect(md).toContain('`review:fast`');
     expect(md).toContain('`AGENTS.md`');
   });
+
+  it('展开 git 花括号与箭头重命名并同时分类旧/新路径，且不重复计入 churn', () => {
+    const parsed = parseNumstat(
+      '5\t12\t{src => doc}/legacy-note.md\n3\t8\twasm-foundry/scripts/ci/ci-router.ts => doc/old-router.md\n',
+    );
+    expect(parsed).toEqual([
+      {
+        path: 'doc/legacy-note.md',
+        oldPath: 'src/legacy-note.md',
+        added: 5,
+        deleted: 12,
+        binary: false,
+      },
+      {
+        path: 'doc/old-router.md',
+        oldPath: 'wasm-foundry/scripts/ci/ci-router.ts',
+        added: 3,
+        deleted: 8,
+        binary: false,
+      },
+    ]);
+
+    const report = analyzePrDiff({
+      baseRef: 'base123',
+      headRef: 'head456',
+      numstats: parsed,
+    });
+    expect(report.l3.filesChanged).toBe(2);
+    expect(report.l3.addedLines).toBe(8);
+    expect(report.l3.deletedLines).toBe(20);
+    expect(report.l2.runtimeFiles).toEqual(['src/legacy-note.md']);
+    expect(report.l2.tcbFiles).toEqual(['wasm-foundry/scripts/ci/ci-router.ts']);
+    expect(report.labels.impact).toEqual(['impact:runtime', 'impact:tcb']);
+    expect(report.labels.review).toBe('review:deep');
+  });
+
+  it('countAssertionDelta 识别重命名出测试文件及带引号空格路径中的断言删除', () => {
+    const diff = [
+      'diff --git a/wasm-foundry/scripts/ci/ci-router.test.ts b/doc/old-test.md',
+      '--- a/wasm-foundry/scripts/ci/ci-router.test.ts',
+      '+++ b/doc/old-test.md',
+      '-    expect(ok).toBe(true);',
+      'diff --git "a/tests/my suite.test.ts" "b/tests/my suite.test.ts"',
+      '--- "a/tests/my suite.test.ts"',
+      '+++ "b/tests/my suite.test.ts"',
+      '-    expect(a).toEqual(b);',
+    ].join('\n');
+
+    expect(countAssertionDelta(diff)).toEqual({
+      assertionsAdded: 0,
+      assertionsRemoved: 2,
+      delta: -2,
+    });
+  });
 });

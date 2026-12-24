@@ -1,7 +1,9 @@
+import { createHash } from 'node:crypto';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { CliError } from './lib/cli.ts';
 import { packageWasm64Extensions } from './package-wasm64-extensions.ts';
 import { packageWasm64Runtime } from './package-wasm64-runtime.ts';
 
@@ -132,5 +134,101 @@ describe('packageWasm64Runtime', () => {
     expect(readFileSync(join(outDir, 'lean-mathlib-64.index.json'), 'utf8')).toContain('Mathlib');
     const sums = readFileSync(join(outDir, 'SHA256SUMS'), 'utf8');
     expect(sums).toContain('lean-mathlib-64-00.pack.zst.bin');
+  });
+
+  it('拒绝扩展清单中的越界 asset.source / asset.name 路径并规范化同路径自拷贝判定', () => {
+    const root = mkdtempSync(join(tmpdir(), 'pkg-wasm64-guard-'));
+    dirs.push(root);
+    const gluePath = join(root, 'lean-lsp-adapted.mjs');
+    const wasmPath = join(root, 'lean-lsp.wasm');
+    const wasmZstPath = join(root, 'lean-lsp.wasm.zst');
+    const libDir = join(root, 'lib');
+    const outDir = join(root, 'out');
+    const extDir = join(root, 'ext');
+
+    mkdirSync(join(libDir, 'Init'), { recursive: true });
+    mkdirSync(extDir, { recursive: true });
+    mkdirSync(outDir, { recursive: true });
+    writeFileSync(gluePath, 'export default function createLean() {}\n');
+    writeFileSync(wasmPath, Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]));
+    writeFileSync(wasmZstPath, Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x01, 0x02]));
+    writeFileSync(join(libDir, 'Init.olean'), 'init-olean');
+    writeFileSync(join(root, 'secret.bin'), 'secret');
+    const payload = Buffer.from('ok-data');
+    writeFileSync(join(extDir, 'good.bin'), payload);
+    const payloadSha = createHash('sha256').update(payload).digest('hex');
+
+    const base = {
+      gluePath,
+      wasmPath,
+      wasmZstPath,
+      libDir,
+      outDir,
+      level: 1 as const,
+      chunkBytes: 16,
+      ref: 'refs/heads/main',
+    };
+
+    for (const [badSource, badName] of [
+      ['../secret.bin', 'good.bin'],
+      ['/etc/passwd', 'good.bin'],
+      ['good.bin', '../escape.bin'],
+      ['good.bin', '/tmp/escape.bin'],
+    ] as const) {
+      const badSpec = join(extDir, 'bad-extensions.json');
+      writeFileSync(
+        badSpec,
+        JSON.stringify([
+          {
+            id: 'mathlib',
+            label: 'Mathlib',
+            requires: [],
+            assets: [
+              {
+                name: badName,
+                key: 'k',
+                source: badSource,
+                bytes: payload.byteLength,
+                sha256: payloadSha,
+                contentType: 'application/octet-stream',
+              },
+            ],
+          },
+        ]),
+      );
+      expect(() =>
+        packageWasm64Runtime({ ...base, extensionsPath: badSpec, extensionsDir: extDir }),
+      ).toThrowError(CliError);
+    }
+
+    const sameDirSpec = join(outDir, 'same-extensions.json');
+    writeFileSync(join(outDir, 'same.bin'), payload);
+    writeFileSync(
+      sameDirSpec,
+      JSON.stringify([
+        {
+          id: 'mathlib',
+          label: 'Mathlib',
+          requires: [],
+          assets: [
+            {
+              name: 'same.bin',
+              key: 'k',
+              source: 'same.bin',
+              bytes: payload.byteLength,
+              sha256: payloadSha,
+              contentType: 'application/octet-stream',
+            },
+          ],
+        },
+      ]),
+    );
+    const sameResult = packageWasm64Runtime({
+      ...base,
+      outDir,
+      extensionsPath: sameDirSpec,
+      extensionsDir: join(outDir, '.'),
+    });
+    expect(sameResult.extensions?.[0]?.id).toBe('mathlib');
   });
 });
