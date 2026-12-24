@@ -116,6 +116,27 @@ describe('extractManifestAssetUrls', () => {
       }),
     ).toThrow(/config\/lean4-wasm64-runtime\.json.*lean\.mjs.*"\/\/\/"/);
   });
+
+  it('拒绝包含路径遍历、前导斜杠或空段的 key / name / mirror.prefix', () => {
+    expect(() =>
+      extractManifestAssetUrls({
+        ...SAMPLE_MANIFEST,
+        mirror: { ...SAMPLE_MANIFEST.mirror, prefix: '../wasm-lean4-staging' },
+      }),
+    ).toThrow(/路径遍历/);
+    expect(() =>
+      extractManifestAssetUrls({
+        ...SAMPLE_MANIFEST,
+        assets: [{ name: 'a.wasm', key: '/wasm-lean4/4.36.0/a.wasm', bytes: 1 }],
+      }),
+    ).toThrow(/开头/);
+    expect(() =>
+      extractManifestAssetUrls({
+        ...SAMPLE_MANIFEST,
+        assets: [{ name: 'a//b.wasm', key: 'wasm-lean4/4.36.0/a.wasm', bytes: 1 }],
+      }),
+    ).toThrow(/空段/);
+  });
 });
 
 describe('verifyLiveManifestUrls', () => {
