@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -250,4 +250,38 @@ describe('package-runtime-extension', () => {
       expect(String(error.stderr ?? error.message ?? '')).toContain('--chunk-bytes');
     },
   );
+
+  it('拒绝包含路径穿越的 --name（如 ../escaped），且 SHA256SUMS 不会漏掉以 .. 开头的目录内 ondemand 文件', () => {
+    const src = join(work, 'src');
+    mkdirSync(join(src, 'Std'), { recursive: true });
+    writeFileSync(join(src, 'Std.lean'), 'import Std.A\nimport Std.B\n');
+    writeFileSync(join(src, 'Std', 'A.lean'), 'import Std.B\n');
+    writeFileSync(join(src, 'Std', 'B.lean'), 'def b := 1\n');
+
+    const bad = spawnSync(
+      process.execPath,
+      [script, `--oleans=${oleanDir}`, `--out=${outDir}`, '--prefix=Std', '--name=../escaped'],
+      { encoding: 'utf8' },
+    );
+    expect(bad.status).not.toBe(0);
+    expect(bad.stderr).toMatch(/无效的 --name/);
+
+    const dotFile = join(outDir, '..ondemand-index.json');
+    const ok = spawnSync(
+      process.execPath,
+      [
+        script,
+        `--oleans=${oleanDir}`,
+        `--out=${outDir}`,
+        `--src=${src}`,
+        '--prefix=Std',
+        '--name=lean-std',
+        `--ondemand-out=${dotFile}`,
+      ],
+      { encoding: 'utf8' },
+    );
+    expect(ok.status).toBe(0);
+    const sums = readFileSync(join(outDir, 'SHA256SUMS'), 'utf8');
+    expect(sums).toContain('  ..ondemand-index.json');
+  });
 });

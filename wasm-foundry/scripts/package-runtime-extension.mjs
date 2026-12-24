@@ -34,6 +34,18 @@ const oleanDir = path.resolve(args.get('oleans') ?? 'work/olean32');
 const outDir = path.resolve(args.get('out') ?? 'work/extensions');
 const prefix = (args.get('prefix') ?? 'Std').replace(/^\/+|\/+$/g, '');
 const name = args.get('name') ?? `lean-${prefix.toLowerCase()}`;
+if (!/^[a-z0-9][a-z0-9._-]*$/i.test(name)) {
+  throw new Error(
+    `无效的 --name 值: ${JSON.stringify(name)}（仅允许以字母/数字开头，且不含路径分隔符或 ..）`,
+  );
+}
+const assertContainedInOutDir = (targetPath, label) => {
+  const rel = path.relative(outDir, targetPath).replace(/\\/g, '/');
+  if (!rel || rel === '..' || rel.startsWith('../') || path.isAbsolute(rel)) {
+    throw new Error(`${label} 越出输出目录边界: ${targetPath}`);
+  }
+  return targetPath;
+};
 const rawChunkBytes = args.get('chunk-bytes');
 const chunkBytes = rawChunkBytes === undefined ? 48 * 1024 * 1024 : Number(rawChunkBytes);
 if (
@@ -100,7 +112,7 @@ for (let start = 0, index = 0; start < pack.length; start += chunkBytes, index +
   const compressed = zstdCompressSync(raw, {
     params: { [constants.ZSTD_c_compressionLevel]: 19 },
   });
-  writeFileSync(path.join(outDir, chunkName), compressed);
+  writeFileSync(assertContainedInOutDir(path.join(outDir, chunkName), 'chunk'), compressed);
   chunks.push({
     path: chunkName,
     encoding: 'zstd',
@@ -122,7 +134,10 @@ const index = {
   files: entries,
 };
 const indexBytes = Buffer.from(`${JSON.stringify(index, null, '\t')}\n`);
-writeFileSync(path.join(outDir, `${name}.index.json`), indexBytes);
+writeFileSync(
+  assertContainedInOutDir(path.join(outDir, `${name}.index.json`), 'index'),
+  indexBytes,
+);
 
 const sums = [`${sha256(indexBytes)}  ${name}.index.json`];
 for (const chunk of chunks) sums.push(`${chunk.sha256}  ${chunk.path}`);
@@ -141,7 +156,12 @@ if (srcDir) {
   mkdirSync(path.dirname(onDemandOutPath), { recursive: true });
   writeFileSync(onDemandOutPath, onDemandBytes);
   const relOnDemand = path.relative(outDir, onDemandOutPath).replace(/\\/g, '/');
-  if (!relOnDemand.startsWith('..')) {
+  if (
+    relOnDemand !== '' &&
+    relOnDemand !== '..' &&
+    !relOnDemand.startsWith('../') &&
+    !path.isAbsolute(relOnDemand)
+  ) {
     sums.push(`${sha256(onDemandBytes)}  ${relOnDemand}`);
   }
   onDemandSummary = `, ondemand=${onDemandIndex.stats.edgeCount} edges`;

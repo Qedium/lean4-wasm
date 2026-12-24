@@ -166,4 +166,35 @@ describe('sync-runtime-manifest', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('staging 清单在缺少 ref 或 ref 为空字符串时 fail-closed 抛错，显式传入 exp/* ref 时保留 staging 前缀', () => {
+    const stagingSource = {
+      arch: 'wasm64',
+      cacheKey: 'old-staging-key',
+      mirror: { prefix: 'wasm-lean4-staging/exp-demo/4.36.0-old-staging-key' },
+      assets: [
+        {
+          name: 'lean.wasm.zst',
+          key: 'wasm-lean4-staging/exp-demo/4.36.0-old-staging-key/lean.wasm.zst',
+          sha256: 'a'.repeat(64),
+          bytes: 123,
+        },
+      ],
+    };
+
+    expect(() => mergeRuntimeManifest(stagingSource, undefined)).toThrow(/wasm-lean4-staging/);
+    expect(() => mergeRuntimeManifest(stagingSource, undefined, { ref: '   ' })).toThrow(
+      /wasm-lean4-staging/,
+    );
+
+    const merged = mergeRuntimeManifest(stagingSource, undefined, {
+      ref: 'refs/heads/exp/demo',
+    });
+    expect(merged.manifest.assets[0]?.key).toBe(
+      `wasm-lean4-staging/exp-demo/4.36.0-${merged.newCacheKey}/lean.wasm.zst`,
+    );
+    expect((merged.manifest.mirror as { prefix: string }).prefix).toBe(
+      `wasm-lean4-staging/exp-demo/4.36.0-${merged.newCacheKey}`,
+    );
+  });
 });

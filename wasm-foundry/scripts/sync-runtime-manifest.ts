@@ -56,7 +56,29 @@ export interface MergeManifestOptions {
   readonly excludeLocalAssets?: boolean;
   /** 需要显式排除的顶层资产名称列表（如 `runner-worker.js`）。 */
   readonly excludeAssets?: readonly string[];
+  /** 可选发布 Git ref（如 `refs/heads/main` 或 `refs/heads/exp/foo`）；staging 清单必须显式提供。 */
+  readonly ref?: string;
 }
+
+const isStagingKey = (value: unknown): boolean =>
+  typeof value === 'string' &&
+  (value === 'wasm-lean4-staging' || value.startsWith('wasm-lean4-staging/'));
+
+const hasStagingManifestPaths = (manifest: RuntimeManifest | undefined): boolean => {
+  if (!manifest) return false;
+  const mirror = manifest.mirror as { readonly prefix?: unknown } | undefined;
+  if (isStagingKey(mirror?.prefix)) return true;
+  if (manifest.assets.some((asset) => isStagingKey(asset.key))) return true;
+  if (
+    Array.isArray(manifest.extensions) &&
+    manifest.extensions.some((ext: ManifestExtension) =>
+      ext.assets.some((asset: ManifestAsset) => isStagingKey(asset.key)),
+    )
+  ) {
+    return true;
+  }
+  return false;
+};
 
 export interface MergeManifestResult {
   readonly manifest: RuntimeManifest;
@@ -192,13 +214,20 @@ export const mergeRuntimeManifest = (
   }
   const cacheKey = computeRuntimeCacheKey(sourceArch, filteredAssets, mergedExtensions);
   merged.cacheKey = cacheKey;
+  const normalizedRef = options.ref?.trim() || undefined;
   const leanVersion = deriveLeanVersionFromManifest(merged as ReleaseManifestLike);
   if (leanVersion) {
+    if (!normalizedRef && (hasStagingManifestPaths(source) || hasStagingManifestPaths(target))) {
+      throw new CliError(
+        '源或目标清单包含 staging 前缀（wasm-lean4-staging/），必须显式提供 --ref 以避免静默提升为生产前缀',
+      );
+    }
     applyImmutableManifestKeys(
       merged as ReleaseManifestLike,
       immutableReleasePrefix({
         leanVersion,
         cacheKey,
+        ref: normalizedRef,
       }),
     );
   }
@@ -270,6 +299,11 @@ const SPEC: Record<string, FlagSpec> = {
     valueName: 'names',
     description: '逗号分隔的需排除顶层资产名（例如 runner-worker.js）',
   },
+  ref: {
+    kind: 'string',
+    valueName: 'git-ref',
+    description: '发布渠道 Git ref（默认读取 GITHUB_REF，用于区分生产与 exp/* staging 前缀）',
+  },
 };
 
 const formatList = (items: readonly string[]): string => (items.length > 0 ? items.join(',') : '-');
@@ -293,6 +327,7 @@ const main = (): void => {
     preserveExtensions: parseCsv(optionalString(parsed, 'preserve-extension')),
     excludeLocalAssets: Boolean(parsed.flags['exclude-local-assets']),
     excludeAssets: parseCsv(optionalString(parsed, 'exclude-asset')),
+    ref: optionalString(parsed, 'ref') ?? process.env.GITHUB_REF,
   });
 
   const action = !result.changed ? 'up-to-date' : dryRun ? 'would-update' : 'updated';
