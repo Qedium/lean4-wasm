@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { handleRemoteProbeError, parseOption } from './upload-assets.mjs';
 import {
@@ -7,6 +9,8 @@ import {
   verifyRemoteAsset,
   withRetry,
 } from './upload-modelscope.mjs';
+
+const uploadModelScopeScript = fileURLToPath(new URL('./upload-modelscope.mjs', import.meta.url));
 
 describe('upload-assets', () => {
   it('parseOption 同时兼容 --flag=value（保留值内等号）与 --flag value', () => {
@@ -48,15 +52,45 @@ describe('upload-modelscope', () => {
     expect(args.get('dry-run')).toBe('true');
   });
 
-  it('validateRequestedRoot 拦截包含 .. 的路径遍历段并放行合法路径', () => {
+  it('validateRequestedRoot 规范化合法路径并拦截前导斜杠、空段、.、.. 与空值', () => {
     expect(validateRequestedRoot(undefined)).toBeUndefined();
     expect(validateRequestedRoot('wasm-lean4/4.35.0-abc')).toBe('wasm-lean4/4.35.0-abc');
+    expect(validateRequestedRoot('wasm-lean4/4.36.0/')).toBe('wasm-lean4/4.36.0');
+    expect(validateRequestedRoot('  wasm-lean4/4.36.0///  ')).toBe('wasm-lean4/4.36.0');
+    expect(validateRequestedRoot('wasm-lean4-staging\\foo')).toBe('wasm-lean4-staging/foo');
     expect(validateRequestedRoot('wasm-lean4/v..1')).toBe('wasm-lean4/v..1');
 
+    expect(() => validateRequestedRoot('')).toThrow(/不能为空/);
+    expect(() => validateRequestedRoot('   ')).toThrow(/不能为空/);
+    expect(() => validateRequestedRoot('/wasm-lean4-staging/foo')).toThrow(/开头/);
+    expect(() => validateRequestedRoot('/foo')).toThrow(/开头/);
+    expect(() => validateRequestedRoot('\\foo')).toThrow(/开头/);
+    expect(() => validateRequestedRoot('./wasm-lean4-staging/foo')).toThrow(/空段|"\."|路径遍历/);
+    expect(() => validateRequestedRoot('a//b')).toThrow(/空段|"\."|路径遍历/);
     expect(() => validateRequestedRoot('..')).toThrow(/路径遍历/);
     expect(() => validateRequestedRoot('../outside')).toThrow(/路径遍历/);
     expect(() => validateRequestedRoot('wasm-lean4/../other')).toThrow(/路径遍历/);
     expect(() => validateRequestedRoot('wasm-lean4\\..\\other')).toThrow(/路径遍历/);
+  });
+
+  it('生产发布拦截裸 wasm-lean4-staging 与反斜杠变体 wasm-lean4-staging\\foo', () => {
+    for (const rootArg of [
+      'wasm-lean4-staging',
+      'wasm-lean4-staging/',
+      'wasm-lean4-staging\\foo',
+    ]) {
+      expect(() =>
+        execFileSync(process.execPath, [uploadModelScopeScript, `--root=${rootArg}`, '--dry-run'], {
+          env: {
+            ...process.env,
+            GITHUB_REF: 'refs/heads/main',
+            MODELSCOPE_REPO: 'org/assets',
+          },
+          stdio: 'pipe',
+          encoding: 'utf8',
+        }),
+      ).toThrow(/生产发布禁止使用 staging 前缀/);
+    }
   });
 
   it('withRetry 复用 defaultShouldRetry，不对 400/401/403 盲重试，对临时错误退避重试', () => {

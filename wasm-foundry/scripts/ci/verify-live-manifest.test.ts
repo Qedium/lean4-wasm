@@ -82,6 +82,40 @@ describe('extractManifestAssetUrls', () => {
       'https://criticalthinking.de5.net/cdn/wasm-lean4/4.36.0-z95e59062/extensions/std/lean-std.index.json',
     );
   });
+
+  it('资产条目 name 或 key 为空时抛错而不是静默跳过', () => {
+    const emptyNameManifest: RuntimeManifestDocument = {
+      ...SAMPLE_MANIFEST,
+      assets: [
+        {
+          name: '   ',
+          key: 'wasm-lean4/4.36.0-z95e59062/lean.mjs',
+          bytes: 123,
+        },
+      ],
+    };
+    expect(() =>
+      extractManifestAssetUrls(emptyNameManifest, {
+        manifestPath: 'config/lean4-runtime.json',
+      }),
+    ).toThrow(/config\/lean4-runtime\.json.*" {3}".*wasm-lean4\/4\.36\.0-z95e59062\/lean\.mjs/);
+
+    const emptyKeyManifest: RuntimeManifestDocument = {
+      ...SAMPLE_MANIFEST,
+      assets: [
+        {
+          name: 'lean.mjs',
+          key: '///',
+          bytes: 123,
+        },
+      ],
+    };
+    expect(() =>
+      extractManifestAssetUrls(emptyKeyManifest, {
+        manifestPath: 'config/lean4-wasm64-runtime.json',
+      }),
+    ).toThrow(/config\/lean4-wasm64-runtime\.json.*lean\.mjs.*"\/\/\/"/);
+  });
 });
 
 describe('verifyLiveManifestUrls', () => {
