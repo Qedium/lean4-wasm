@@ -339,4 +339,70 @@ describe('publish-mathlib-r2', () => {
       }),
     ).toThrow(/refs\/heads\/main/);
   });
+
+  it('拒绝 asset.source / asset.name / prefix / entry.name 中的路径遍历', () => {
+    const dir = makeArtifactDir(false);
+    const extPath = path.join(dir, 'pack', 'extensions.json');
+    const original = JSON.parse(readFileSync(extPath, 'utf8')) as Array<{
+      id: string;
+      assets: Array<{
+        name: string;
+        source?: string;
+        key: string;
+        bytes: number;
+        sha256: string;
+        contentType: string;
+      }>;
+    }>;
+
+    // 1. asset.source 越界
+    const badSource = structuredClone(original);
+    badSource[0]!.assets[0]!.source = '../escape.bin';
+    writeFileSync(extPath, JSON.stringify(badSource));
+    expect(() => buildPublishPlan({ artifactDir: dir })).toThrow(/asset\.source/);
+
+    // 2. asset.name 越界
+    const badName = structuredClone(original);
+    badName[0]!.assets[0]!.name = '../evil.bin';
+    writeFileSync(extPath, JSON.stringify(badName));
+    expect(() => buildPublishPlan({ artifactDir: dir })).toThrow(/asset\.name/);
+
+    // 恢复正常 plan 测试 uploadPlanToModelScope 的 prefix 与 entry.name  containment
+    writeFileSync(extPath, JSON.stringify(original));
+    const plan = buildPublishPlan({ artifactDir: dir });
+    const workDir = mkdtempSync(path.join(os.tmpdir(), 'publish-ms-sec-'));
+    tempDirs.push(workDir);
+    const execCmd = vi.fn((_cmd: string, args: readonly string[]) => {
+      if (args.includes('clone')) mkdirSync(workDir, { recursive: true });
+      return '';
+    });
+
+    expect(() =>
+      uploadPlanToModelScope({
+        entries: plan.uploadEntries,
+        extensionId: plan.extension.id,
+        repo: 'HQZMSu/lean4-assets',
+        prefix: '../escape-prefix',
+        workDir,
+        token: 'secret-token',
+        execCmd,
+        log: () => {},
+        retry: { sleep: () => {} },
+      }),
+    ).toThrow(/prefix/);
+
+    expect(() =>
+      uploadPlanToModelScope({
+        entries: [{ ...plan.uploadEntries[0]!, name: '../escape.bin' }],
+        extensionId: plan.extension.id,
+        repo: 'HQZMSu/lean4-assets',
+        prefix: plan.keyPrefix,
+        workDir,
+        token: 'secret-token',
+        execCmd,
+        log: () => {},
+        retry: { sleep: () => {} },
+      }),
+    ).toThrow(/entry\.name/);
+  });
 });
