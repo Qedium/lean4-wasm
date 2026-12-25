@@ -441,19 +441,68 @@ export const deleteR2SlotPrefixes = (
   const allKeys = staleEntries.flatMap((entry) => entry.keys);
   const totalBytes = staleEntries.reduce((sum, entry) => sum + entry.totalBytes, 0);
 
+  const deleteErrors: Array<{ key: string; code: string; message: string }> = [];
+
   for (let i = 0; i < allKeys.length; i += S3_DELETE_BATCH_LIMIT) {
+    const batchNumber = Math.floor(i / S3_DELETE_BATCH_LIMIT) + 1;
     const chunk = allKeys.slice(i, i + S3_DELETE_BATCH_LIMIT);
     const payload = JSON.stringify({
       Objects: chunk.map((Key) => ({ Key })),
       Quiet: true,
     });
-    runner(
+    const raw = runner(
       'aws',
-      buildAwsArgs(['s3api', 'delete-objects', '--bucket', options.bucket, '--delete', payload], {
-        endpoint: options.endpoint,
-        region,
-      }),
+      buildAwsArgs(
+        [
+          's3api',
+          'delete-objects',
+          '--bucket',
+          options.bucket,
+          '--delete',
+          payload,
+          '--output',
+          'json',
+        ],
+        {
+          endpoint: options.endpoint,
+          region,
+        },
+      ),
     );
+    if (raw.trim().length > 0) {
+      let parsed: {
+        readonly Errors?: ReadonlyArray<{
+          readonly Key?: unknown;
+          readonly Code?: unknown;
+          readonly Message?: unknown;
+        }>;
+      };
+      try {
+        parsed = JSON.parse(raw) as typeof parsed;
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        throw new Error(
+          `R2 delete-objects 批次 ${batchNumber}（${chunk.length} 个对象）返回非法 JSON：${detail}`,
+          { cause: error },
+        );
+      }
+      if (Array.isArray(parsed.Errors)) {
+        for (const entry of parsed.Errors) {
+          deleteErrors.push({
+            key: typeof entry.Key === 'string' && entry.Key ? entry.Key : '<unknown>',
+            code: typeof entry.Code === 'string' && entry.Code ? entry.Code : 'UnknownError',
+            message: typeof entry.Message === 'string' ? entry.Message : '',
+          });
+        }
+      }
+    }
+  }
+
+  if (deleteErrors.length > 0) {
+    const summary = deleteErrors
+      .map((err) => `${err.key} (${err.code}${err.message ? `: ${err.message}` : ''})`)
+      .join('; ');
+    throw new Error(`R2 delete-objects 部分删除失败（${deleteErrors.length} 个对象）：${summary}`);
   }
 
   return { deletedObjects: allKeys.length, deletedBytes: totalBytes };

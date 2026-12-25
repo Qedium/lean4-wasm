@@ -11,6 +11,7 @@ import {
   listR2SlotPrefixes,
   planSlotCleanup,
   type CommandRunner,
+  type PlannedSlotEntry,
 } from './cleanup-stale-slots.ts';
 
 describe('extractSlotPrefixFromKey & classifySlotFamily', () => {
@@ -311,6 +312,90 @@ describe('R2 list & batch delete helpers', () => {
       runner,
     });
     expect(deleted).toEqual({ deletedObjects: 1, deletedBytes: 2048 });
-    expect(calls.some((args) => args.includes('delete-objects'))).toBe(true);
+    const deleteCall = calls.find((args) => args.includes('delete-objects'));
+    expect(deleteCall).toBeDefined();
+    expect(deleteCall).toContain('--output');
+    expect(deleteCall).toContain('json');
+  });
+
+  it('delete-objects 跨批次收集部分 Errors 且不中断健康批次，最终 fail-closed 抛错', () => {
+    const keys = Array.from({ length: 1001 }, (_, idx) => `wasm-lean4/4.34.0-old/file-${idx}.bin`);
+    const stale: PlannedSlotEntry[] = [
+      {
+        prefix: 'wasm-lean4/4.34.0-old',
+        objectCount: keys.length,
+        totalBytes: keys.length * 10,
+        lastModified: '2026-11-01T00:00:00Z',
+        keys,
+        family: 'wasm32',
+        status: 'stale',
+        reason: 'stale',
+      },
+    ];
+    let batchCount = 0;
+    const runner = vi.fn<CommandRunner>(() => {
+      batchCount += 1;
+      if (batchCount === 1) {
+        return JSON.stringify({
+          Errors: [
+            {
+              Key: 'wasm-lean4/4.34.0-old/file-0.bin',
+              Code: 'AccessDenied',
+              Message: 'Denied',
+            },
+          ],
+        });
+      }
+      return JSON.stringify({
+        Errors: [
+          {
+            Key: 'wasm-lean4/4.34.0-old/file-1000.bin',
+            Code: 'InternalError',
+            Message: 'Retry later',
+          },
+        ],
+      });
+    });
+
+    expect(() =>
+      deleteR2SlotPrefixes(stale, {
+        bucket: 'lean4-ide-releases',
+        endpoint: 'https://example.r2.cloudflarestorage.com',
+        runner,
+      }),
+    ).toThrow(/部分删除失败（2 个对象）.*file-0\.bin.*AccessDenied.*file-1000\.bin.*InternalError/);
+    expect(runner).toHaveBeenCalledTimes(2);
+  });
+
+  it('delete-objects 允许空 stdout，但遇到非法 JSON 时附带批次上下文抛错', () => {
+    const stale: PlannedSlotEntry[] = [
+      {
+        prefix: 'wasm-lean4/4.34.0-old',
+        objectCount: 1,
+        totalBytes: 512,
+        lastModified: '2026-11-01T00:00:00Z',
+        keys: ['wasm-lean4/4.34.0-old/a.bin'],
+        family: 'wasm32',
+        status: 'stale',
+        reason: 'stale',
+      },
+    ];
+    const emptyRunner = vi.fn<CommandRunner>(() => '');
+    expect(
+      deleteR2SlotPrefixes(stale, {
+        bucket: 'lean4-ide-releases',
+        endpoint: 'https://example.r2.cloudflarestorage.com',
+        runner: emptyRunner,
+      }),
+    ).toEqual({ deletedObjects: 1, deletedBytes: 512 });
+
+    const brokenRunner = vi.fn<CommandRunner>(() => '{not-json');
+    expect(() =>
+      deleteR2SlotPrefixes(stale, {
+        bucket: 'lean4-ide-releases',
+        endpoint: 'https://example.r2.cloudflarestorage.com',
+        runner: brokenRunner,
+      }),
+    ).toThrow(/批次 1（1 个对象）返回非法 JSON/);
   });
 });
