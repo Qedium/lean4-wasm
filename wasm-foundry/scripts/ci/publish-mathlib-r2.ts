@@ -407,12 +407,89 @@ export const uploadPlanToR2 = (options: {
   return { uploaded, skipped };
 };
 
+const LFS_POINTER_HEADER = 'version https://git-lfs.github.com/spec/v1';
+const LFS_POINTER_HEADER_BYTES = Buffer.from(LFS_POINTER_HEADER, 'ascii');
+const MAX_LFS_POINTER_BYTES = 1024;
+const MIN_GIT_SHOW_MAX_BUFFER = 64 * 1024;
+
+export type BinaryCommandExecutor = (
+  cmd: string,
+  args: readonly string[],
+  options?: {
+    readonly cwd?: string;
+    readonly env?: NodeJS.ProcessEnv;
+    readonly maxBuffer?: number;
+  },
+) => Buffer;
+
 const defaultCmdExecutor: CommandExecutor = (cmd, args, options) =>
   execFileSync(cmd, [...args], {
     encoding: 'utf8',
     cwd: options?.cwd,
     env: options?.env,
   });
+
+const defaultBinaryCmdExecutor: BinaryCommandExecutor = (cmd, args, options) =>
+  execFileSync(cmd, [...args], {
+    encoding: 'buffer',
+    cwd: options?.cwd,
+    env: options?.env,
+    ...(options?.maxBuffer !== undefined ? { maxBuffer: options.maxBuffer } : {}),
+  });
+
+const toExistingReleaseState = (
+  raw: Uint8Array,
+): { readonly pointerText: string } | { readonly bytes: Uint8Array } => {
+  if (
+    raw.byteLength >= LFS_POINTER_HEADER_BYTES.byteLength &&
+    raw.byteLength <= MAX_LFS_POINTER_BYTES &&
+    Buffer.from(raw.buffer, raw.byteOffset, LFS_POINTER_HEADER_BYTES.byteLength).equals(
+      LFS_POINTER_HEADER_BYTES,
+    ) &&
+    raw.every((byte) => byte < 0x80)
+  ) {
+    return {
+      pointerText: Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength).toString('utf8'),
+    };
+  }
+  return { bytes: new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength) };
+};
+
+/**
+ * 校验已提交到 `HEAD` 的 ModelScope 资产：
+ * - Git LFS pointer 必须解析出与清单一致的 `oid sha256:<hex>`；
+ * - 非 LFS 资产必须以原始字节 Buffer 读取并强制校验字节数与 SHA-256（fail-closed，避免 UTF-8 解码损坏）。
+ */
+export const verifyModelScopeHeadAsset = (options: {
+  readonly prefix: string;
+  readonly entry: Pick<UploadEntry, 'name' | 'bytes' | 'sha256'>;
+  readonly workDir: string;
+  readonly env?: NodeJS.ProcessEnv;
+  readonly execCmdBuffer?: BinaryCommandExecutor;
+}): void => {
+  if (!Number.isSafeInteger(options.entry.bytes) || options.entry.bytes < 0) {
+    throw new Error(`${options.entry.name} 预期字节数非法: ${String(options.entry.bytes)}`);
+  }
+  const execCmdBuffer = options.execCmdBuffer ?? defaultBinaryCmdExecutor;
+  const raw = execCmdBuffer('git', ['show', `HEAD:${options.prefix}/${options.entry.name}`], {
+    cwd: options.workDir,
+    env: options.env,
+    maxBuffer: Math.max(MIN_GIT_SHOW_MAX_BUFFER, options.entry.bytes + 1024),
+  });
+  const existingState = toExistingReleaseState(raw);
+  const verdict = classifyExistingReleaseFile(existingState, {
+    bytes: options.entry.bytes,
+    sha256: options.entry.sha256,
+  });
+  if (verdict !== 'skip') {
+    if ('pointerText' in existingState) {
+      throw new Error(`${options.entry.name} LFS pointer sha256 与清单不一致`);
+    }
+    throw new Error(
+      `${options.entry.name} 非 LFS 资产字节数或 SHA-256 与清单不一致（expected ${options.entry.bytes} bytes / ${options.entry.sha256}）`,
+    );
+  }
+};
 
 /**
  * 幂等推送扩展资产到魔搭（ModelScope）公开数据集仓库（Git LFS 扁平目录 `<prefix>/<name>`）。
@@ -427,12 +504,18 @@ export const uploadPlanToModelScope = (options: {
   readonly token: string;
   readonly dryRun?: boolean;
   readonly execCmd?: CommandExecutor;
+  readonly execCmdBuffer?: BinaryCommandExecutor;
   readonly log?: (line: string) => void;
   readonly retry?: RetryOptions;
   readonly ref?: string;
   readonly branch?: string;
 }): { readonly copied: number; readonly pushed: boolean } => {
   const execCmd = options.execCmd ?? defaultCmdExecutor;
+  const execCmdBuffer: BinaryCommandExecutor =
+    options.execCmdBuffer ??
+    (options.execCmd
+      ? (cmd, args, cmdOptions) => Buffer.from(options.execCmd!(cmd, args, cmdOptions), 'utf8')
+      : defaultBinaryCmdExecutor);
   const log = options.log ?? ((line: string) => console.log(line));
   const retry = options.retry ?? {};
   const route = resolveReleaseRoute(options.ref ?? '');
@@ -530,10 +613,7 @@ export const uploadPlanToModelScope = (options: {
     mkdirSync(path.dirname(target), { recursive: true });
     if (existsSync(target)) {
       const raw = readFileSync(target);
-      const pointerText = raw.toString('utf8');
-      const existingState = pointerText.startsWith('version https://git-lfs.github.com/spec/v1')
-        ? { pointerText }
-        : { bytes: new Uint8Array(raw) };
+      const existingState = toExistingReleaseState(raw);
       const verdict = classifyExistingReleaseFile(existingState, {
         bytes: entry.bytes,
         sha256: entry.sha256,
@@ -600,16 +680,13 @@ export const uploadPlanToModelScope = (options: {
     log,
   );
   for (const entry of options.entries) {
-    const pointer = execCmd('git', ['show', `HEAD:${options.prefix}/${entry.name}`], {
-      cwd: options.workDir,
+    verifyModelScopeHeadAsset({
+      prefix: options.prefix,
+      entry,
+      workDir: options.workDir,
       env,
+      execCmdBuffer,
     });
-    if (
-      pointer.startsWith('version https://git-lfs.github.com/spec/v1') &&
-      !pointer.includes(`oid sha256:${entry.sha256}`)
-    ) {
-      throw new Error(`${entry.name} LFS pointer sha256 与清单不一致`);
-    }
   }
   log(
     `modelscope: uploaded ${options.repo}/${options.prefix} (${options.extensionId}, ${options.entries.length} files)`,
