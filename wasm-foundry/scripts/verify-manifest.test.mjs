@@ -1,13 +1,30 @@
-import { readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
 import { computeRuntimeCacheKey } from './lib/cache-key.ts';
 import {
   MAX_COMPRESSED_BYTES,
+  resolveLocalAssetPath,
   validateAssetEntry,
   validateExtensionList,
   validateManifest,
 } from './verify-manifest.mjs';
+
+const tempDirs = [];
+const makeTempDir = async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'verify-manifest-test-'));
+  tempDirs.push(dir);
+  return dir;
+};
+
+afterEach(async () => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 const root = resolve(import.meta.dirname, '..');
 const sha = (char) => char.repeat(64);
@@ -207,5 +224,121 @@ describe('verify-manifest', () => {
       { keys: new Set() },
     );
     expect(encodingErrors.some((error) => error.includes('encoding'))).toBe(true);
+  });
+});
+
+describe('resolveLocalAssetPath', () => {
+  it('允许 rootDir 内的规范化相对路径', () => {
+    const errors = [];
+    const resolved = resolveLocalAssetPath(
+      root,
+      'scripts/assets/runner-worker.js',
+      'assets[0]',
+      (message) => errors.push(message),
+    );
+    expect(errors).toEqual([]);
+    expect(resolved).toBe(resolve(root, 'scripts/assets/runner-worker.js'));
+  });
+
+  it.each([
+    '../escape.js',
+    'scripts/../../escape.js',
+    '..\\..\\escape.js',
+    '/etc/passwd',
+    '\\etc\\passwd',
+    'C:\\Windows\\win.ini',
+    'C:/Windows/win.ini',
+    'C:relative.js',
+    './scripts/assets/runner-worker.js',
+    'scripts//assets/runner-worker.js',
+  ])('拒绝越界、绝对或非法段路径: %s', (badLocal) => {
+    const errors = [];
+    const resolved = resolveLocalAssetPath(root, badLocal, 'assets[0]', (message) =>
+      errors.push(message),
+    );
+    expect(resolved).toBeNull();
+    expect(errors.length).toBeGreaterThan(0);
+  });
+});
+
+describe('validateManifest local 资产安全与 fail-closed 校验', () => {
+  const makeLocalManifest = (local, overrides = {}) => {
+    const content = overrides.content ?? Buffer.from('console.log("ok");\n');
+    const bytes = overrides.bytes ?? content.length;
+    const sha256 = overrides.sha256 ?? createHash('sha256').update(content).digest('hex');
+    const asset = baseAsset({
+      name: 'runner-worker.js',
+      key: 'wasm-lean4/4.36.0/runner-worker.js',
+      local,
+      bytes,
+      sha256,
+    });
+    return { manifest: makeWasm32({ assets: [asset] }), content };
+  };
+
+  it('校验 rootDir 内存在的 local 文件并拦截字节数或 SHA-256 漂移', async () => {
+    const dir = await makeTempDir();
+    const assetDir = join(dir, 'scripts', 'assets');
+    await mkdir(assetDir, { recursive: true });
+    const { manifest, content } = makeLocalManifest('scripts/assets/runner-worker.js');
+    await writeFile(join(assetDir, 'runner-worker.js'), content);
+
+    expect(await validateManifest(manifest, { arch: 'wasm32', rootDir: dir })).toEqual([]);
+
+    const { manifest: badBytes } = makeLocalManifest('scripts/assets/runner-worker.js', {
+      content,
+      bytes: content.length + 1,
+    });
+    const bytesErrors = await validateManifest(badBytes, { arch: 'wasm32', rootDir: dir });
+    expect(bytesErrors.some((error) => error.includes('字节'))).toBe(true);
+
+    const { manifest: badSha } = makeLocalManifest('scripts/assets/runner-worker.js', {
+      content,
+      sha256: sha('f'),
+    });
+    const shaErrors = await validateManifest(badSha, { arch: 'wasm32', rootDir: dir });
+    expect(shaErrors.some((error) => error.includes('SHA-256'))).toBe(true);
+  });
+
+  it('拒绝 asset.local 通过 .. 或绝对路径逃逸 rootDir', async () => {
+    const dir = await makeTempDir();
+    for (const badLocal of [
+      '../outside.js',
+      'scripts/../../outside.js',
+      '/etc/passwd',
+      'C:\\Windows\\win.ini',
+    ]) {
+      const { manifest } = makeLocalManifest(badLocal);
+      const errors = await validateManifest(manifest, { arch: 'wasm32', rootDir: dir });
+      expect(errors.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('local 文件缺失（ENOENT）时默认 fail-closed，仅在显式 allowMissingLocal 时跳过', async () => {
+    const dir = await makeTempDir();
+    const { manifest } = makeLocalManifest('scripts/assets/missing.js');
+
+    const defaultErrors = await validateManifest(manifest, { arch: 'wasm32', rootDir: dir });
+    expect(defaultErrors.some((error) => error.includes('ENOENT'))).toBe(true);
+
+    const skippedErrors = await validateManifest(manifest, {
+      arch: 'wasm32',
+      rootDir: dir,
+      allowMissingLocal: true,
+    });
+    expect(skippedErrors).toEqual([]);
+  });
+
+  it('即使启用 allowMissingLocal，非 ENOENT 读取失败（如 EISDIR）仍 fail-closed', async () => {
+    const dir = await makeTempDir();
+    await mkdir(join(dir, 'scripts', 'assets'), { recursive: true });
+    const { manifest } = makeLocalManifest('scripts/assets');
+
+    const errors = await validateManifest(manifest, {
+      arch: 'wasm32',
+      rootDir: dir,
+      allowMissingLocal: true,
+    });
+    expect(errors.some((error) => error.includes('读取本地文件失败'))).toBe(true);
   });
 });
