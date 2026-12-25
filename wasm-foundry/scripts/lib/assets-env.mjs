@@ -12,10 +12,7 @@ export const resolveAssetsEnvFile = (env = process.env) =>
  *
  * Returns the number of variables newly populated.
  */
-export const loadAssetsEnv = (
-  envFile = resolveAssetsEnvFile(process.env),
-  env = process.env,
-) => {
+export const loadAssetsEnv = (envFile = resolveAssetsEnvFile(process.env), env = process.env) => {
   if (!existsSync(envFile)) return 0;
   let loaded = 0;
   for (const line of readFileSync(envFile, 'utf8').split(/\r?\n/)) {
