@@ -9,7 +9,14 @@
 //     [--summary <file>] [--output <file>] [--json]
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, writeFileSync } from 'node:fs';
-import { optionalString, parseArgs, requireString, runCli, type FlagSpec } from '../lib/cli.ts';
+import {
+  CliError,
+  optionalString,
+  parseArgs,
+  requireString,
+  runCli,
+  type FlagSpec,
+} from '../lib/cli.ts';
 import { isMainModule } from '../lib/entry.ts';
 
 export type DiffLayer = 'lean-core' | 'runtime' | 'engine' | 'other';
@@ -188,10 +195,36 @@ export const renderReport = (
   return `${lines.join('\n')}\n`;
 };
 
+const validateGitRef = (ref: string, label: string): string => {
+  if (
+    ref.length === 0 ||
+    ref.startsWith('-') ||
+    ref.includes('..') ||
+    /\s/.test(ref) ||
+    ref.includes('\0')
+  ) {
+    throw new CliError(`${label} 不是合法的 git ref: ${JSON.stringify(ref)}`);
+  }
+  return ref;
+};
+
 export const readDiffRange = (repo: string, baseRef: string, headRef = 'HEAD'): DiffEntry[] => {
+  const safeBase = validateGitRef(baseRef, 'baseRef');
+  const safeHead = validateGitRef(headRef, 'headRef');
   const stdout = execFileSync(
     'git',
-    ['-C', repo, 'diff', '--numstat', `${baseRef}..${headRef}`, '--', 'src/'],
+    [
+      '-C',
+      repo,
+      '-c',
+      'core.quotepath=false',
+      'diff',
+      '--numstat',
+      '--no-renames',
+      `${safeBase}..${safeHead}`,
+      '--',
+      'src/',
+    ],
     {
       encoding: 'utf8',
       maxBuffer: 32 * 1024 * 1024,

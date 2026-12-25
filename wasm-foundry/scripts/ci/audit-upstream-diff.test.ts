@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   classifyPath,
   parseNumstat,
+  readDiffRange,
   renderReport,
   summarizeDiff,
   type DiffEntry,
@@ -104,5 +105,14 @@ describe('renderReport', () => {
     const coreReport = renderReport(cumulative, 'v4.36.0', coreDelta, 'def5678');
     expect(coreReport).toContain('增量分级：**lean-core**');
     expect(coreReport).toContain('自动升级触发 `deep`');
+  });
+});
+
+describe('readDiffRange', () => {
+  it('在执行 git 前拒绝非法 baseRef / headRef', () => {
+    for (const bad of ['', '--output=evil', 'v4.36.0..HEAD', 'a...b', 'main ref', 'bad\0ref']) {
+      expect(() => readDiffRange('.', bad)).toThrow(/git ref/);
+      expect(() => readDiffRange('.', 'HEAD', bad)).toThrow(/git ref/);
+    }
   });
 });
