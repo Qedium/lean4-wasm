@@ -4,7 +4,7 @@
 // GitHub Release 仅作可选归档与构建期参考（无 CORS 头，浏览器端无 Release 回退源）。
 import { createHash } from 'node:crypto';
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { collectOleanManifest } from './ci/gen-olean-manifest.ts';
 import {
   CliError,
@@ -18,7 +18,7 @@ import {
 import { computeRuntimeCacheKey } from './lib/cache-key.ts';
 import { isMainModule } from './lib/entry.ts';
 import { requireDir, requireFile } from './lib/fs-guards.ts';
-import { immutableReleasePrefix } from './lib/release-paths.ts';
+import { immutableReleasePrefix, normalizeReleasePath } from './lib/release-paths.ts';
 import { packLibrary } from './pack-lean-lib.ts';
 import type { Wasm64ExtensionEntry } from './package-wasm64-extensions.ts';
 
@@ -180,8 +180,40 @@ export const packageWasm64Runtime = (options: PackageWasm64Options): Wasm64Runti
       if (!/^[a-z][a-z0-9-]*$/.test(extension.id)) {
         throw new CliError(`扩展 id 非法: ${extension.id}`);
       }
+      const resolvedExtDir = resolve(extDir);
+      const resolvedOutDir = resolve(outDir);
+      const resolveContained = (rootDir: string, rawPath: string, label: string): string => {
+        let clean: string;
+        try {
+          clean = normalizeReleasePath(rawPath, { label });
+        } catch (error) {
+          throw new CliError(error instanceof Error ? error.message : String(error));
+        }
+        const candidate = resolve(rootDir, clean);
+        const rel = relative(rootDir, candidate);
+        if (
+          !rel ||
+          rel === '..' ||
+          rel.startsWith('../') ||
+          rel.startsWith('..\\') ||
+          isAbsolute(rel)
+        ) {
+          throw new CliError(`${label} 越界，必须位于根目录内: ${JSON.stringify(rawPath)}`);
+        }
+        return candidate;
+      };
       for (const asset of extension.assets) {
-        const source = requireFile(join(extDir, asset.source), `${extension.id}/${asset.name}`);
+        const sourceCandidate = resolveContained(
+          resolvedExtDir,
+          asset.source,
+          `${extension.id} asset.source`,
+        );
+        const targetCandidate = resolveContained(
+          resolvedOutDir,
+          asset.name,
+          `${extension.id} asset.name`,
+        );
+        const source = requireFile(sourceCandidate, `${extension.id}/${asset.name}`);
         const bytes = readFileSync(source);
         if (bytes.byteLength !== asset.bytes) {
           throw new CliError(
@@ -191,7 +223,10 @@ export const packageWasm64Runtime = (options: PackageWasm64Options): Wasm64Runti
         if (sha256(bytes) !== asset.sha256) {
           throw new CliError(`${extension.id}/${asset.name} SHA-256 与清单不一致`);
         }
-        if (join(outDir, asset.name) !== source) copyFileSync(source, join(outDir, asset.name));
+        if (resolve(targetCandidate) !== resolve(source)) {
+          mkdirSync(dirname(targetCandidate), { recursive: true });
+          copyFileSync(source, targetCandidate);
+        }
       }
     }
   }
