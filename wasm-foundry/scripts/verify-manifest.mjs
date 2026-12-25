@@ -7,9 +7,11 @@
  */
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { dirname, resolve } from 'node:path';
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { computeRuntimeCacheKey } from './lib/cache-key.ts';
+import { expectPositionals, parseArgs, runCli } from './lib/cli.ts';
+import { normalizeReleasePath } from './lib/release-paths.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const manifestPath = resolve(root, 'config/lean4-runtime.json');
@@ -146,7 +148,42 @@ export const validateExtensionList = (
   }
 };
 
-export const validateManifest = async (manifest, { arch, rootDir = root }) => {
+/**
+ * 解析并校验清单中的 `asset.local` 路径，确保严格位于 `rootDir` 内。
+ * 复用 `normalizeReleasePath` 拦截 `..`、`.`、空段与前导斜杠，并额外拦截盘符/绝对路径与越界 escape。
+ */
+export const resolveLocalAssetPath = (rootDir, rawLocal, assetLabel, recordError) => {
+  let normalizedLocal;
+  try {
+    normalizedLocal = normalizeReleasePath(rawLocal, { label: `${assetLabel}.local` });
+  } catch (error) {
+    recordError(error instanceof Error ? error.message : String(error));
+    return null;
+  }
+  if (isAbsolute(rawLocal) || isAbsolute(normalizedLocal) || /^[A-Za-z]:/.test(normalizedLocal)) {
+    recordError(`${assetLabel}.local 不允许是绝对路径: ${rawLocal}`);
+    return null;
+  }
+  const resolvedRoot = resolve(rootDir);
+  const localPath = resolve(resolvedRoot, normalizedLocal);
+  const rel = relative(resolvedRoot, localPath);
+  if (
+    !rel ||
+    rel === '..' ||
+    rel.startsWith(`..${sep}`) ||
+    rel.startsWith('../') ||
+    isAbsolute(rel)
+  ) {
+    recordError(`${assetLabel}.local 越界逃逸出 rootDir: ${rawLocal}`);
+    return null;
+  }
+  return localPath;
+};
+
+export const validateManifest = async (
+  manifest,
+  { arch, rootDir = root, allowMissingLocal = false },
+) => {
   const errors = [];
   const fail = (message) => errors.push(message);
 
@@ -310,12 +347,20 @@ export const validateManifest = async (manifest, { arch, rootDir = root }) => {
 
       // 仓库内资产（local）直接比对字节与哈希：格式化、换行符转换都会让它们漂移。
       if (isNonEmptyString(asset?.local)) {
-        const localPath = resolve(rootDir, asset.local);
+        const localPath = resolveLocalAssetPath(rootDir, asset.local, label, fail);
+        if (!localPath) continue;
+
         let data;
         try {
           data = await readFile(localPath);
-        } catch {
-          console.log(`提示：${asset.local} 不存在，跳过本地字节校验`);
+        } catch (error) {
+          if (allowMissingLocal && error?.code === 'ENOENT') {
+            console.log(`提示：${asset.local} 不存在，按 allowMissingLocal 跳过本地字节校验`);
+            continue;
+          }
+          const code = error?.code ? ` (${error.code})` : '';
+          const message = error instanceof Error ? error.message : String(error);
+          fail(`${label} 读取本地文件失败${code}: ${asset.local} (${message})`);
           continue;
         }
 
@@ -393,7 +438,18 @@ export const validateManifest = async (manifest, { arch, rootDir = root }) => {
   return errors;
 };
 
+const CLI_SPEC = {
+  'allow-missing-local': {
+    kind: 'boolean',
+    description: '允许 local 资产在磁盘缺失（ENOENT）时跳过本地字节与 SHA-256 校验',
+  },
+};
+
 const main = async () => {
+  const parsed = parseArgs(process.argv.slice(2), CLI_SPEC);
+  expectPositionals(parsed, 0, 'node scripts/verify-manifest.mjs [--allow-missing-local]');
+  const allowMissingLocal = parsed.flags['allow-missing-local'] === true;
+
   const raw = await readFile(manifestPath, 'utf8');
 
   let manifest;
@@ -404,7 +460,11 @@ const main = async () => {
     process.exit(1);
   }
 
-  const errors = await validateManifest(manifest, { arch: 'wasm32', rootDir: root });
+  const errors = await validateManifest(manifest, {
+    arch: 'wasm32',
+    rootDir: root,
+    allowMissingLocal,
+  });
   if (errors.length > 0) {
     console.error(`资产清单校验失败（${errors.length} 项）：`);
     for (const error of errors) console.error(`  - ${error}`);
@@ -420,7 +480,11 @@ const main = async () => {
   try {
     const w64Raw = await readFile(resolve(root, 'config/lean4-wasm64-runtime.json'), 'utf8');
     const w64 = JSON.parse(w64Raw);
-    const w64Errors = await validateManifest(w64, { arch: 'wasm64', rootDir: root });
+    const w64Errors = await validateManifest(w64, {
+      arch: 'wasm64',
+      rootDir: root,
+      allowMissingLocal,
+    });
     if (w64Errors.length > 0) {
       console.error(`wasm64 资产清单校验失败（${w64Errors.length} 项）：`);
       for (const err of w64Errors) console.error(`  - ${err}`);
@@ -436,5 +500,5 @@ const main = async () => {
 };
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  await main();
+  runCli(main);
 }

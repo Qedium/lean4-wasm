@@ -7,7 +7,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { optionalString, parseArgs, runCli, type FlagSpec } from '../lib/cli.ts';
+import { CliError, optionalString, parseArgs, runCli, type FlagSpec } from '../lib/cli.ts';
 import { isMainModule } from '../lib/entry.ts';
 
 export const GATE_OVERRIDE_LABEL = 'allow-gate-edit';
@@ -90,18 +90,22 @@ export const evaluateAntiTamper = (options: {
   return { ok: false, bypassed: false, protectedHits, reason };
 };
 
-const parseLabels = (rawJson: string): string[] => {
+export const parseLabels = (rawJson: string): string[] => {
+  const trimmed = rawJson.trim();
+  if (!trimmed) return [];
+  let parsed: unknown;
   try {
-    const parsed = JSON.parse(rawJson || '[]') as unknown;
-    if (Array.isArray(parsed)) {
-      return parsed.map((item) =>
-        typeof item === 'string' ? item : String((item as { name?: unknown } | null)?.name ?? ''),
-      );
-    }
-  } catch {
-    return [];
+    parsed = JSON.parse(trimmed);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new CliError(`--labels-json / PR_LABELS_JSON 不是合法 JSON: ${message}`);
   }
-  return [];
+  if (!Array.isArray(parsed)) {
+    throw new CliError('--labels-json / PR_LABELS_JSON 必须是 JSON 数组');
+  }
+  return parsed.map((item) =>
+    typeof item === 'string' ? item : String((item as { name?: unknown } | null)?.name ?? ''),
+  );
 };
 
 const SPEC: Record<string, FlagSpec> = {
@@ -121,7 +125,7 @@ const main = (): void => {
     optionalString(parsed, 'event') ?? process.env.GITHUB_EVENT_NAME ?? 'pull_request';
   const labelsJson = optionalString(parsed, 'labels-json') ?? process.env.PR_LABELS_JSON ?? '[]';
 
-  let changedPaths: string[] = [];
+  let changedPaths: string[];
   if (pathsFile) {
     changedPaths = readFileSync(pathsFile, 'utf8')
       .split(/\r?\n/)
@@ -136,6 +140,8 @@ const main = (): void => {
       .split(/\r?\n/)
       .map((line) => line.trim())
       .filter(Boolean);
+  } else {
+    throw new CliError('必须提供 --paths-file 或 --base 之一（fail-closed）');
   }
 
   const verdict = evaluateAntiTamper({
