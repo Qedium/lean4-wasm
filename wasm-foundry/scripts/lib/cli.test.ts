@@ -4,6 +4,7 @@ import {
   expectPositionals,
   optionalString,
   parseArgs,
+  parseFlagMap,
   requireNumber,
   requireString,
   type FlagSpec,
@@ -82,5 +83,32 @@ describe('取值辅助', () => {
   it('positionals 数量不对时报错并带用法', () => {
     const parsed = parseArgs(['a'], SPEC);
     expect(() => expectPositionals(parsed, 2, 'node x <a> <b>')).toThrowError(/node x <a> <b>/);
+  });
+});
+
+describe('parseFlagMap', () => {
+  it('parses --key=value, --key value, and boolean flags into a Map', () => {
+    const parsed = parseFlagMap([
+      'ignored-positional',
+      '--repo=owner/name',
+      '--type',
+      'dataset',
+      '--dry-run',
+      '--empty=',
+      '--trailing',
+    ]);
+    expect(Object.fromEntries(parsed.entries())).toEqual({
+      repo: 'owner/name',
+      type: 'dataset',
+      'dry-run': 'true',
+      empty: '',
+      trailing: 'true',
+    });
+  });
+
+  it('treats flag followed by another flag as boolean true', () => {
+    const parsed = parseFlagMap(['--prune', '--metadata']);
+    expect(parsed.get('prune')).toBe('true');
+    expect(parsed.get('metadata')).toBe('true');
   });
 });

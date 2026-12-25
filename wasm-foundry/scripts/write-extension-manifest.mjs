@@ -18,25 +18,12 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { computeRuntimeCacheKey } from './lib/cache-key.ts';
+import { parseFlagMap } from './lib/cli.ts';
 import { applyImmutableManifestKeys, immutableReleasePrefix } from './lib/release-paths.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-const args = new Map();
-const argv = process.argv.slice(2);
-for (let index = 0; index < argv.length; index += 1) {
-  const arg = argv[index];
-  if (!arg.startsWith('--')) continue;
-  const separator = arg.indexOf('=');
-  if (separator >= 0) {
-    args.set(arg.slice(2, separator), arg.slice(separator + 1));
-  } else if (argv[index + 1] && !argv[index + 1].startsWith('--')) {
-    args.set(arg.slice(2), argv[index + 1]);
-    index += 1;
-  } else {
-    args.set(arg.slice(2), 'true');
-  }
-}
+const args = parseFlagMap(process.argv.slice(2));
 
 const manifestPath = path.resolve(
   args.get('manifest') ?? path.join(root, 'config/lean4-runtime.json'),

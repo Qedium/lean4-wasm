@@ -19,24 +19,9 @@ import {
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseFlagMap } from './lib/cli.ts';
 
-export const parseArgs = (argv) => {
-  const args = new Map();
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-    if (!arg.startsWith('--')) continue;
-    const separator = arg.indexOf('=');
-    if (separator >= 0) {
-      args.set(arg.slice(2, separator), arg.slice(separator + 1));
-    } else if (argv[index + 1] && !argv[index + 1].startsWith('--')) {
-      args.set(arg.slice(2), argv[index + 1]);
-      index += 1;
-    } else {
-      args.set(arg.slice(2), 'true');
-    }
-  }
-  return args;
-};
+export const parseArgs = parseFlagMap;
 
 export const resolveExtraOptions = (argv) => {
   const args = parseArgs(argv);
