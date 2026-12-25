@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -8,6 +9,7 @@ import {
   deriveModelScopePrefix,
   uploadPlanToModelScope,
   uploadPlanToR2,
+  verifyModelScopeHeadAsset,
   withExponentialBackoff,
 } from './publish-mathlib-r2.ts';
 
@@ -265,6 +267,14 @@ describe('publish-mathlib-r2', () => {
       }
       if (args[0] === 'status')
         return `?? ${plan.keyPrefix}/extensions/lean-mathlib-full-64.index.json\n`;
+      if (args[0] === 'show') {
+        const refPath = args[1] ?? '';
+        const entry = plan.uploadEntries.find(
+          (item) => refPath === `HEAD:${plan.keyPrefix}/${item.name}`,
+        );
+        if (!entry) throw new Error(`unexpected git show target: ${refPath}`);
+        return `version https://git-lfs.github.com/spec/v1\noid sha256:${entry.sha256}\nsize ${entry.bytes}\n`;
+      }
       return '';
     });
 
@@ -404,5 +414,244 @@ describe('publish-mathlib-r2', () => {
         retry: { sleep: () => {} },
       }),
     ).toThrow(/entry\.name/);
+  });
+});
+
+describe('verifyModelScopeHeadAsset', () => {
+  const tempDirs: string[] = [];
+
+  afterEach(() => {
+    for (const dir of tempDirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  const makeGitRepoWithBlob = (prefix: string, name: string, content: Buffer) => {
+    const repoDir = mkdtempSync(path.join(os.tmpdir(), 'publish-ms-git-'));
+    tempDirs.push(repoDir);
+    execFileSync('git', ['init'], { cwd: repoDir });
+    execFileSync('git', ['config', 'user.name', 'test'], { cwd: repoDir });
+    execFileSync('git', ['config', 'user.email', 'test@example.invalid'], { cwd: repoDir });
+    const filePath = path.join(repoDir, prefix, name);
+    mkdirSync(path.dirname(filePath), { recursive: true });
+    writeFileSync(filePath, content);
+    execFileSync('git', ['add', '--', `${prefix}/${name}`], { cwd: repoDir });
+    execFileSync('git', ['commit', '-m', 'add asset'], { cwd: repoDir });
+    return repoDir;
+  };
+
+  it('校验真实 git HEAD 中的非 LFS 非 UTF-8 二进制资产：摘要一致通过，损坏或篡改 fail-closed', () => {
+    const prefix = 'wasm-lean4/4.36.0-w64-deadbeef';
+    const name = 'blob.bin';
+    // 包含多段非法 UTF-8 字节序列（0x80..0xff），若经 UTF-8 解码会被替换为 EF BF BD
+    const binary = Buffer.from([
+      0x28, 0xb5, 0x2f, 0xfd, 0x80, 0x81, 0xc0, 0xc1, 0xfe, 0xff, 0x00, 0x9f,
+    ]);
+    const repoDir = makeGitRepoWithBlob(prefix, name, binary);
+    const validDigest = sha256(binary);
+
+    expect(() =>
+      verifyModelScopeHeadAsset({
+        prefix,
+        entry: { name, bytes: binary.byteLength, sha256: validDigest },
+        workDir: repoDir,
+      }),
+    ).not.toThrow();
+
+    // 篡改期望哈希（模拟资产损坏/摘要不匹配）必须 fail-closed
+    const badDigest = sha256(Buffer.from([...binary.subarray(0, -1), 0x9e]));
+    expect(() =>
+      verifyModelScopeHeadAsset({
+        prefix,
+        entry: { name, bytes: binary.byteLength, sha256: badDigest },
+        workDir: repoDir,
+      }),
+    ).toThrow(/非 LFS 资产字节数或 SHA-256 与清单不一致/);
+
+    // 字节数不匹配必须 fail-closed
+    expect(() =>
+      verifyModelScopeHeadAsset({
+        prefix,
+        entry: { name, bytes: binary.byteLength + 1, sha256: validDigest },
+        workDir: repoDir,
+      }),
+    ).toThrow(/非 LFS 资产字节数或 SHA-256 与清单不一致/);
+  });
+
+  it('非 LFS 二进制资产若以 UTF-8 字符串解码会因替换字符导致 fail-closed，而 LFS 指针仍按 oid 校验', () => {
+    const prefix = 'wasm-lean4/4.36.0-w64-deadbeef';
+    const name = 'chunk.pack.zst.bin';
+    const binary = Buffer.from([0x80, 0x82, 0xff, 0xfe, 0xc0, 0xaf]);
+    const digest = sha256(binary);
+
+    // 原始 Buffer 返回值：一致通过、损坏抛错
+    expect(() =>
+      verifyModelScopeHeadAsset({
+        prefix,
+        entry: { name, bytes: binary.byteLength, sha256: digest },
+        workDir: os.tmpdir(),
+        execCmdBuffer: () => binary,
+      }),
+    ).not.toThrow();
+
+    const corrupted = Buffer.from([0x80, 0x82, 0xff, 0xfe, 0xc0, 0xae]);
+    expect(() =>
+      verifyModelScopeHeadAsset({
+        prefix,
+        entry: { name, bytes: binary.byteLength, sha256: digest },
+        workDir: os.tmpdir(),
+        execCmdBuffer: () => corrupted,
+      }),
+    ).toThrow(/非 LFS 资产/);
+
+    // 含非法 UTF-8 字节但误用 UTF-8 解码的 Buffer 必须 fail-closed
+    const utf8Corrupted = Buffer.from(binary.toString('utf8'), 'utf8');
+    expect(() =>
+      verifyModelScopeHeadAsset({
+        prefix,
+        entry: { name, bytes: binary.byteLength, sha256: digest },
+        workDir: os.tmpdir(),
+        execCmdBuffer: () => utf8Corrupted,
+      }),
+    ).toThrow(/非 LFS 资产/);
+
+    // 含伪造 LFS pointer 头但带有非 ASCII 字节（>=0x80）的二进制资产不得误判为 LFS pointer
+    const fakeHeaderBinary = Buffer.concat([
+      Buffer.from(
+        `version https://git-lfs.github.com/spec/v1\noid sha256:${digest}\nsize ${binary.byteLength}\n`,
+      ),
+      Buffer.from([0x80, 0xff]),
+    ]);
+    expect(() =>
+      verifyModelScopeHeadAsset({
+        prefix,
+        entry: { name, bytes: binary.byteLength, sha256: digest },
+        workDir: os.tmpdir(),
+        execCmdBuffer: () => fakeHeaderBinary,
+      }),
+    ).toThrow(/非 LFS 资产/);
+
+    // 空输出必须 fail-closed（不再静默跳过）
+    expect(() =>
+      verifyModelScopeHeadAsset({
+        prefix,
+        entry: { name, bytes: binary.byteLength, sha256: digest },
+        workDir: os.tmpdir(),
+        execCmdBuffer: () => Buffer.alloc(0),
+      }),
+    ).toThrow(/非 LFS 资产/);
+
+    // LFS pointer 合法通过，oid 不一致抛错
+    const validPointer = Buffer.from(
+      `version https://git-lfs.github.com/spec/v1\noid sha256:${digest}\nsize ${binary.byteLength}\n`,
+    );
+    expect(() =>
+      verifyModelScopeHeadAsset({
+        prefix,
+        entry: { name, bytes: binary.byteLength, sha256: digest },
+        workDir: os.tmpdir(),
+        execCmdBuffer: () => validPointer,
+      }),
+    ).not.toThrow();
+
+    const wrongPointer = Buffer.from(
+      `version https://git-lfs.github.com/spec/v1\noid sha256:${'0'.repeat(64)}\nsize ${binary.byteLength}\n`,
+    );
+    expect(() =>
+      verifyModelScopeHeadAsset({
+        prefix,
+        entry: { name, bytes: binary.byteLength, sha256: digest },
+        workDir: os.tmpdir(),
+        execCmdBuffer: () => wrongPointer,
+      }),
+    ).toThrow(/LFS pointer sha256 与清单不一致/);
+  });
+
+  it('uploadPlanToModelScope 通过 execCmdBuffer 校验非 LFS 非 UTF-8 资产并拒绝空或损坏输出', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'publish-ms-nonlfs-'));
+    tempDirs.push(dir);
+    const packDir = path.join(dir, 'pack');
+    mkdirSync(packDir, { recursive: true });
+
+    const binary = Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x90, 0xa0, 0xfe, 0xff]);
+    const digest = sha256(binary);
+    writeFileSync(path.join(packDir, 'payload.bin'), binary);
+    writeFileSync(
+      path.join(packDir, 'extensions.json'),
+      JSON.stringify([
+        {
+          id: 'mathlib-full',
+          label: 'Mathlib 全量',
+          requires: ['std'],
+          assets: [
+            {
+              name: 'payload.bin',
+              source: 'payload.bin',
+              key: 'wasm-lean4/4.36.0-wasm64/extensions/payload.bin',
+              bytes: binary.byteLength,
+              sha256: digest,
+              contentType: 'application/octet-stream',
+            },
+          ],
+        },
+      ]),
+    );
+
+    const plan = buildPublishPlan({ artifactDir: dir });
+    const workDir = mkdtempSync(path.join(os.tmpdir(), 'publish-ms-nonlfs-work-'));
+    tempDirs.push(workDir);
+    const execCmd = vi.fn((_cmd: string, args: readonly string[]) => {
+      if (args.includes('clone')) mkdirSync(workDir, { recursive: true });
+      if (args[0] === 'status') return `?? ${plan.keyPrefix}/payload.bin\n`;
+      return '';
+    });
+
+    // 通过 execCmdBuffer 返回原始字节 -> 校验通过
+    expect(
+      uploadPlanToModelScope({
+        entries: plan.uploadEntries,
+        extensionId: plan.extension.id,
+        repo: 'HQZMSu/lean4-assets',
+        prefix: plan.keyPrefix,
+        workDir,
+        token: 'secret-token',
+        execCmd,
+        execCmdBuffer: () => binary,
+        log: () => {},
+        retry: { sleep: () => {} },
+      }),
+    ).toEqual({ copied: 1, pushed: true });
+
+    // 未提供 execCmdBuffer 且 execCmd 对 git show 返回空串 -> fail-closed
+    expect(() =>
+      uploadPlanToModelScope({
+        entries: plan.uploadEntries,
+        extensionId: plan.extension.id,
+        repo: 'HQZMSu/lean4-assets',
+        prefix: plan.keyPrefix,
+        workDir,
+        token: 'secret-token',
+        execCmd,
+        log: () => {},
+        retry: { sleep: () => {} },
+      }),
+    ).toThrow(/非 LFS 资产/);
+
+    // execCmdBuffer 返回损坏的非 UTF-8 字节 -> fail-closed
+    const badBinary = Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x90, 0xa0, 0xfe, 0x00]);
+    expect(() =>
+      uploadPlanToModelScope({
+        entries: plan.uploadEntries,
+        extensionId: plan.extension.id,
+        repo: 'HQZMSu/lean4-assets',
+        prefix: plan.keyPrefix,
+        workDir,
+        token: 'secret-token',
+        execCmd,
+        execCmdBuffer: () => badBinary,
+        log: () => {},
+        retry: { sleep: () => {} },
+      }),
+    ).toThrow(/非 LFS 资产/);
   });
 });
