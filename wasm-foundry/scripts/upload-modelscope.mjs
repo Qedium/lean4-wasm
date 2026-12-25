@@ -69,6 +69,61 @@ const leanVersion =
   'unknown';
 export const parseCliArgs = parseFlagMap;
 
+const PROD_MODELSCOPE_REPO_LOWER = 'hqzmsu/lean4-assets';
+
+const normalizeModelScopeRepo = (value) =>
+  String(value ?? '')
+    .trim()
+    .replace(/\/+$/, '');
+
+export const assertSafeAssetBasename = (name) => {
+  if (
+    typeof name !== 'string' ||
+    name.length === 0 ||
+    name === '.' ||
+    name === '..' ||
+    name.includes('/') ||
+    name.includes('\\')
+  ) {
+    throw new Error(`资产文件名非法，禁止包含路径分隔符或遍历段：${String(name)}`);
+  }
+  return name;
+};
+
+export const resolveModelScopeTargetRepo = ({
+  releaseRoute,
+  cliRepo,
+  configuredRepo,
+  stagingRepoEnv,
+}) => {
+  const normalizedCliRepo = cliRepo !== undefined ? normalizeModelScopeRepo(cliRepo) : '';
+  const normalizedConfigured = normalizeModelScopeRepo(configuredRepo);
+  const normalizedStagingEnv = normalizeModelScopeRepo(stagingRepoEnv);
+
+  if (releaseRoute?.channel === 'staging') {
+    if (normalizedCliRepo) {
+      if (normalizedCliRepo.toLowerCase() === PROD_MODELSCOPE_REPO_LOWER) {
+        throw new Error(`staging 发布禁止通过 --repo 写入生产仓库：${normalizedCliRepo}`);
+      }
+      return normalizedCliRepo;
+    }
+    if (normalizedStagingEnv) {
+      if (normalizedStagingEnv.toLowerCase() === PROD_MODELSCOPE_REPO_LOWER) {
+        throw new Error(
+          `staging 发布禁止通过 MODELSCOPE_STAGING_REPO 写入生产仓库：${normalizedStagingEnv}`,
+        );
+      }
+      return normalizedStagingEnv;
+    }
+    if (normalizedConfigured && normalizedConfigured.toLowerCase() !== PROD_MODELSCOPE_REPO_LOWER) {
+      return normalizedConfigured;
+    }
+    return resolveModelScopeRepoForRoute(releaseRoute);
+  }
+
+  return normalizedCliRepo || normalizedConfigured;
+};
+
 export const validateRequestedRoot = (requestedRoot) => {
   if (requestedRoot === undefined) return undefined;
   return normalizeReleasePath(requestedRoot, {
@@ -90,16 +145,16 @@ const releasePrefix = isMain
       ref: process.env.GITHUB_REF ?? '',
     })
   : '';
-const configuredRepo = args.get('repo') ?? process.env.MODELSCOPE_REPO ?? '';
+const configuredRepo = process.env.MODELSCOPE_REPO ?? '';
 const stagingRepoEnv = (process.env.MODELSCOPE_STAGING_REPO ?? '').trim();
-const repo =
-  releaseRoute?.channel === 'staging'
-    ? (args.get('repo') ??
-      (stagingRepoEnv ||
-        (configuredRepo && configuredRepo !== 'HQZMSu/lean4-assets'
-          ? configuredRepo
-          : resolveModelScopeRepoForRoute(releaseRoute))))
-    : configuredRepo;
+const repo = isMain
+  ? resolveModelScopeTargetRepo({
+      releaseRoute,
+      cliRepo: args.get('repo'),
+      configuredRepo,
+      stagingRepoEnv,
+    })
+  : '';
 const repoType = args.get('type') ?? process.env.MODELSCOPE_REPO_TYPE ?? 'dataset';
 const requestedRoot = isMain ? validateRequestedRoot(args.get('root')) : undefined;
 if (
@@ -139,8 +194,10 @@ const extensionAssets = (manifest.extensions ?? []).flatMap((extension) => [
 const allAssets = [...manifest.assets, ...extensionAssets];
 const selectedAssets = args.has('extensions-only') ? extensionAssets : allAssets;
 const extensionNames = new Set(extensionAssets.map((asset) => asset.name));
-const localFileOf = (asset) =>
-  join(extensionNames.has(asset.name) ? extensionDir : assetDir, asset.name);
+const localFileOf = (asset) => {
+  const safeName = assertSafeAssetBasename(asset.name);
+  return join(extensionNames.has(safeName) ? extensionDir : assetDir, safeName);
+};
 const repoPrefix = repoType === 'model' ? 'models' : 'datasets';
 
 const remoteUrl = (name) =>
@@ -715,7 +772,8 @@ const upload = async () => {
     const target = join(work, rootDir);
     mkdirSync(target, { recursive: true });
     for (const asset of orderAssetsPointerLast(selectedAssets)) {
-      const destination = join(target, asset.name);
+      const safeName = assertSafeAssetBasename(asset.name);
+      const destination = join(target, safeName);
       if (existsSync(destination)) {
         const raw = readFileSync(destination);
         const pointerText = raw.toString('utf8');

@@ -71,8 +71,10 @@ const hasStagingManifestPaths = (manifest: RuntimeManifest | undefined): boolean
   if (manifest.assets.some((asset) => isStagingKey(asset.key))) return true;
   if (
     Array.isArray(manifest.extensions) &&
-    manifest.extensions.some((ext: ManifestExtension) =>
-      ext.assets.some((asset: ManifestAsset) => isStagingKey(asset.key)),
+    manifest.extensions.some(
+      (ext: ManifestExtension) =>
+        ext.assets.some((asset: ManifestAsset) => isStagingKey(asset.key)) ||
+        isStagingKey((ext.depIndexAsset as { readonly key?: unknown } | undefined)?.key),
     )
   ) {
     return true;

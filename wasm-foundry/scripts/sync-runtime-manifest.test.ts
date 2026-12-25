@@ -197,4 +197,44 @@ describe('sync-runtime-manifest', () => {
       `wasm-lean4-staging/exp-demo/4.36.0-${merged.newCacheKey}`,
     );
   });
+
+  it('扩展仅 depIndexAsset.key 携带 wasm-lean4-staging 前缀时同样在缺 ref 时 fail-closed', () => {
+    const stagingDepIndexSource = {
+      arch: 'wasm64',
+      cacheKey: 'old-dep-key',
+      assets: [
+        {
+          name: 'lean.wasm.zst',
+          key: 'wasm-lean4/4.36.0-old-dep-key/lean.wasm.zst',
+          sha256: 'a'.repeat(64),
+          bytes: 123,
+        },
+      ],
+      extensions: [
+        {
+          id: 'mathlib-full',
+          arch: 'wasm64',
+          mode: 'on-demand',
+          assets: [
+            {
+              name: 'mathlib-full.index.json',
+              key: 'wasm-lean4/4.36.0-old-dep-key/mathlib-full.index.json',
+              sha256: 'b'.repeat(64),
+              bytes: 456,
+            },
+          ],
+          depIndexAsset: {
+            name: 'mathlib-full.deps.json',
+            key: 'wasm-lean4-staging/exp-demo/4.36.0-old-dep-key/mathlib-full.deps.json',
+            sha256: 'c'.repeat(64),
+            bytes: 789,
+          },
+        },
+      ],
+    };
+
+    expect(() => mergeRuntimeManifest(stagingDepIndexSource, undefined)).toThrow(
+      /wasm-lean4-staging/,
+    );
+  });
 });
