@@ -81,8 +81,10 @@ describe('生产发布 workflow 分支与环境硬门禁契约', () => {
     expect(ciPrTypes).not.toContain('edited');
 
     const gov = read('.github/workflows/pr-governance.yml');
-    expect(gov).toContain('check-anti-tamper.ts');
-    expect(gov).toContain('check-pr-body.ts');
+    expect(gov).toContain('Qedium/.github/.github/actions/pr-governance@');
+    expect(gov).toContain("check-anti-tamper: 'true'");
+    expect(gov).toContain("check-pr-body: 'true'");
+    expect(gov).toContain('anti-tamper-protected-paths:');
     expect(gov).toContain('labeled');
     expect(gov).toContain('edited');
     expect(gov).toContain('fetch-depth: 1');

@@ -68,7 +68,7 @@
 
 - **主干合入与 Merge Queue 就绪**：从最新 `origin/main` 拉出 clean 分支，单一主题提交 PR，统一使用 **Squash and merge**（或通过 GitHub **Merge Queue** 自动排队合入），合并后自动删除源分支；**Agent 不得擅自代用户 merge PR**。核心门禁工作流（`.github/workflows/ci.yml`）已启用 `merge_group:` 触发，且 `concurrency.cancel-in-progress` 对 `merge_group` 恒为 `false`（禁止取消排队中的合入检验）；PR 专属步骤严格以 `if: github.event_name == 'pull_request'` 保护。
 - **4 车道并行 Agent 协作（`lane:agent-1` .. `lane:agent-4`）**：多 Agent 并行推进时，每个任务独占一条逻辑车道标签（`lane:agent-1`、`lane:agent-2`、`lane:agent-3`、`lane:agent-4`）与独立 `git worktree` / 分支，避免跨车道文件踩踏与 CI 队列相互取消；同一车道内保持单一主题 PR。
-- **PR 描述防摆设与 `human:fast-track` 豁免**：提 PR 前必须如实填写双语「变更摘要」（中文折叠块置顶 + 英文 `## Summary`）并按实际执行情况勾选「验证方式」复选框 `[x]`（由 `check:pr-body` 自动拦截）。对于维护者发起的紧急/低摩擦人工小修，打上 **`human:fast-track`** 标签可干净豁免严格双语与复选框格式校验（不影响安全与单测门禁）。
+- **PR 描述防摆设与 `human:fast-track` 豁免**：提 PR 前必须如实填写双语「变更摘要」（中文折叠块置顶 + 英文 `## Summary`）并按实际执行情况勾选「验证方式」复选框 `[x]`（由 `pr-governance.yml` 调用 `Qedium/.github` 共享 `pr-governance` Action 自动拦截）。对于维护者发起的紧急/低摩擦人工小修，打上 **`human:fast-track`** 标签可干净豁免严格双语与复选框格式校验（不影响安全与单测门禁）。
 - **零 LLM 结构化 PR Diff 机器人与评审标签（`review:*` / `impact:*`）**：每个 PR 自动运行两阶段最小 TCB 工作流（只读 `pr-diff-summary.yml` 产出 L1/L2/L3 报告产物 + 零 checkout `workflow_run` `pr-diff-comment.yml` 幂等更新 `<!-- qedium-pr-diff-summary -->` 置顶评论并同步受控标签）：
   - `review:fast`（纯文档/测试或小范围低风险改动）、`review:standard`（常规 `wasm-foundry` 工具链改动）、`review:deep`（触及 L2 运行时/TCB 边界、大体积变更或测试断言净减少，需深度审阅）。
   - `impact:runtime`（触及 `src/**`、`stage0/**`、`CMakeLists.txt`、`CMakePresets.json`、`flake.nix`、`lean-toolchain`）、`impact:tcb`（触及 `.github/workflows/**`、`.github/actions/**`、`.github/ci-routes.json`、`wasm-foundry/scripts/ci/**`）。

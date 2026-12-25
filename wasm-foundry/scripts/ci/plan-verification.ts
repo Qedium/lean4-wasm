@@ -112,8 +112,6 @@ const NON_BUILD_TOOLING_EXACT = new Set([
   'wasm-foundry/scripts/verify-docs.mjs',
   'wasm-foundry/scripts/verify-narrative.mjs',
   'wasm-foundry/scripts/verify-manifest.mjs',
-  'wasm-foundry/scripts/ci/check-anti-tamper.ts',
-  'wasm-foundry/scripts/ci/check-pr-body.ts',
   'wasm-foundry/scripts/ci/sync-issue-checklist.ts',
   'wasm-foundry/scripts/ci/plan-verification.ts',
   'wasm-foundry/scripts/ci/plan-step.sh',

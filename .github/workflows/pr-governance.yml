@@ -18,30 +18,24 @@ jobs:
     name: PR 治理门禁
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    defaults:
-      run:
-        working-directory: wasm-foundry
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           # lean4-wasm 含 15 年上游历史，禁止全量 fetch-depth: 0；仅浅克隆 HEAD，按需浅拉 BASE。
           fetch-depth: 1
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: '24'
-      - name: '防篡改门禁（Anti-Tamper）'
+      - name: '按需浅拉 PR Base 提交（避免全量历史拉取）'
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
-          PR_LABELS_JSON: ${{ toJSON(github.event.pull_request.labels) }}
         run: |
           if ! git -C "$GITHUB_WORKSPACE" rev-parse --verify -q "${BASE}^{commit}" > /dev/null; then
             git -C "$GITHUB_WORKSPACE" fetch --no-tags --filter=blob:none --depth=1 origin "$BASE"
           fi
-          node scripts/ci/check-anti-tamper.ts --base "$BASE" --repo "$GITHUB_WORKSPACE"
-      - name: 'PR 描述防摆设门禁（PR Body）'
-        env:
-          PR_BODY: ${{ github.event.pull_request.body }}
-          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
-          PR_LABELS_JSON: ${{ toJson(github.event.pull_request.labels.*.name) }}
-        run: node scripts/ci/check-pr-body.ts
+      - name: '执行组织级 PR 治理门禁'
+        uses: Qedium/.github/.github/actions/pr-governance@03eb17d25149d96b712d111cb70920997dcc33e9
+        with:
+          check-pr-body: 'true'
+          check-actions-runtime: 'true'
+          check-anti-tamper: 'true'
+          anti-tamper-base: ${{ github.event.pull_request.base.sha }}
+          anti-tamper-protected-paths: '.trae/hooks.json,.github/trae-hook-guard.json,wasm-foundry/vitest.config.ts,wasm-foundry/eslint.config.mjs,wasm-foundry/tsconfig.json,wasm-foundry/scripts/check-cpp.sh,wasm-foundry/scripts/verify-manifest.mjs,wasm-foundry/scripts/verify-docs.mjs,wasm-foundry/scripts/verify-narrative.mjs,wasm-foundry/scripts/ci/sync-issue-checklist.ts,wasm-foundry/scripts/ci/run-cpp-sanitizer-gate.ts,wasm-foundry/scripts/ci/check-abi-diff.ts,wasm-foundry/scripts/ci/verify-dual-checkers.ts,wasm-foundry/scripts/ci/plan-verification.ts,wasm-foundry/scripts/wasm64-patch-equivalence.ts,wasm-foundry/scripts/lib/divergences.ts'
