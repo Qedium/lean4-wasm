@@ -12,7 +12,7 @@ inputs:
 runs:
   using: 'composite'
   steps:
-    - uses: Qedium/.github/.github/actions/node-pnpm@9880740ff8284368c647841813ec5f1aab36f4c7
+    - uses: Qedium/.github/.github/actions/node-pnpm@5a9329ecfe5721cf9fc326eb98cdf01f9e5f58f2
       with:
         node-version: '24'
         pnpm-version: '12.18.0'
