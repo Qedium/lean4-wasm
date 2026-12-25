@@ -231,4 +231,40 @@ describe('packageWasm64Runtime', () => {
     });
     expect(sameResult.extensions?.[0]?.id).toBe('mathlib');
   });
+
+  it('routes exp/* ref to staging prefix, defaults unset ref to production, and rejects untrusted refs', () => {
+    const root = mkdtempSync(join(tmpdir(), 'pkg-wasm64-ref-'));
+    dirs.push(root);
+    const gluePath = join(root, 'lean-lsp-adapted.mjs');
+    const wasmPath = join(root, 'lean-lsp.wasm');
+    const wasmZstPath = join(root, 'lean-lsp.wasm.zst');
+    const libDir = join(root, 'lib');
+    const outDir = join(root, 'out');
+    mkdirSync(join(libDir, 'Init'), { recursive: true });
+    writeFileSync(gluePath, 'export default function createLean() {}\n');
+    writeFileSync(wasmPath, Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]));
+    writeFileSync(wasmZstPath, Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x01, 0x02]));
+    writeFileSync(join(libDir, 'Init.olean'), 'init-olean');
+
+    const base = {
+      gluePath,
+      wasmPath,
+      wasmZstPath,
+      libDir,
+      outDir,
+      leanVersion: '4.36.0',
+      level: 1 as const,
+      chunkBytes: 16,
+    };
+    const staged = packageWasm64Runtime({ ...base, ref: 'refs/heads/exp/smoke' });
+    expect(staged.mirror?.prefix).toBe(`wasm-lean4-staging/exp-smoke/4.36.0-${staged.cacheKey}`);
+    expect(staged.assets[0]?.key.startsWith('wasm-lean4-staging/exp-smoke/')).toBe(true);
+
+    const localDefault = packageWasm64Runtime(base);
+    expect(localDefault.mirror?.prefix).toBe(`wasm-lean4/4.36.0-${localDefault.cacheKey}`);
+
+    expect(() => packageWasm64Runtime({ ...base, ref: 'refs/heads/feature/untrusted' })).toThrow(
+      /ref/,
+    );
+  });
 });

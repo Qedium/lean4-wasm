@@ -111,4 +111,10 @@ describe('parseFlagMap', () => {
     expect(parsed.get('prune')).toBe('true');
     expect(parsed.get('metadata')).toBe('true');
   });
+
+  it('preserves explicit empty-string value passed as a separate argv token', () => {
+    const parsed = parseFlagMap(['--bucket', '', '--other', 'val']);
+    expect(parsed.get('bucket')).toBe('');
+    expect(parsed.get('other')).toBe('val');
+  });
 });
