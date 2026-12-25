@@ -22,26 +22,9 @@ import {
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseFlagMap } from './lib/cli.ts';
 
-export const parseArgs = (argv) => {
-  const args = new Map();
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-    if (!arg.startsWith('--')) continue;
-    const eqIndex = arg.indexOf('=');
-    if (eqIndex >= 0) {
-      const key = arg.slice(2, eqIndex);
-      const value = arg.slice(eqIndex + 1);
-      args.set(key, value);
-    } else if (argv[index + 1] && !argv[index + 1].startsWith('--')) {
-      args.set(arg.slice(2), argv[index + 1]);
-      index += 1;
-    } else {
-      args.set(arg.slice(2), 'true');
-    }
-  }
-  return args;
-};
+export const parseArgs = parseFlagMap;
 
 export const resolveBatteriesOptions = (argv) => {
   const args = parseArgs(argv);

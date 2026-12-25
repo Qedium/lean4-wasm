@@ -92,6 +92,29 @@ export const optionalString = (parsed: ParsedArgs, name: string): string | undef
   return value;
 };
 
+/**
+ * Parse `--flag value`, `--flag=value`, and bare boolean `--flag` into a Map.
+ * Shared by `.mjs` packaging/upload scripts that intentionally tolerate unknown
+ * flags and ignore positional arguments.
+ */
+export const parseFlagMap = (argv: readonly string[]): Map<string, string> => {
+  const args = new Map<string, string>();
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (!arg || !arg.startsWith('--')) continue;
+    const eqIndex = arg.indexOf('=');
+    if (eqIndex >= 0) {
+      args.set(arg.slice(2, eqIndex), arg.slice(eqIndex + 1));
+    } else if (argv[index + 1] && !argv[index + 1]?.startsWith('--')) {
+      args.set(arg.slice(2), argv[index + 1] as string);
+      index += 1;
+    } else {
+      args.set(arg.slice(2), 'true');
+    }
+  }
+  return args;
+};
+
 export const expectPositionals = (
   parsed: ParsedArgs,
   count: number,

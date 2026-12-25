@@ -18,6 +18,7 @@ import {
 import { computeRuntimeCacheKey } from './lib/cache-key.ts';
 import { isMainModule } from './lib/entry.ts';
 import { requireDir, requireFile } from './lib/fs-guards.ts';
+import { LEAN_PIN } from './pin-lean.ts';
 import { immutableReleasePrefix, normalizeReleasePath } from './lib/release-paths.ts';
 import { packLibrary } from './pack-lean-lib.ts';
 import type { Wasm64ExtensionEntry } from './package-wasm64-extensions.ts';
@@ -85,7 +86,7 @@ export const packageWasm64Runtime = (options: PackageWasm64Options): Wasm64Runti
   const libDir = requireDir(options.libDir, 'lib');
   const outDir = options.outDir;
 
-  const leanVersion = options.leanVersion ?? '4.36.0';
+  const leanVersion = options.leanVersion ?? LEAN_PIN.version;
   const keyPrefix = (options.keyPrefix ?? `wasm-lean4/${leanVersion}-wasm64`).replace(
     /^\/+|\/+$/g,
     '',

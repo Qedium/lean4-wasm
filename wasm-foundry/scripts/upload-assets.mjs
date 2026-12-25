@@ -1,9 +1,9 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loadAssetsEnv } from './lib/assets-env.mjs';
 import { assetSources } from './lib/manifest-sources.mjs';
 import { buildAwsArgs, sha256Hex } from './lib/publish-primitives.ts';
 import {
@@ -45,16 +45,7 @@ import { resolveUploadConfig } from './lib/upload-config.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 // 本地凭证文件放在仓库外，避免把 token 写进 git；已存在的环境变量优先。
-const assetsEnvFile =
-  process.env.ASSETS_ENV_FILE ?? path.join(homedir(), '.config', 'lean-init', 'assets.env');
-if (existsSync(assetsEnvFile)) {
-  for (const line of readFileSync(assetsEnvFile, 'utf8').split(/\r?\n/)) {
-    const match = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
-    if (!match) continue;
-    const value = match[2].replace(/^["']|["']$/g, '');
-    if (value && process.env[match[1]] === undefined) process.env[match[1]] = value;
-  }
-}
+loadAssetsEnv();
 
 const outDir = path.join(root, 'public', 'wasm-lean4');
 const manifest = JSON.parse(readFileSync(path.join(root, 'config', 'lean4-runtime.json'), 'utf8'));

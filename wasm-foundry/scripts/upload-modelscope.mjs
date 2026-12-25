@@ -33,9 +33,11 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loadAssetsEnv } from './lib/assets-env.mjs';
+import { parseFlagMap } from './lib/cli.ts';
 import {
   buildModelScopeCredentialHelper,
   ensureLfsGitattributes,
@@ -58,39 +60,14 @@ import {
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 // 本地凭证文件放在仓库外，避免把 token 写进 git；已存在的环境变量优先。
-const assetsEnvFile =
-  process.env.ASSETS_ENV_FILE ?? join(homedir(), '.config', 'lean-init', 'assets.env');
-if (existsSync(assetsEnvFile)) {
-  for (const line of readFileSync(assetsEnvFile, 'utf8').split(/\r?\n/)) {
-    const match = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
-    if (!match) continue;
-    const value = match[2].replace(/^["']|["']$/g, '');
-    if (value && process.env[match[1]] === undefined) process.env[match[1]] = value;
-  }
-}
+loadAssetsEnv();
 
 const manifest = JSON.parse(readFileSync(join(root, 'config/lean4-runtime.json'), 'utf8'));
 const leanVersion =
   manifest.leanVersion ??
   manifest.runtime?.match(/\b(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b/)?.[1] ??
   'unknown';
-export const parseCliArgs = (argv) => {
-  const args = new Map();
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-    if (!arg.startsWith('--')) continue;
-    const eqIndex = arg.indexOf('=');
-    if (eqIndex >= 0) {
-      args.set(arg.slice(2, eqIndex), arg.slice(eqIndex + 1));
-    } else if (argv[index + 1] && !argv[index + 1].startsWith('--')) {
-      args.set(arg.slice(2), argv[index + 1]);
-      index += 1;
-    } else {
-      args.set(arg.slice(2), 'true');
-    }
-  }
-  return args;
-};
+export const parseCliArgs = parseFlagMap;
 
 export const validateRequestedRoot = (requestedRoot) => {
   if (requestedRoot === undefined) return undefined;

@@ -16,7 +16,7 @@ PIN_SHA="$(node -e 'import("./scripts/pin-lean.ts").then((m) => process.stdout.w
 VERSION="$(node -e 'import("./scripts/pin-lean.ts").then((m) => process.stdout.write(m.resolveLeanPin().version))')"
 export VERSION
 
-if [ ! -x work/lean-4.36.0-linux/bin/lake ]; then
+if [ ! -x "work/lean-${VERSION}-linux/bin/lake" ]; then
   curl -fL --retry 3 --retry-delay 2 "$PIN_URL" -o work/lean-bootstrap.tar.zst
   echo "$PIN_SHA  work/lean-bootstrap.tar.zst" | sha256sum -c -
   rm -rf work/lean-bootstrap
@@ -24,11 +24,11 @@ if [ ! -x work/lean-4.36.0-linux/bin/lake ]; then
   tar --zstd -xf work/lean-bootstrap.tar.zst -C work/lean-bootstrap
   BOOT_DIR="$(find work/lean-bootstrap -mindepth 1 -maxdepth 1 -type d | head -n 1)"
   test -n "$BOOT_DIR"
-  rm -rf work/lean-4.36.0-linux
-  mv "$BOOT_DIR" work/lean-4.36.0-linux
+  rm -rf "work/lean-${VERSION}-linux"
+  mv "$BOOT_DIR" "work/lean-${VERSION}-linux"
   rm -rf work/lean-bootstrap work/lean-bootstrap.tar.zst
 fi
-export PATH="$ROOT/work/lean-4.36.0-linux/bin:$PATH"
+export PATH="$ROOT/work/lean-${VERSION}-linux/bin:$PATH"
 lean --version
 lake --version
 
