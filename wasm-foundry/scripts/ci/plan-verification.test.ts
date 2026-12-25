@@ -78,10 +78,9 @@ describe('computeVerificationPlan', () => {
     expect(pkg.wasm64Build).toBe(false);
 
     const ciGov = computeVerificationPlan([
-      'wasm-foundry/scripts/ci/check-pr-body.ts',
-      'wasm-foundry/scripts/ci/check-anti-tamper.ts',
+      'wasm-foundry/scripts/ci/sync-issue-checklist.ts',
       'wasm-foundry/scripts/verify-narrative.mjs',
-      'wasm-foundry/scripts/ci/check-pr-body.test.ts',
+      'wasm-foundry/scripts/ci/sync-issue-checklist.test.ts',
     ]);
     expect(ciGov.layer).toBe('tooling');
     expect(ciGov.unitTests).toBe(true);

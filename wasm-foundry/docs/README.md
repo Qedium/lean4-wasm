@@ -21,7 +21,7 @@
 | 工作流 | 类别 | 核心职责 |
 | --- | --- | --- |
 | [ci.yml](../../.github/workflows/ci.yml) | 门禁 | `wasm-foundry` 静态检查（`actionlint`、依赖审计、格式/Lint/类型/清单/文档/叙事/上游锁定）与 Vitest 覆盖率（仅 `opened`/`synchronize`/`reopened`，避免打标并发取消） |
-| [pr-governance.yml](../../.github/workflows/pr-governance.yml) | 门禁 | 零依赖秒级 PR 治理门禁（防篡改 `check-anti-tamper.ts`、PR 描述 `check-pr-body.ts`），响应标签与正文变更 |
+| [pr-governance.yml](../../.github/workflows/pr-governance.yml) | 门禁 | 零依赖秒级 PR 治理门禁（调用 `Qedium/.github` 共享 `pr-governance` Action），响应标签与正文变更 |
 | [cpp-gate.yml](../../.github/workflows/cpp-gate.yml) | 门禁 | 软 Fork C++ 改动 ASan/UBSan 内存安全与 `clang-tidy` 门禁 |
 | [native-consistency-gate.yml](../../.github/workflows/native-consistency-gate.yml) | 门禁 | 5 层行为一致性门禁原生侧与双独立内核复验 |
 | [codeql.yml](../../.github/workflows/codeql.yml) | 安全 | CodeQL 静态安全分析 |

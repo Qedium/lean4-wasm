@@ -20,7 +20,7 @@
   "protectedPrefixes": [".github/workflows/", ".github/actions/"],
   "protectedRegexes": [
     "^wasm-foundry/scripts/verify-(?:manifest|docs|narrative)\\.mjs$",
-    "^wasm-foundry/scripts/ci/(?:run-cpp-sanitizer-gate|check-anti-tamper|check-pr-body)\\.ts$"
+    "^wasm-foundry/scripts/ci/run-cpp-sanitizer-gate\\.ts$"
   ],
   "localGates": [
     ["pnpm", "--dir", "wasm-foundry", "run", "lint"],
