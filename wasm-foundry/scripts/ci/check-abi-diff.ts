@@ -407,8 +407,9 @@ const discoverChangedLeanFiles = (repo: string, baseRef: string): string[] => {
       'src/',
     ],
     {
-    encoding: 'utf8',
-  });
+      encoding: 'utf8',
+    },
+  );
   if (res.error) throw res.error;
   if (res.status !== 0) {
     throw new Error(`git diff ${baseRef} HEAD 失败 (${res.status}): ${res.stderr}`);
