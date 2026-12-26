@@ -11,6 +11,7 @@ import {
   classifyExistingObject,
   immutableReleasePrefix,
   isPreconditionFailed,
+  normalizeReleasePath,
   orderAssetsPointerLast,
   resolveImmutableAssetKey,
   resolveR2BucketForRoute,
@@ -44,6 +45,33 @@ import { resolveUploadConfig } from './lib/upload-config.mjs';
  *   npm run upload:assets -- --s3         # bucket-scoped R2 S3 credentials
  */
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+const resolveContained = (baseDir, rawPath, label) => {
+  if (typeof rawPath !== 'string' || rawPath.trim() === '') {
+    throw new Error(`${label} 不能为空`);
+  }
+  const safeRel = normalizeReleasePath(rawPath, { label });
+  const resolvedBase = path.resolve(baseDir);
+  const resolvedTarget = path.resolve(resolvedBase, safeRel);
+  const rel = path.relative(resolvedBase, resolvedTarget);
+  if (
+    !rel ||
+    rel === '..' ||
+    rel.startsWith('../') ||
+    rel.startsWith('..\\') ||
+    path.isAbsolute(rel)
+  ) {
+    throw new Error(`${label} 路径越界，必须位于允许目录内: ${JSON.stringify(rawPath)}`);
+  }
+  return resolvedTarget;
+};
+
+export const resolveAssetSourcePath = (asset, { root: rootDir, outDir, extensionDir }) => {
+  if (asset?.local !== undefined) {
+    return resolveContained(rootDir, asset.local, 'asset.local');
+  }
+  return resolveContained(asset?.extension ? extensionDir : outDir, asset?.name, 'asset.name');
+};
 
 // 本地凭证文件放在仓库外，避免把 token 写进 git；已存在的环境变量优先。
 loadAssetsEnv();
@@ -339,11 +367,7 @@ const runCli = async () => {
   let failures = 0;
 
   for (const asset of assets) {
-    const sourcePath = asset.local
-      ? path.join(root, asset.local)
-      : asset.extension
-        ? path.join(extensionDir, asset.name)
-        : path.join(outDir, asset.name);
+    const sourcePath = resolveAssetSourcePath(asset, { root, outDir, extensionDir });
     if (!existsSync(sourcePath)) {
       throw new Error(`missing ${sourcePath}; run "npm run fetch:assets" first`);
     }

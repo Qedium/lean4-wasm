@@ -6,6 +6,7 @@ import {
   parseCurlProbeHeaders,
   parseOption,
   parseProbeTotal,
+  resolveAssetSourcePath,
   resolveUploadBucket,
 } from './upload-assets.mjs';
 import {
@@ -104,6 +105,32 @@ describe('upload-assets', () => {
     expect(() => parseCurlProbeHeaders('HTTP/2 200\r\netag: "abc"\r\n\r\n')).toThrow(
       /missing content-range and content-length/,
     );
+  });
+
+  it('resolveAssetSourcePath 允许合法子目录 asset.local 并拒绝路径遍历、绝对路径与空值', () => {
+    const dirs = {
+      root: '/tmp/foundry-root',
+      outDir: '/tmp/foundry-root/out',
+      extensionDir: '/tmp/foundry-root/ext',
+    };
+    expect(
+      resolveAssetSourcePath(
+        { name: 'runner-worker.js', local: 'scripts/assets/runner-worker.js' },
+        dirs,
+      ),
+    ).toBe('/tmp/foundry-root/scripts/assets/runner-worker.js');
+    expect(resolveAssetSourcePath({ name: 'lean.wasm.gz.bin' }, dirs)).toBe(
+      '/tmp/foundry-root/out/lean.wasm.gz.bin',
+    );
+    expect(resolveAssetSourcePath({ name: 'lean-std-00.pack.gz.bin', extension: true }, dirs)).toBe(
+      '/tmp/foundry-root/ext/lean-std-00.pack.gz.bin',
+    );
+
+    for (const bad of ['../secret', '/etc/passwd', 'a/../b', 'sub\\..\\b', '', '.']) {
+      expect(() => resolveAssetSourcePath({ name: 'x', local: bad }, dirs)).toThrow();
+      expect(() => resolveAssetSourcePath({ name: bad }, dirs)).toThrow();
+      expect(() => resolveAssetSourcePath({ name: bad, extension: true }, dirs)).toThrow();
+    }
   });
 });
 
