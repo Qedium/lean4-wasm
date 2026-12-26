@@ -149,9 +149,35 @@ for (const spec of OPTIONAL_EXTENSION_SPECS) {
   extensions.push(buildExtension({ ...spec, dir }));
 }
 
+const isStagingPath = (value) =>
+  typeof value === 'string' && /^wasm-lean4-staging(?:\/|$)/.test(value.trim().replace(/^\/+/, ''));
+
+const hasStagingManifestPaths = (data) => {
+  if (isStagingPath(data?.mirror?.prefix)) return true;
+  if (Array.isArray(data?.assets) && data.assets.some((asset) => isStagingPath(asset?.key))) {
+    return true;
+  }
+  if (Array.isArray(data?.extensions)) {
+    for (const ext of data.extensions) {
+      if (isStagingPath(ext?.depIndexAsset?.key)) return true;
+      if (Array.isArray(ext?.assets) && ext.assets.some((asset) => isStagingPath(asset?.key))) {
+        return true;
+      }
+    }
+  }
+  return false;
+};
+
+const inputHasStaging = hasStagingManifestPaths(manifest);
+const releaseRef = (args.get('ref') ?? process.env.GITHUB_REF ?? '').trim();
+if (!releaseRef && inputHasStaging) {
+  throw new Error(
+    '检测到 manifest 包含 wasm-lean4-staging 路径，但未提供 --ref 或 GITHUB_REF；拒绝静默回退到 production 通道',
+  );
+}
+
 manifest.extensions = extensions;
 
-const releaseRef = args.get('ref') ?? process.env.GITHUB_REF ?? '';
 manifest.cacheKey = computeRuntimeCacheKey('wasm32', manifest.assets, manifest.extensions);
 const releasePrefix = immutableReleasePrefix({
   leanVersion: version,
