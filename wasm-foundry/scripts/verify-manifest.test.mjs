@@ -225,6 +225,76 @@ describe('verify-manifest', () => {
     );
     expect(encodingErrors.some((error) => error.includes('encoding'))).toBe(true);
   });
+
+  it.each([
+    '../../escape.bin',
+    '/etc/passwd',
+    'sub/file.wasm',
+    'sub\\file.wasm',
+    '..',
+    '.',
+    'bad\0.wasm',
+    'bad\n.wasm',
+    ' lean.wasm',
+    'lean.wasm ',
+  ])('拒绝非法或包含遍历段的 asset.name: %j', async (badName) => {
+    const topManifest = makeWasm32({ assets: [baseAsset({ name: badName })] });
+    const topErrors = await validateManifest(topManifest, { arch: 'wasm32', rootDir: root });
+    expect(topErrors.some((error) => error.includes('.name'))).toBe(true);
+
+    const extErrors = [];
+    validateExtensionList(
+      [
+        {
+          id: 'ext',
+          label: 'Ext',
+          prefix: 'wasm-lean4/4.36.0/ext',
+          requires: [],
+          assets: [
+            {
+              name: badName,
+              key: 'wasm-lean4/4.36.0/ext/bad.bin',
+              bytes: 10,
+              sha256: sha('b'),
+              contentType: 'application/octet-stream',
+            },
+            {
+              name: 'ext.index.json',
+              key: 'wasm-lean4/4.36.0/ext/ext.index.json',
+              bytes: 10,
+              sha256: sha('c'),
+              contentType: 'application/json',
+            },
+          ],
+          depIndexAsset: {
+            name: badName,
+            key: 'wasm-lean4/4.36.0/ext/dep.index.json',
+            bytes: 10,
+            sha256: sha('d'),
+            contentType: 'application/json',
+          },
+        },
+      ],
+      [],
+      (message) => extErrors.push(message),
+    );
+    expect(extErrors.some((error) => error.includes('extensions[0].assets[0].name'))).toBe(true);
+    expect(extErrors.some((error) => error.includes('extensions[0].depIndexAsset.name'))).toBe(
+      true,
+    );
+  });
+
+  it('允许合法单段 asset.name', () => {
+    for (const validName of ['lean.wasm', 'olean-chunk-0.tar.zst', 'ext.index.json']) {
+      const errors = [];
+      validateAssetEntry(
+        baseAsset({ name: validName, key: `wasm-lean4/4.36.0/${validName}` }),
+        'assets[0]',
+        (message) => errors.push(message),
+      );
+      expect(errors).toEqual([]);
+    }
+  });
 });
 
 describe('resolveLocalAssetPath', () => {
