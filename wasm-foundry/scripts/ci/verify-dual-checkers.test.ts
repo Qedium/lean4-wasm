@@ -11,6 +11,7 @@ import {
   buildTamperedAxiomCorpus,
   parseDualCheckerOptions,
   runDualCheckerSuite,
+  validateLeanModuleName,
 } from './verify-dual-checkers.ts';
 
 describe('verify-dual-checkers (Layer 3B)', () => {
@@ -180,5 +181,84 @@ describe('verify-dual-checkers (Layer 3B)', () => {
     ]);
     expect(opts.theorems).toEqual(CERT_THEOREM_NAMES);
     expect(opts.timeoutMs).toBe(180_000);
+  });
+
+  it('validateLeanModuleName 与入口校验拒绝非法或不安全的 Lean 模块标识符', () => {
+    for (const valid of ['CertProofs', 'TechCore.Analysis.Nonstandard']) {
+      expect(validateLeanModuleName(valid, 'module')).toBe(valid);
+    }
+
+    const unsafe = ['../evil', 'A/B', '--flag', 'A..B', 'bad mod', 'bad\0mod', ''];
+    for (const bad of unsafe) {
+      expect(() => validateLeanModuleName(bad, 'module')).toThrow(CliError);
+      expect(() => validateLeanModuleName(bad, 'reject-module')).toThrow(CliError);
+    }
+
+    const root = mkdtempSync(join(tmpdir(), 'dual-chk-mod-'));
+    const oleanDir = join(root, 'oleans');
+    const bootLib = join(root, 'lib');
+    const leanchecker = join(root, 'leanchecker');
+    mkdirSync(oleanDir);
+    mkdirSync(bootLib);
+    writeFileSync(leanchecker, '');
+
+    for (const bad of unsafe) {
+      expect(() =>
+        parseDualCheckerOptions([
+          '--olean-dir',
+          oleanDir,
+          '--module',
+          bad,
+          '--boot-lib',
+          bootLib,
+          '--leanchecker',
+          leanchecker,
+        ]),
+      ).toThrow(CliError);
+
+      expect(() =>
+        parseDualCheckerOptions([
+          '--olean-dir',
+          oleanDir,
+          '--module',
+          'TechCore.Analysis.Nonstandard',
+          '--reject-module',
+          bad,
+          '--boot-lib',
+          bootLib,
+          '--leanchecker',
+          leanchecker,
+        ]),
+      ).toThrow(CliError);
+
+      expect(() =>
+        runDualCheckerSuite(
+          {
+            oleanDir,
+            moduleName: bad,
+            bootLib,
+            theorems: CERT_THEOREM_NAMES,
+            leanchecker,
+            timeoutMs: 10_000,
+          },
+          () => ({ status: 0, stdout: 'ok\n', stderr: '' }),
+        ),
+      ).toThrow(CliError);
+
+      expect(() =>
+        runDualCheckerSuite(
+          {
+            oleanDir,
+            moduleName: 'CertProofs',
+            rejectModuleName: bad,
+            bootLib,
+            theorems: CERT_THEOREM_NAMES,
+            leanchecker,
+            timeoutMs: 10_000,
+          },
+          () => ({ status: 0, stdout: 'ok\n', stderr: '' }),
+        ),
+      ).toThrow(CliError);
+    }
   });
 });
