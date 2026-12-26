@@ -266,5 +266,17 @@ describe('packageWasm64Runtime', () => {
     expect(() => packageWasm64Runtime({ ...base, ref: 'refs/heads/feature/untrusted' })).toThrow(
       /ref/,
     );
+
+    for (const badPrefix of ['wasm-lean4/../evil', '/leading', 'a//b', 'a\\..\\b', '   ']) {
+      expect(() => packageWasm64Runtime({ ...base, keyPrefix: badPrefix })).toThrow();
+      expect(() => packageWasm64Runtime({ ...base, mirrorPrefix: badPrefix })).toThrow();
+    }
+    const custom = packageWasm64Runtime({
+      ...base,
+      keyPrefix: 'wasm-lean4/custom/',
+      mirrorPrefix: 'mirror/custom/',
+    });
+    expect(custom.assets[0]?.key).toBe('wasm-lean4/custom/lean-lsp-adapted.mjs');
+    expect(custom.mirror?.prefix).toBe('mirror/custom');
   });
 });
