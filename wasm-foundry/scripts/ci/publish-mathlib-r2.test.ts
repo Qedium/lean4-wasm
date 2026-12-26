@@ -7,6 +7,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildPublishPlan,
   deriveModelScopePrefix,
+  parseArgs,
+  resolvePublishR2Bucket,
   uploadPlanToModelScope,
   uploadPlanToR2,
   verifyModelScopeHeadAsset,
@@ -348,6 +350,54 @@ describe('publish-mathlib-r2', () => {
         log: () => {},
       }),
     ).toThrow(/refs\/heads\/main/);
+  });
+
+  it('resolvePublishR2Bucket 在 exp/* 未显式传 --bucket 时路由到 staging 桶，显式 --bucket 优先保留', () => {
+    const parsedDefault = parseArgs(['--artifact-dir', '/tmp/a']);
+    expect(parsedDefault.explicitBucket).toBe(false);
+    expect(
+      resolvePublishR2Bucket({
+        ref: 'refs/heads/exp/audit-53',
+        bucket: 'lean4-ide-releases',
+        explicitBucket: false,
+        env: {},
+      }),
+    ).toBe('lean4-ide-releases-staging');
+    expect(
+      resolvePublishR2Bucket({
+        ref: 'refs/heads/exp/audit-53',
+        bucket: 'lean4-ide-releases',
+        explicitBucket: false,
+        env: { R2_BUCKET_STAGING: '', R2_STAGING_BUCKET: 'alt-staging-bucket' },
+      }),
+    ).toBe('alt-staging-bucket');
+
+    const parsedExplicit = parseArgs(['--artifact-dir', '/tmp/a', '--bucket', 'override-bucket']);
+    expect(parsedExplicit.explicitBucket).toBe(true);
+    expect(
+      resolvePublishR2Bucket({
+        ref: 'refs/heads/exp/audit-53',
+        bucket: parsedExplicit.bucket,
+        explicitBucket: parsedExplicit.explicitBucket,
+        env: { R2_BUCKET_STAGING: 'alt-staging-bucket' },
+      }),
+    ).toBe('override-bucket');
+  });
+
+  it('buildPublishPlan 在扩展资产缺少 key 时保留 extension.id 生成 extensions/<id>/ 路径', () => {
+    const dir = makeArtifactDir(false);
+    const extPath = path.join(dir, 'pack', 'extensions.json');
+    const original = JSON.parse(readFileSync(extPath, 'utf8')) as Array<{
+      id: string;
+      assets: Array<{ name: string; key?: string }>;
+    }>;
+    original[0]!.assets[0]!.key = '';
+    writeFileSync(extPath, `${JSON.stringify(original, null, 2)}\n`);
+
+    const plan = buildPublishPlan({ artifactDir: dir });
+    expect(plan.extension.assets[0]!.key).toMatch(
+      new RegExp(`^${plan.keyPrefix}/extensions/${original[0]!.id}/`),
+    );
   });
 
   it('拒绝 asset.source / asset.name / prefix / entry.name 中的路径遍历', () => {

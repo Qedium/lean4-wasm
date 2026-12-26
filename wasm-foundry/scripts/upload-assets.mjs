@@ -107,15 +107,19 @@ const {
   env: process.env,
   manifest,
 });
-const bucket =
-  releaseRoute?.channel === 'staging'
-    ? resolveR2BucketForRoute(releaseRoute, {
-        prodBucket: configuredBucket,
-        stagingBucket:
-          (process.env.R2_BUCKET_STAGING ?? process.env.R2_STAGING_BUCKET ?? '').trim() ||
-          configuredBucket,
+export const resolveUploadBucket = ({
+  releaseRoute: route,
+  configuredBucket: prodBucket,
+  env = process.env,
+}) =>
+  route?.channel === 'staging'
+    ? resolveR2BucketForRoute(route, {
+        prodBucket,
+        stagingBucket: env.R2_BUCKET_STAGING?.trim() || env.R2_STAGING_BUCKET?.trim() || undefined,
       })
-    : configuredBucket;
+    : prodBucket;
+
+const bucket = resolveUploadBucket({ releaseRoute, configuredBucket, env: process.env });
 // 主源是站点同源 /cdn/ 网关；探测时补一个可达的站点域名。
 const probeOrigin = process.env.LEAN_ASSET_ORIGIN?.trim() || 'https://criticalthinking.de5.net';
 
@@ -179,6 +183,55 @@ const headS3 = (asset) => {
   }
 };
 
+export const parseProbeTotal = (headers) => {
+  const contentRange = String(headers?.contentRange ?? '').trim();
+  if (contentRange) {
+    const slash = contentRange.lastIndexOf('/');
+    const totalRaw = slash >= 0 ? contentRange.slice(slash + 1).trim() : '';
+    if (/^\d+$/.test(totalRaw)) {
+      return Number(totalRaw);
+    }
+  }
+  const contentLength = String(headers?.contentLength ?? '').trim();
+  if (/^\d+$/.test(contentLength)) {
+    return Number(contentLength);
+  }
+  throw new Error(
+    `remote probe missing valid total length (content-range=${JSON.stringify(contentRange)}, content-length=${JSON.stringify(contentLength)})`,
+  );
+};
+
+export const parseCurlProbeHeaders = (output) => {
+  const blocks = String(output ?? '')
+    .trim()
+    .split(/\r?\n\r?\n/)
+    .filter((block) => /^HTTP\//i.test(block.trim()));
+  const lastBlock = blocks[blocks.length - 1] ?? '';
+  const lines = lastBlock.split(/\r?\n/);
+  const statusMatch = /^HTTP\/\S+\s+(\d{3})/.exec(lines[0]?.trim() ?? '');
+  if (!statusMatch) {
+    throw new Error('curl probe returned no HTTP status line');
+  }
+  const status = Number(statusMatch[1]);
+  if (status !== 200 && status !== 206) {
+    throw new Error(`HTTP ${status}`);
+  }
+  const findHeader = (prefix) =>
+    lines
+      .find((line) => line.toLowerCase().startsWith(prefix))
+      ?.slice(prefix.length)
+      .trim() ?? '';
+  const headers = {
+    etag: findHeader('etag:'),
+    contentRange: findHeader('content-range:'),
+    contentLength: findHeader('content-length:'),
+  };
+  if (!headers.contentRange && !headers.contentLength) {
+    throw new Error(`HTTP ${status} missing content-range and content-length`);
+  }
+  return headers;
+};
+
 /** Read object metadata through the deployed same-origin /cdn/ gateway. */
 const probeRemote = async (asset, attempts = 1) => {
   const [primary] = assetSources(manifest, asset);
@@ -199,12 +252,13 @@ const probeRemote = async (asset, attempts = 1) => {
       return {
         etag: response.headers.get('etag') ?? '',
         contentRange: response.headers.get('content-range') ?? '',
+        contentLength: response.headers.get('content-length') ?? '',
       };
     };
 
     try {
       return await readHeaders();
-    } catch (error) {
+    } catch {
       // Node fetch does not honor HTTP(S)_PROXY; curl does.
       const output = run('curl', [
         '-sS',
@@ -216,21 +270,7 @@ const probeRemote = async (asset, attempts = 1) => {
         'Range: bytes=0-0',
         target,
       ]);
-      const lines = output.split(/\r?\n/);
-      const headers = {
-        etag:
-          lines
-            .find((line) => /^etag:/i.test(line))
-            ?.slice(5)
-            .trim() ?? '',
-        contentRange:
-          lines
-            .find((line) => /^content-range:/i.test(line))
-            ?.slice(14)
-            .trim() ?? '',
-      };
-      if (!headers.contentRange) throw error;
-      return headers;
+      return parseCurlProbeHeaders(output);
     }
   };
 
@@ -238,7 +278,7 @@ const probeRemote = async (asset, attempts = 1) => {
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     try {
       const headers = await probeOnce();
-      const total = Number(headers.contentRange.split('/')[1]);
+      const total = parseProbeTotal(headers);
       const etag = headers.etag.replace(/^"|"$/g, '').replace(/-\d+$/, '');
       return { etag, total };
     } catch (error) {
@@ -275,6 +315,7 @@ const runCli = async () => {
           (asset) => ({
             ...asset,
             extension: true,
+            extensionId: extension.id,
           }),
         ),
       ),
@@ -283,7 +324,12 @@ const runCli = async () => {
       .filter((asset) => !has('--extensions-only') || asset.extension === true)
       .map((asset) => ({
         ...asset,
-        key: resolveImmutableAssetKey({ key: asset.key, name: asset.name, prefix: releasePrefix }),
+        key: resolveImmutableAssetKey({
+          key: asset.key,
+          name: asset.name,
+          id: asset.extensionId,
+          prefix: releasePrefix,
+        }),
       })),
   );
   if (assets.length === 0) throw new Error(`no manifest asset matches --only ${only.join(', ')}`);

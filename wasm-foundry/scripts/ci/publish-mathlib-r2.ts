@@ -35,6 +35,7 @@ import {
   orderAssetsPointerLast,
   resolveImmutableAssetKey,
   resolveModelScopeRepoForRoute,
+  resolveR2BucketForRoute,
   resolveReleaseRoute,
 } from '../lib/release-paths.ts';
 
@@ -216,7 +217,12 @@ export const buildPublishPlan = (options: {
     ref: options.ref ?? '',
   });
   const rewrite = (entry: { readonly name: string; readonly key: string }): string =>
-    resolveImmutableAssetKey({ key: entry.key, name: entry.name, prefix: keyPrefix });
+    resolveImmutableAssetKey({
+      key: entry.key,
+      name: entry.name,
+      id: base.id,
+      prefix: keyPrefix,
+    });
 
   const rewrittenEntries = orderAssetsPointerLast(
     uploadEntries.map((entry) => ({ ...entry, key: rewrite(entry) })),
@@ -694,9 +700,25 @@ export const uploadPlanToModelScope = (options: {
   return { copied: options.entries.length, pushed: true };
 };
 
-const parseArgs = (argv: readonly string[]) => {
+export const resolvePublishR2Bucket = (options: {
+  readonly ref: string;
+  readonly bucket: string;
+  readonly explicitBucket: boolean;
+  readonly env?: Readonly<Record<string, string | undefined>>;
+}): string => {
+  if (options.explicitBucket) return options.bucket;
+  const env = options.env ?? process.env;
+  const route = resolveReleaseRoute(options.ref);
+  return resolveR2BucketForRoute(route, {
+    prodBucket: options.bucket,
+    stagingBucket: env.R2_BUCKET_STAGING?.trim() || env.R2_STAGING_BUCKET?.trim() || undefined,
+  });
+};
+
+export const parseArgs = (argv: readonly string[]) => {
   let artifactDir = '';
   let bucket = process.env.R2_BUCKET || 'lean4-ide-releases';
+  let explicitBucket = false;
   let endpoint = process.env.R2_ENDPOINT || '';
   let mode: 'eager' | 'on-demand' | undefined;
   let target: PublishTarget = 'r2';
@@ -714,6 +736,7 @@ const parseArgs = (argv: readonly string[]) => {
       i += 1;
     } else if (arg === '--bucket' && next) {
       bucket = next;
+      explicitBucket = true;
       i += 1;
     } else if (arg === '--endpoint' && next) {
       endpoint = next;
@@ -743,6 +766,7 @@ const parseArgs = (argv: readonly string[]) => {
   return {
     artifactDir,
     bucket,
+    explicitBucket,
     endpoint,
     mode,
     target,
@@ -757,7 +781,7 @@ const parseArgs = (argv: readonly string[]) => {
 const main = () => {
   const args = parseArgs(process.argv.slice(2));
   const releaseRef = process.env.GITHUB_REF ?? '';
-  resolveReleaseRoute(releaseRef);
+  const route = resolveReleaseRoute(releaseRef);
   if (!args.artifactDir) {
     throw new Error('缺少必需参数 --artifact-dir <dir>');
   }
@@ -775,9 +799,15 @@ const main = () => {
     if (!args.dryRun && !args.endpoint) {
       throw new Error('缺少 R2_ENDPOINT（可传 --dry-run 仅校验并生成清单片段）');
     }
+    const r2Bucket = resolvePublishR2Bucket({
+      ref: releaseRef,
+      bucket: args.bucket,
+      explicitBucket: args.explicitBucket,
+      env: process.env,
+    });
     r2Result = uploadPlanToR2({
       entries: plan.uploadEntries,
-      bucket: args.bucket,
+      bucket: r2Bucket,
       endpoint: args.endpoint || 'https://dry-run.invalid',
       dryRun: args.dryRun,
       ref: releaseRef,
@@ -787,7 +817,6 @@ const main = () => {
   let msResult = { copied: 0, pushed: false };
   if (doModelScope) {
     const prefix = args.modelScopePrefix || deriveModelScopePrefix(plan.extension.assets);
-    const route = resolveReleaseRoute(releaseRef);
     msResult = uploadPlanToModelScope({
       entries: plan.uploadEntries,
       extensionId: plan.extension.id,

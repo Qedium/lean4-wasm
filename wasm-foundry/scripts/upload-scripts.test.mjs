@@ -1,7 +1,13 @@
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
-import { handleRemoteProbeError, parseOption } from './upload-assets.mjs';
+import {
+  handleRemoteProbeError,
+  parseCurlProbeHeaders,
+  parseOption,
+  parseProbeTotal,
+  resolveUploadBucket,
+} from './upload-assets.mjs';
 import {
   buildRangeProbes,
   parseCliArgs,
@@ -34,6 +40,68 @@ describe('upload-assets', () => {
     expect(() =>
       handleRemoteProbeError(asset, { error: 'HTTP 403' }, { s3: true, logger }),
     ).toThrow(/S3 探测失败/);
+  });
+
+  it('resolveUploadBucket 在 staging 路由且未设 staging secret（含空串）时回退默认 staging 桶', () => {
+    const stagingRoute = { channel: 'staging', ref: 'refs/heads/exp/test', branchSlug: 'exp-test' };
+    const prodRoute = { channel: 'prod', ref: 'refs/heads/main', branchSlug: null };
+
+    expect(
+      resolveUploadBucket({
+        releaseRoute: stagingRoute,
+        configuredBucket: 'lean4-ide-releases',
+        env: {},
+      }),
+    ).toBe('lean4-ide-releases-staging');
+    expect(
+      resolveUploadBucket({
+        releaseRoute: stagingRoute,
+        configuredBucket: 'lean4-ide-releases',
+        env: { R2_BUCKET_STAGING: '', R2_STAGING_BUCKET: 'custom-staging-bucket' },
+      }),
+    ).toBe('custom-staging-bucket');
+    expect(
+      resolveUploadBucket({
+        releaseRoute: prodRoute,
+        configuredBucket: 'lean4-ide-releases',
+        env: { R2_BUCKET_STAGING: 'custom-staging-bucket' },
+      }),
+    ).toBe('lean4-ide-releases');
+  });
+
+  it('parseProbeTotal 与 parseCurlProbeHeaders 兼容 HTTP 200 Content-Length（含 0 字节）并拦截 404/500 与未知总量', () => {
+    expect(parseProbeTotal({ contentRange: 'bytes 0-0/1234', contentLength: '1' })).toBe(1234);
+    expect(parseProbeTotal({ contentRange: '', contentLength: '2048' })).toBe(2048);
+    expect(parseProbeTotal({ contentRange: '', contentLength: '0' })).toBe(0);
+    expect(parseProbeTotal({ contentRange: 'bytes 0-0/*', contentLength: '512' })).toBe(512);
+    expect(() => parseProbeTotal({ contentRange: 'bytes 0-0/*', contentLength: '' })).toThrow(
+      /missing valid total length/,
+    );
+
+    const ok200 = parseCurlProbeHeaders(
+      'HTTP/2 200\r\netag: "abc123"\r\ncontent-length: 4096\r\n\r\n',
+    );
+    expect(ok200).toEqual({ etag: '"abc123"', contentRange: '', contentLength: '4096' });
+
+    const redirectThen206 = parseCurlProbeHeaders(
+      'HTTP/1.1 302 Found\r\nlocation: https://cdn.example/x\r\n\r\n' +
+        'HTTP/2 206\r\netag: "def"\r\ncontent-range: bytes 0-0/99\r\n\r\n',
+    );
+    expect(redirectThen206).toEqual({
+      etag: '"def"',
+      contentRange: 'bytes 0-0/99',
+      contentLength: '',
+    });
+
+    expect(() => parseCurlProbeHeaders('HTTP/2 404\r\ncontent-length: 146\r\n\r\n')).toThrow(
+      /HTTP 404/,
+    );
+    expect(() => parseCurlProbeHeaders('HTTP/2 500\r\ncontent-length: 64\r\n\r\n')).toThrow(
+      /HTTP 500/,
+    );
+    expect(() => parseCurlProbeHeaders('HTTP/2 200\r\netag: "abc"\r\n\r\n')).toThrow(
+      /missing content-range and content-length/,
+    );
   });
 });
 
