@@ -1,9 +1,10 @@
-import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync, zstdCompressSync, constants as zlibConstants } from 'node:zlib';
+import { isMainModule } from './lib/entry.ts';
 import { assetSources } from './lib/manifest-sources.mjs';
+import { sha256Hex } from './lib/publish-primitives.ts';
 
 /**
  * Downloads the pinned Lean 4.35.0 Init runtime used by @wasm-idle/lsp.
@@ -21,27 +22,45 @@ import { assetSources } from './lib/manifest-sources.mjs';
  */
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const outDir = path.join(root, 'public', 'wasm-lean4');
-const manifest = JSON.parse(readFileSync(path.join(root, 'config', 'lean4-runtime.json'), 'utf8'));
-const assetOrigin = process.env.LEAN_ASSET_ORIGIN?.trim();
-const primaryOverride =
-  process.env.LEAN_ASSET_BASE_URL?.trim() ||
-  (assetOrigin && manifest.primary.baseUrl.startsWith('/')
-    ? new URL(manifest.primary.baseUrl, assetOrigin).href
-    : undefined);
-
-const sha256 = (buffer) => createHash('sha256').update(buffer).digest('hex');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export const resolvePrimaryOverride = (manifestData, env = process.env) => {
+  const assetOrigin = env.LEAN_ASSET_ORIGIN?.trim();
+  return (
+    env.LEAN_ASSET_BASE_URL?.trim() ||
+    (assetOrigin && manifestData.primary.baseUrl.startsWith('/')
+      ? new URL(manifestData.primary.baseUrl, assetOrigin).href
+      : undefined)
+  );
+};
+
+/**
+ * 扩展包默认不进构建目录：线上由编辑器按需从 R2 拉取。
+ * 浏览器 E2E 需要真实编译 Std / Batteries 课程，CI 里用 LEAN_FETCH_EXTENSIONS=1 临时放进
+ * public/wasm-lean4，让本地网关能像生产 /cdn 一样提供分片；这些文件只进 CI 工件，不参与部署。
+ */
+export const resolveAssetList = (manifestData, { includeExtensions = false } = {}) => {
+  const extensionAssets = includeExtensions
+    ? (manifestData.extensions ?? []).flatMap((extension) => extension.assets)
+    : [];
+  return [...manifestData.assets, ...extensionAssets];
+};
 
 /**
  * GitHub Release / 镜像在大规模并发下偶发连接重置或 5xx；
  * 单个源内重试，避免一次抖动就让整个构建失败。
  */
-const fetchWithRetry = async (url, init, attempts = 3) => {
+export const fetchWithRetry = async (
+  url,
+  init,
+  attempts = 3,
+  { fetchImpl = fetch, sleepImpl = sleep, logger = console } = {},
+) => {
   let lastError;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
-      const response = await fetch(url, init);
+      const response = await fetchImpl(url, init);
       if (response.status === 429 || response.status >= 500) {
         throw new Error(`HTTP ${response.status}`);
       }
@@ -49,24 +68,24 @@ const fetchWithRetry = async (url, init, attempts = 3) => {
     } catch (error) {
       lastError = error;
       if (attempt < attempts) {
-        console.warn(
+        logger.warn(
           `warn   ${url} 第 ${attempt}/${attempts} 次请求失败：${error.message ?? error}，重试`,
         );
-        await sleep(attempt * 1000);
+        await sleepImpl(attempt * 1000);
       }
     }
   }
   throw lastError;
 };
 
-const isValid = (file, asset) => {
+export const isValidAssetFile = (file, asset) => {
   if (!existsSync(file)) return false;
   if (statSync(file).size !== asset.bytes) return false;
-  return sha256(readFileSync(file)) === asset.sha256;
+  return sha256Hex(readFileSync(file)) === asset.sha256;
 };
 
-const verify = (asset, data) => {
-  const actualSha = sha256(data);
+export const verifyAssetBytes = (asset, data) => {
+  const actualSha = sha256Hex(data);
   if (data.length !== asset.bytes || actualSha !== asset.sha256) {
     throw new Error(
       `${asset.name} verification failed: ${data.length} bytes / ${actualSha}; ` +
@@ -79,7 +98,7 @@ const verify = (asset, data) => {
  * zstd 资产的原始字节仍在上游 GitHub Release（gzip）。下载后按清单校验上游 gzip，
  * 再解压、以 level 19 重新压缩，最后用交付哈希复核。这样 CI 不需要预上传 R2。
  */
-const fetchUpstream = async (asset) => {
+const fetchUpstream = async (manifest, asset) => {
   if (!asset.upstream || !asset.upstreamBytes || !asset.upstreamSha256) {
     throw new Error(`${asset.name} 缺少 upstream 字段，无法生成 zstd 资产`);
   }
@@ -90,25 +109,25 @@ const fetchUpstream = async (asset) => {
   });
   if (!response.ok) throw new Error(`upstream HTTP ${response.status}: ${url}`);
   const data = Buffer.from(await response.arrayBuffer());
-  if (data.length !== asset.upstreamBytes || sha256(data) !== asset.upstreamSha256) {
+  if (data.length !== asset.upstreamBytes || sha256Hex(data) !== asset.upstreamSha256) {
     throw new Error(`${asset.name} 上游 gzip 校验失败`);
   }
   return data;
 };
 
-const toZstd = (asset, upstream) => {
+export const toZstd = (asset, upstream) => {
   const raw = gunzipSync(upstream);
   const data = zstdCompressSync(raw, {
     params: { [zlibConstants.ZSTD_c_compressionLevel]: 19 },
   });
-  if (raw.length !== asset.uncompressedBytes || sha256(raw) !== asset.uncompressedSha256) {
+  if (raw.length !== asset.uncompressedBytes || sha256Hex(raw) !== asset.uncompressedSha256) {
     throw new Error(`${asset.name} 解压后的字节数或 SHA-256 与清单不一致`);
   }
-  verify(asset, data);
+  verifyAssetBytes(asset, data);
   return data;
 };
 
-const fetchFromSources = async (asset) => {
+const fetchFromSources = async (manifest, asset, primaryOverride) => {
   let lastError;
   // 构建期把魔搭镜像也纳入回退：GitHub Release 偶发抖动时仍能完成下载。
   const candidates = assetSources(manifest, asset, primaryOverride, {
@@ -125,7 +144,7 @@ const fetchFromSources = async (asset) => {
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data = Buffer.from(await response.arrayBuffer());
-      verify(asset, data);
+      verifyAssetBytes(asset, data);
       return { data, label: source.label };
     } catch (error) {
       lastError = error;
@@ -139,7 +158,7 @@ const fetchFromSources = async (asset) => {
  * 构建期在 Node 下额外尝试拉取 GitHub Release 中已预压好的同名 zstd 分片，
  * 避免直接回退 130MB gzip 现场重压缩；失败时记录告警并返回 null。
  */
-const fetchPrecompressedFallback = async (asset) => {
+const fetchPrecompressedFallback = async (manifest, asset) => {
   if (!manifest.fallback?.baseUrl || !asset.name) return null;
   try {
     const url = new URL(asset.name, manifest.fallback.baseUrl).href;
@@ -154,7 +173,7 @@ const fetchPrecompressedFallback = async (asset) => {
       return null;
     }
     const data = Buffer.from(await response.arrayBuffer());
-    verify(asset, data);
+    verifyAssetBytes(asset, data);
     return { data, label: manifest.fallback.label };
   } catch (error) {
     console.warn(
@@ -164,66 +183,70 @@ const fetchPrecompressedFallback = async (asset) => {
   }
 };
 
-mkdirSync(outDir, { recursive: true });
+const runCli = async () => {
+  const manifest = JSON.parse(
+    readFileSync(path.join(root, 'config', 'lean4-runtime.json'), 'utf8'),
+  );
+  const primaryOverride = resolvePrimaryOverride(manifest, process.env);
 
-let downloaded = 0;
-let reused = 0;
+  mkdirSync(outDir, { recursive: true });
 
-/**
- * 扩展包默认不进构建目录：线上由编辑器按需从 R2 拉取。
- * 浏览器 E2E 需要真实编译 Std / Batteries 课程，CI 里用 LEAN_FETCH_EXTENSIONS=1 临时放进
- * public/wasm-lean4，让本地网关能像生产 /cdn 一样提供分片；这些文件只进 CI 工件，不参与部署。
- */
-const extensionAssets =
-  process.env.LEAN_FETCH_EXTENSIONS === '1'
-    ? (manifest.extensions ?? []).flatMap((extension) => extension.assets)
-    : [];
-const assetsToPrepare = [...manifest.assets, ...extensionAssets];
+  let downloaded = 0;
+  let reused = 0;
 
-for (const asset of assetsToPrepare) {
-  const target = path.join(outDir, asset.name);
-  if (isValid(target, asset)) {
-    reused += 1;
-    console.log(`reuse  ${asset.name}`);
-    continue;
-  }
+  const assetsToPrepare = resolveAssetList(manifest, {
+    includeExtensions: process.env.LEAN_FETCH_EXTENSIONS === '1',
+  });
 
-  let data;
-  let label = 'local';
-  if (asset.local && existsSync(path.join(root, asset.local))) {
-    data = readFileSync(path.join(root, asset.local));
-    verify(asset, data);
-  } else if (asset.encoding === 'zstd') {
-    // 优先尝试镜像/主源直接拉取已压缩分片，或者同时把 GitHub Release 的预压缩同名文件作为 Node 构建期直连源，
-    // 只有直接拉取未命中时，才回退到上游 gzip 现场转压。
-    try {
-      ({ data, label } = await fetchFromSources(asset));
-    } catch (directError) {
-      const precompressed = await fetchPrecompressedFallback(asset);
-      if (precompressed) {
-        ({ data, label } = precompressed);
-      } else {
-        if (!asset.upstream || !asset.upstreamBytes || !asset.upstreamSha256) {
-          throw directError;
-        }
-        console.warn(
-          `warn   ${asset.name} 预压缩直连未命中（${directError.message ?? directError}），回退上游 gzip 转压`,
-        );
-        data = toZstd(asset, await fetchUpstream(asset));
-        label = 'upstream gzip -> zstd';
-      }
+  for (const asset of assetsToPrepare) {
+    const target = path.join(outDir, asset.name);
+    if (isValidAssetFile(target, asset)) {
+      reused += 1;
+      console.log(`reuse  ${asset.name}`);
+      continue;
     }
-  } else {
-    ({ data, label } = await fetchFromSources(asset));
+
+    let data;
+    let label = 'local';
+    if (asset.local && existsSync(path.join(root, asset.local))) {
+      data = readFileSync(path.join(root, asset.local));
+      verifyAssetBytes(asset, data);
+    } else if (asset.encoding === 'zstd') {
+      // 优先尝试镜像/主源直接拉取已压缩分片，或者同时把 GitHub Release 的预压缩同名文件作为 Node 构建期直连源，
+      // 只有直接拉取未命中时，才回退到上游 gzip 现场转压。
+      try {
+        ({ data, label } = await fetchFromSources(manifest, asset, primaryOverride));
+      } catch (directError) {
+        const precompressed = await fetchPrecompressedFallback(manifest, asset);
+        if (precompressed) {
+          ({ data, label } = precompressed);
+        } else {
+          if (!asset.upstream || !asset.upstreamBytes || !asset.upstreamSha256) {
+            throw directError;
+          }
+          console.warn(
+            `warn   ${asset.name} 预压缩直连未命中（${directError.message ?? directError}），回退上游 gzip 转压`,
+          );
+          data = toZstd(asset, await fetchUpstream(manifest, asset));
+          label = 'upstream gzip -> zstd';
+        }
+      }
+    } else {
+      ({ data, label } = await fetchFromSources(manifest, asset, primaryOverride));
+    }
+
+    writeFileSync(target, data);
+    downloaded += 1;
+    console.log(`ok     ${asset.name} <- ${label}`);
   }
 
-  writeFileSync(target, data);
-  downloaded += 1;
-  console.log(`ok     ${asset.name} <- ${label}`);
-}
+  const primary = primaryOverride ?? manifest.primary.baseUrl;
+  console.log(
+    `\nLean Init runtime ready: ${downloaded} downloaded, ${reused} reused, ${assetsToPrepare.length} total.` +
+      `\nprimary: ${manifest.primary.label} (${primary}); fallback: ${manifest.fallback.label}`,
+  );
+};
 
-const primary = primaryOverride ?? manifest.primary.baseUrl;
-console.log(
-  `\nLean Init runtime ready: ${downloaded} downloaded, ${reused} reused, ${assetsToPrepare.length} total.` +
-    `\nprimary: ${manifest.primary.label} (${primary}); fallback: ${manifest.fallback.label}`,
-);
+if (isMainModule(import.meta.url, process.argv[1])) {
+  await runCli();
+}
