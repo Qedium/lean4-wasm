@@ -4,6 +4,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadAssetsEnv } from './lib/assets-env.mjs';
+import { isMainModule } from './lib/entry.ts';
 import { assetSources } from './lib/manifest-sources.mjs';
 import { buildAwsArgs, sha256Hex } from './lib/publish-primitives.ts';
 import {
@@ -75,9 +76,7 @@ const local = has('--local');
 const dryRun = has('--dry-run');
 const verifyOnly = has('--verify-only');
 const forceUpload = has('--force-upload');
-const isMain = Boolean(
-  process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url),
-);
+const isMain = isMainModule(import.meta.url, process.argv[1]);
 const releaseRef = process.env.GITHUB_REF ?? '';
 const releaseRoute = isMain ? resolveReleaseRoute(releaseRef) : null;
 const releasePrefix = isMain

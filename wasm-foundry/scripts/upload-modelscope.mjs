@@ -38,6 +38,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadAssetsEnv } from './lib/assets-env.mjs';
 import { parseFlagMap } from './lib/cli.ts';
+import { isMainModule } from './lib/entry.ts';
 import {
   buildModelScopeCredentialHelper,
   ensureLfsGitattributes,
@@ -134,9 +135,7 @@ export const validateRequestedRoot = (requestedRoot) => {
 
 const args = parseCliArgs(process.argv.slice(2));
 
-const isMain = Boolean(
-  process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url),
-);
+const isMain = isMainModule(import.meta.url, process.argv[1]);
 const releaseRoute = isMain ? resolveReleaseRoute(process.env.GITHUB_REF ?? '') : null;
 const releasePrefix = isMain
   ? immutableReleasePrefix({
