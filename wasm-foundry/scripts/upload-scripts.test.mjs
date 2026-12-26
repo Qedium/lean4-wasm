@@ -9,8 +9,10 @@ import {
   resolveUploadBucket,
 } from './upload-assets.mjs';
 import {
+  assertSafeAssetBasename,
   buildRangeProbes,
   parseCliArgs,
+  resolveModelScopeTargetRepo,
   validateRequestedRoot,
   verifyRemoteAsset,
   withRetry,
@@ -159,6 +161,53 @@ describe('upload-modelscope', () => {
         }),
       ).toThrow(/生产发布禁止使用 staging 前缀/);
     }
+  });
+
+  it('assertSafeAssetBasename 接受普通文件名并拦截路径分隔符、空字符串与点段', () => {
+    expect(assertSafeAssetBasename('lean.wasm.zst')).toBe('lean.wasm.zst');
+    expect(assertSafeAssetBasename('v..1.bin')).toBe('v..1.bin');
+    for (const bad of ['', '.', '..', '../evil', 'sub/file.wasm', 'sub\\file.wasm']) {
+      expect(() => assertSafeAssetBasename(bad)).toThrow(/资产文件名非法/);
+    }
+  });
+
+  it('resolveModelScopeTargetRepo 在 staging 通道下按规范化名称拦截生产仓（含 --repo 与大小写/尾斜杠变体）', () => {
+    const stagingRoute = {
+      channel: 'staging',
+      keyRoot: 'wasm-lean4-staging/exp-test',
+      branch: 'master',
+      modelScopeRepo: 'HQZMSu/lean4-assets-staging',
+    };
+    expect(
+      resolveModelScopeTargetRepo({
+        releaseRoute: stagingRoute,
+        configuredRepo: 'hqzmsu/lean4-assets/',
+      }),
+    ).toBe('HQZMSu/lean4-assets-staging');
+    expect(
+      resolveModelScopeTargetRepo({
+        releaseRoute: stagingRoute,
+        cliRepo: 'custom-org/staging-assets/',
+      }),
+    ).toBe('custom-org/staging-assets');
+    expect(() =>
+      resolveModelScopeTargetRepo({
+        releaseRoute: stagingRoute,
+        cliRepo: 'HQZMSu/lean4-assets',
+      }),
+    ).toThrow(/staging 发布禁止通过 --repo 写入生产仓库/);
+    expect(() =>
+      resolveModelScopeTargetRepo({
+        releaseRoute: stagingRoute,
+        cliRepo: '  hqzmsu/lean4-assets/// ',
+      }),
+    ).toThrow(/staging 发布禁止通过 --repo 写入生产仓库/);
+    expect(() =>
+      resolveModelScopeTargetRepo({
+        releaseRoute: stagingRoute,
+        stagingRepoEnv: 'HQZMSU/lean4-assets/',
+      }),
+    ).toThrow(/staging 发布禁止通过 MODELSCOPE_STAGING_REPO 写入生产仓库/);
   });
 
   it('withRetry 复用 defaultShouldRetry，不对 400/401/403 盲重试，对临时错误退避重试', () => {
