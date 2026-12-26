@@ -238,6 +238,7 @@ export const packageWasm64Runtime = (options: PackageWasm64Options): Wasm64Runti
     immutableReleasePrefix({
       leanVersion,
       cacheKey,
+      ref: options.ref,
     })
   ).replace(/^\/+|\/+$/g, '');
   assets = assets.map((asset) => ({ ...asset, key: `${finalKeyPrefix}/${asset.name}` }));

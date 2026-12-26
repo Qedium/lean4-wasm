@@ -35,9 +35,16 @@ describe('readImports', () => {
     expect(readImports(text)).toEqual(['Mathlib.Real']);
   });
 
-  it('单行块注释不影响后续 import', () => {
-    const text = ['/- note -/ import Mathlib.A', 'import Mathlib.B'].join('\n');
-    expect(readImports(text)).toEqual(['Mathlib.B']);
+  it('单行与内联块注释、嵌套块注释和紧凑行注释都能正确解析 import', () => {
+    const text = [
+      '/- note -/ import Mathlib.A',
+      '/- outer /- inner -/ still comment -/',
+      'import Mathlib.B--tight comment',
+      '-- /- line comment containing block opener',
+      'import /- inline -/ Mathlib.C /- trailing -/',
+      '/- -- -/ import Mathlib.D',
+    ].join('\n');
+    expect(readImports(text)).toEqual(['Mathlib.A', 'Mathlib.B', 'Mathlib.C', 'Mathlib.D']);
   });
 });
 

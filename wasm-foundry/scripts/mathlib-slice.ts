@@ -62,24 +62,38 @@ export const indexSources = (root: string): Map<string, string> => {
  */
 export const readImports = (text: string): string[] => {
   const imports: string[] = [];
-  let inBlock = false;
+  let blockDepth = 0;
   let offset = 0;
   while (offset < text.length) {
     const lineEnd = text.indexOf('\n', offset);
     const line = text.slice(offset, lineEnd === -1 ? text.length : lineEnd);
     offset = lineEnd === -1 ? text.length : lineEnd + 1;
-    const trimmed = line.trim();
-    if (inBlock) {
-      if (trimmed.includes('-/')) inBlock = false;
-      continue;
+
+    let stripped = '';
+    for (let index = 0; index < line.length; index += 1) {
+      const ch = line[index];
+      const next = line[index + 1];
+      if (blockDepth === 0) {
+        if (ch === '-' && next === '-') break;
+        if (ch === '/' && next === '-') {
+          blockDepth = 1;
+          stripped += ' ';
+          index += 1;
+          continue;
+        }
+        stripped += ch;
+      } else if (ch === '/' && next === '-') {
+        blockDepth += 1;
+        index += 1;
+      } else if (ch === '-' && next === '/') {
+        blockDepth -= 1;
+        index += 1;
+      }
     }
-    if (trimmed === '' || trimmed.startsWith('--')) continue;
-    if (/^(module|prelude)(\s|$)/.test(trimmed)) continue;
-    if (trimmed.startsWith('/-')) {
-      if (!trimmed.includes('-/')) inBlock = true;
-      continue;
-    }
-    const code = trimmed.replace(/\s--.*$/, '').trim();
+
+    const code = stripped.trim();
+    if (code === '') continue;
+    if (/^(module|prelude)(\s|$)/.test(code)) continue;
     const match = /^(?:(?:public|meta|private|nonrec)\s+)*import\s+(?:all\s+)?([\w.«»']+)$/.exec(
       code,
     );

@@ -212,4 +212,49 @@ describe('package-runtime-assets', () => {
     expect(error.status).not.toBe(0);
     expect(String(error.stderr ?? error.message ?? '')).toContain('refs/heads/main');
   });
+
+  it('normalizes trailing slash and rejects traversal or empty segments in explicit prefixes', () => {
+    execFileSync(
+      process.execPath,
+      [
+        script,
+        `--artifact=${artifact}`,
+        '--lean-version=9.9.9',
+        '--revision=abc123',
+        `--manifest-out=${join(artifact, 'runtime-manifest.json')}`,
+        '--key-prefix=wasm-lean4/9.9.9-custom/',
+        '--mirror-prefix=wasm-lean4/9.9.9-mirror/',
+      ],
+      { cwd: process.cwd(), stdio: 'pipe' },
+    );
+    const okManifest = JSON.parse(readFileSync(join(artifact, 'runtime-manifest.json'), 'utf8'));
+    expect(okManifest.assets[0].key).toMatch(/^wasm-lean4\/9\.9\.9-custom\//);
+    expect(okManifest.mirror.prefix).toBe('wasm-lean4/9.9.9-mirror');
+
+    for (const [flag, bad] of [
+      ['--key-prefix', 'wasm-lean4/../../escape'],
+      ['--key-prefix', '/leading/slash'],
+      ['--key-prefix', 'wasm-lean4//double'],
+      ['--mirror-prefix', 'wasm-lean4/./dot'],
+    ]) {
+      let error;
+      try {
+        execFileSync(
+          process.execPath,
+          [
+            script,
+            `--artifact=${artifact}`,
+            '--lean-version=9.9.9',
+            '--revision=abc123',
+            `--manifest-out=${join(artifact, 'runtime-manifest.json')}`,
+            `${flag}=${bad}`,
+          ],
+          { cwd: process.cwd(), stdio: 'pipe' },
+        );
+      } catch (caught) {
+        error = caught;
+      }
+      expect(error).toBeTruthy();
+    }
+  });
 });
