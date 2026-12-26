@@ -3,6 +3,13 @@
  * 将已构建的 mathlib-full / mathlib-core-tactics GitHub Actions Artifact 幂等发布到 Cloudflare R2，
  * 并输出可直接合并进 lean-init-ide `config/lean4-wasm64-runtime.json` 的 `extensions[]` 片段（含 `depIndexAsset`）。
  */
+import {
+  CliError,
+  expectPositionals,
+  optionalString,
+  parseArgs as parseCliFlags,
+  type FlagSpec,
+} from '../lib/cli.ts';
 import { execFileSync } from 'node:child_process';
 import {
   copyFileSync,
@@ -715,54 +722,55 @@ export const resolvePublishR2Bucket = (options: {
   });
 };
 
-export const parseArgs = (argv: readonly string[]) => {
-  let artifactDir = '';
-  let bucket = process.env.R2_BUCKET || 'lean4-ide-releases';
-  let explicitBucket = false;
-  let endpoint = process.env.R2_ENDPOINT || '';
-  let mode: 'eager' | 'on-demand' | undefined;
-  let target: PublishTarget = 'r2';
-  let modelScopeRepo = process.env.MODELSCOPE_REPO || '';
-  let modelScopePrefix = '';
-  let modelScopeWorkDir = path.resolve('work/ms-repo');
-  let outJson = '';
-  let dryRun = false;
+const PUBLISH_MATHLIB_CLI_SPEC: Record<string, FlagSpec> = {
+  'artifact-dir': { kind: 'string', valueName: 'dir' },
+  bucket: { kind: 'string', valueName: 'name' },
+  endpoint: { kind: 'string', valueName: 'url' },
+  mode: { kind: 'string', valueName: 'eager|on-demand' },
+  target: { kind: 'string', valueName: 'both|r2|modelscope' },
+  'modelscope-repo': { kind: 'string', valueName: 'owner/repo' },
+  'modelscope-prefix': { kind: 'string', valueName: 'prefix' },
+  'modelscope-workdir': { kind: 'string', valueName: 'dir' },
+  'out-json': { kind: 'string', valueName: 'path' },
+  'dry-run': { kind: 'boolean' },
+};
 
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    const next = argv[i + 1];
-    if (arg === '--artifact-dir' && next) {
-      artifactDir = next;
-      i += 1;
-    } else if (arg === '--bucket' && next) {
-      bucket = next;
-      explicitBucket = true;
-      i += 1;
-    } else if (arg === '--endpoint' && next) {
-      endpoint = next;
-      i += 1;
-    } else if (arg === '--mode' && (next === 'eager' || next === 'on-demand')) {
-      mode = next;
-      i += 1;
-    } else if (arg === '--target' && (next === 'both' || next === 'r2' || next === 'modelscope')) {
-      target = next;
-      i += 1;
-    } else if (arg === '--modelscope-repo' && next) {
-      modelScopeRepo = next;
-      i += 1;
-    } else if (arg === '--modelscope-prefix' && next) {
-      modelScopePrefix = next;
-      i += 1;
-    } else if (arg === '--modelscope-workdir' && next) {
-      modelScopeWorkDir = path.resolve(next);
-      i += 1;
-    } else if (arg === '--out-json' && next) {
-      outJson = next;
-      i += 1;
-    } else if (arg === '--dry-run') {
-      dryRun = true;
+export const parseArgs = (argv: readonly string[]) => {
+  const parsed = parseCliFlags(argv, PUBLISH_MATHLIB_CLI_SPEC);
+  expectPositionals(parsed, 0, 'publish-mathlib-r2.ts --artifact-dir <dir> [options]');
+
+  const artifactDir = optionalString(parsed, 'artifact-dir') ?? '';
+  const explicitBucketArg = optionalString(parsed, 'bucket');
+  const explicitBucket = explicitBucketArg !== undefined;
+  const bucket = explicitBucketArg ?? (process.env.R2_BUCKET || 'lean4-ide-releases');
+  const endpoint = optionalString(parsed, 'endpoint') ?? (process.env.R2_ENDPOINT || '');
+
+  const modeRaw = optionalString(parsed, 'mode');
+  let mode: 'eager' | 'on-demand' | undefined;
+  if (modeRaw !== undefined) {
+    if (modeRaw !== 'eager' && modeRaw !== 'on-demand') {
+      throw new CliError(`参数 --mode 仅支持 eager 或 on-demand，收到 ${modeRaw}`);
     }
+    mode = modeRaw;
   }
+
+  const targetRaw = optionalString(parsed, 'target');
+  let target: PublishTarget = 'r2';
+  if (targetRaw !== undefined) {
+    if (targetRaw !== 'both' && targetRaw !== 'r2' && targetRaw !== 'modelscope') {
+      throw new CliError(`参数 --target 仅支持 both、r2 或 modelscope，收到 ${targetRaw}`);
+    }
+    target = targetRaw;
+  }
+
+  const modelScopeRepo =
+    optionalString(parsed, 'modelscope-repo') ?? (process.env.MODELSCOPE_REPO || '');
+  const modelScopePrefix = optionalString(parsed, 'modelscope-prefix') ?? '';
+  const modelScopeWorkDirArg = optionalString(parsed, 'modelscope-workdir');
+  const modelScopeWorkDir = path.resolve(modelScopeWorkDirArg ?? 'work/ms-repo');
+  const outJson = optionalString(parsed, 'out-json') ?? '';
+  const dryRun = parsed.flags['dry-run'] === true;
+
   return {
     artifactDir,
     bucket,
