@@ -5,7 +5,7 @@
 //   node scripts/pack-lean-lib.ts --lib <libDir> --manifest <manifest.json> --out <outDir> [--prefix lean-mathlib] [--chunk-bytes 50331648]
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { isAbsolute, relative, resolve } from 'node:path';
 import { constants as zlibConstants, zstdCompressSync } from 'node:zlib';
 import {
   CliError,
@@ -22,6 +22,7 @@ import { normalizeReleasePath } from './lib/release-paths.ts';
 
 export const DEFAULT_CHUNK_BYTES = 48 * 1024 * 1024;
 export const DEFAULT_ZSTD_LEVEL = 6;
+const VALID_PREFIX_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
 
 export interface PackChunk {
   readonly path: string;
@@ -64,6 +65,9 @@ export const packLibrary = (options: {
 }): PackLibraryResult => {
   const libDir = requireDir(options.libDir, 'lib');
   const prefix = options.prefix ?? 'lean-init';
+  if (!VALID_PREFIX_RE.test(prefix)) {
+    throw new CliError(`prefix 必须匹配 ${VALID_PREFIX_RE.source}，收到 ${JSON.stringify(prefix)}`);
+  }
   const chunkBytes = options.chunkBytes ?? DEFAULT_CHUNK_BYTES;
   const level = options.level ?? DEFAULT_ZSTD_LEVEL;
   if (!Number.isSafeInteger(chunkBytes) || chunkBytes <= 0) {
@@ -75,6 +79,20 @@ export const packLibrary = (options: {
   if (options.files.length === 0) throw new CliError('打包清单不能为空');
 
   mkdirSync(options.outDir, { recursive: true });
+  const resolvedOutDir = resolve(options.outDir);
+  const resolveOutPath = (fileName: string): string => {
+    const targetPath = resolve(resolvedOutDir, fileName);
+    const relFromOut = relative(resolvedOutDir, targetPath);
+    if (
+      relFromOut === '..' ||
+      relFromOut.startsWith('../') ||
+      relFromOut.startsWith('..\\') ||
+      isAbsolute(relFromOut)
+    ) {
+      throw new CliError(`输出路径越界，必须位于 outDir 内: ${JSON.stringify(fileName)}`);
+    }
+    return targetPath;
+  };
 
   const entries: PackFileEntry[] = [];
   const chunks: PackChunk[] = [];
@@ -95,7 +113,7 @@ export const packLibrary = (options: {
     const compressed = zstdCompressSync(slice, {
       params: { [zlibConstants.ZSTD_c_compressionLevel]: level },
     });
-    writeFileSync(join(options.outDir, zstName), compressed);
+    writeFileSync(resolveOutPath(zstName), compressed);
     compressedBytes += compressed.byteLength;
     chunks.push({
       path: `${logicalName}.zst`,
@@ -150,9 +168,9 @@ export const packLibrary = (options: {
 
   const indexName = `${prefix}.index.json`;
   const indexBytes = Buffer.from(`${JSON.stringify({ chunks, files: entries })}\n`, 'utf8');
-  writeFileSync(join(options.outDir, indexName), indexBytes);
+  writeFileSync(resolveOutPath(indexName), indexBytes);
   writeFileSync(
-    join(options.outDir, `${prefix}-receipt.json`),
+    resolveOutPath(`${prefix}-receipt.json`),
     `${JSON.stringify(
       {
         prefix,
