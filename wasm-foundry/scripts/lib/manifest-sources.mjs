@@ -18,7 +18,7 @@ export const withCacheKey = (rawUrl, cacheKey) => {
   return url.href;
 };
 
-const composeUrl = (baseUrl, assetPath) => {
+export const composeUrl = (baseUrl, assetPath) => {
   if (isAbsoluteUrl(baseUrl)) {
     const normalized = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
     return new URL(assetPath, normalized).href;

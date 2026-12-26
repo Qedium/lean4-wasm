@@ -294,6 +294,12 @@ const probeRemote = async (asset, attempts = 1) => {
   throw lastError;
 };
 
+export const isUploadedS3ObjectVerified = (asset, after, localMd5) => {
+  if (!after || after.notFound || after.error || after.total !== asset.bytes) return false;
+  if (after.sha256) return after.sha256 === asset.sha256;
+  return Boolean(localMd5) && after.etag === localMd5;
+};
+
 export const handleRemoteProbeError = (asset, remote, { s3: isS3, logger = console } = {}) => {
   if (!remote?.error) return false;
   // S3 探测失败通常意味着凭据 / bucket / endpoint 配置错误，直接中止；
@@ -454,6 +460,10 @@ const runCli = async () => {
       } catch (error) {
         if (!isPreconditionFailed(error)) throw error;
         const raced = headS3(asset);
+        if (handleRemoteProbeError(asset, raced, { s3: true })) {
+          failures += 1;
+          continue;
+        }
         const racedState = raced
           ? {
               exists: !raced.notFound,
@@ -481,12 +491,7 @@ const runCli = async () => {
       uploaded += 1;
 
       const after = headS3(asset);
-      if (
-        after.notFound ||
-        after.error ||
-        after.total !== asset.bytes ||
-        (after.sha256 !== asset.sha256 && after.etag !== localMd5)
-      ) {
+      if (!isUploadedS3ObjectVerified(asset, after, localMd5)) {
         failures += 1;
         console.error(`fail   ${asset.key} 上传完成，但 S3 校验未通过：${JSON.stringify(after)}`);
       } else {

@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import {
   handleRemoteProbeError,
+  isUploadedS3ObjectVerified,
   parseCurlProbeHeaders,
   parseOption,
   parseProbeTotal,
@@ -364,5 +365,39 @@ describe('upload-modelscope', () => {
         expectedTail: tail,
       }),
     ).rejects.toMatchObject({ code: 'cors', host: 'cdn-lfs.modelscope.cn' });
+  });
+});
+
+describe('isUploadedS3ObjectVerified', () => {
+  const asset = { key: 'v1/lean.wasm', bytes: 128, sha256: 'a'.repeat(64) };
+
+  it('rejects present-but-mismatched sha256 even when ETag matches localMd5', () => {
+    expect(
+      isUploadedS3ObjectVerified(
+        asset,
+        { notFound: false, total: 128, sha256: 'b'.repeat(64), etag: 'deadbeef' },
+        'deadbeef',
+      ),
+    ).toBe(false);
+  });
+
+  it('fails closed when both sha256 and etag are empty or localMd5 is empty', () => {
+    expect(
+      isUploadedS3ObjectVerified(asset, { notFound: false, total: 128, sha256: '', etag: '' }, ''),
+    ).toBe(false);
+    expect(
+      isUploadedS3ObjectVerified(
+        asset,
+        { notFound: false, total: 128, sha256: '', etag: 'deadbeef' },
+        'deadbeef',
+      ),
+    ).toBe(true);
+    expect(
+      isUploadedS3ObjectVerified(
+        asset,
+        { notFound: false, total: 128, sha256: 'a'.repeat(64), etag: '' },
+        '',
+      ),
+    ).toBe(true);
   });
 });
