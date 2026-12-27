@@ -8,9 +8,16 @@ on:
     branches: [main]
     paths:
       - '.github/**'
-      - 'wasm-foundry/scripts/ci/**'
+      - 'wasm-foundry/package.json'
+      - 'wasm-foundry/.prettierrc'
+      - 'wasm-foundry/.prettierignore'
+      - 'wasm-foundry/tsconfig.json'
       - 'wasm-foundry/eslint.config.mjs'
       - 'wasm-foundry/vitest.config.ts'
+      - 'wasm-foundry/scripts/ci/**'
+      - 'wasm-foundry/scripts/verify-*.mjs'
+      - 'wasm-foundry/scripts/verify-*.ts'
+      - 'wasm-foundry/scripts/pin-lean.ts'
   pull_request:
     types: [ready_for_review, unlabeled]
   schedule:
