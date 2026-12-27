@@ -81,12 +81,24 @@ describe('computeVerificationPlan', () => {
       'wasm-foundry/scripts/ci/sync-issue-checklist.ts',
       'wasm-foundry/scripts/verify-narrative.mjs',
       'wasm-foundry/scripts/ci/sync-issue-checklist.test.ts',
+      'wasm-foundry/scripts/ci/ci-router.ts',
+      'wasm-foundry/scripts/sync-runtime-manifest.ts',
+      'wasm-foundry/scripts/upload-assets.mjs',
+      'wasm-foundry/scripts/ci/wasm32-build-std.sh',
+      'wasm-foundry/scripts/ci/wasm64-publish-r2.sh',
     ]);
     expect(ciGov.layer).toBe('tooling');
     expect(ciGov.unitTests).toBe(true);
     expect(ciGov.wasm64Build).toBe(false);
     expect(ciGov.nativeDiff).toBe(false);
     expect(ciGov.abiDiff).toBe(false);
+
+    expect(computeVerificationPlan(['wasm-foundry/scripts/patch-wasm64.sh']).wasm64Build).toBe(
+      true,
+    );
+    expect(
+      computeVerificationPlan(['wasm-foundry/scripts/ci/wasm64-init-lsp.sh']).wasm64Build,
+    ).toBe(true);
   });
 
   it('跨端语料改动只重跑 Chrome suite，不重建原生 Stage 1', () => {

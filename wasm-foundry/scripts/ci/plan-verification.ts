@@ -107,17 +107,72 @@ const LEAN_CORE_PREFIXES = [
   'stage0/',
 ] as const;
 
-/** 这些脚本仅负责离线治理、文档/叙事校验、CI 防篡改或单测，绝不影响 wasm64 产物或运行时行为。 */
-const NON_BUILD_TOOLING_EXACT = new Set([
-  'wasm-foundry/scripts/verify-docs.mjs',
-  'wasm-foundry/scripts/verify-narrative.mjs',
-  'wasm-foundry/scripts/verify-manifest.mjs',
-  'wasm-foundry/scripts/ci/sync-issue-checklist.ts',
-  'wasm-foundry/scripts/ci/plan-verification.ts',
-  'wasm-foundry/scripts/ci/plan-step.sh',
-  'wasm-foundry/scripts/ci/audit-upstream.sh',
-  'wasm-foundry/scripts/ci/audit-upstream-diff.ts',
+/** 明确会影响 wasm64 构建、链接、打包、补丁或浏览器跨端验证的工具脚本白名单。 */
+const WASM64_BUILD_TOOLING_PREFIXES = [
+  'wasm-foundry/config/',
+  'script/',
+  'wasm-foundry/scripts/assets/',
+  'wasm-foundry/scripts/depth-probe/',
+  'wasm-foundry/scripts/ci/fixtures/',
+] as const;
+
+const WASM64_BUILD_TOOLING_EXACT = new Set([
+  'wasm-foundry/scripts/adapt-glue.ts',
+  'wasm-foundry/scripts/build-wasm64-gmp.sh',
+  'wasm-foundry/scripts/link-wasm64-lsp.sh',
+  'wasm-foundry/scripts/link-wasm64-release.sh',
+  'wasm-foundry/scripts/mathlib-on-demand.ts',
+  'wasm-foundry/scripts/mathlib-slice.ts',
+  'wasm-foundry/scripts/pack-lean-lib.ts',
+  'wasm-foundry/scripts/package-wasm64-extensions.ts',
+  'wasm-foundry/scripts/package-wasm64-runtime.ts',
+  'wasm-foundry/scripts/patch-wasm64.sh',
+  'wasm-foundry/scripts/wasm64-browser-harness.ts',
+  'wasm-foundry/scripts/wasm64-browser-verify.ts',
+  'wasm-foundry/scripts/wasm64-lsp-browser-worker.ts',
+  'wasm-foundry/scripts/wasm64-lsp-diagnostics.ts',
+  'wasm-foundry/scripts/wasm64-lsp-handshake.ts',
+  'wasm-foundry/scripts/wasm64-lsp-worker.ts',
+  'wasm-foundry/scripts/ci/boot-dir.ts',
+  'wasm-foundry/scripts/ci/collect-lake-libs.ts',
+  'wasm-foundry/scripts/ci/cross-platform-diff.ts',
+  'wasm-foundry/scripts/ci/ensure-boot.sh',
+  'wasm-foundry/scripts/ci/gen-olean-manifest.ts',
+  'wasm-foundry/scripts/ci/list-lib-modules.ts',
+  'wasm-foundry/scripts/ci/llvm-build.sh',
+  'wasm-foundry/scripts/ci/mathlib-core-tactics.ts',
+  'wasm-foundry/scripts/ci/measure-mathlib-tactics.ts',
+  'wasm-foundry/scripts/ci/patch-symtab.ts',
+  'wasm-foundry/scripts/ci/run-mathlib-core-tactics-gate.sh',
+  'wasm-foundry/scripts/ci/run-mathlib-core-tactics.sh',
+  'wasm-foundry/scripts/ci/run-mathlib-full-pack.sh',
+  'wasm-foundry/scripts/ci/setup-browser-driver.sh',
+  'wasm-foundry/scripts/ci/unpack-packed-lib.ts',
+  'wasm-foundry/scripts/ci/verify-wasm64-patches.sh',
+  'wasm-foundry/scripts/lib/cache-key.ts',
+  'wasm-foundry/scripts/lib/cli.ts',
+  'wasm-foundry/scripts/lib/entry.ts',
+  'wasm-foundry/scripts/lib/frames.ts',
+  'wasm-foundry/scripts/lib/fs-guards.ts',
+  'wasm-foundry/scripts/lib/lean-assets.ts',
+  'wasm-foundry/scripts/lib/lean-module-constants.ts',
+  'wasm-foundry/scripts/lib/wasm64-linker-profile.sh',
+  'wasm-foundry/scripts/lib/wasm64-lsp-protocol.ts',
 ]);
+
+const isWasm64BuildTooling = (path: string): boolean => {
+  if (isUnitTestPath(path)) return false;
+  if (WASM64_BUILD_TOOLING_EXACT.has(path)) return true;
+  if (WASM64_BUILD_TOOLING_PREFIXES.some((prefix) => path.startsWith(prefix))) return true;
+  if (path.startsWith('wasm-foundry/scripts/lib/cross-diff-')) return true;
+  if (
+    path.startsWith('wasm-foundry/scripts/ci/wasm64-') &&
+    !path.startsWith('wasm-foundry/scripts/ci/wasm64-publish-')
+  ) {
+    return true;
+  }
+  return false;
+};
 
 const isUnitTestPath = (path: string): boolean => /\.test\.[cm]?[jt]sx?$/i.test(path);
 
@@ -237,16 +292,9 @@ export const computeVerificationPlan = (
     reasons.push('跨端差分语料 / 探针有改动：重跑 Chrome 侧 init + extended suite');
   }
 
-  // 纯 workflow、包元数据、单测与离线治理/文档校验脚本不改变 wasm 产物，没必要重跑 20+ 分钟构建；
-  // 探针、打包、patch 与 config 清单则会影响产物，必须重编。
-  const toolingAffectsBuild = toolingPaths.some(
-    (path) =>
-      !isUnitTestPath(path) &&
-      !NON_BUILD_TOOLING_EXACT.has(path) &&
-      (path.startsWith('wasm-foundry/scripts/') ||
-        path.startsWith('wasm-foundry/config/') ||
-        path.startsWith('script/')),
-  );
+  // 采用白名单：只有真正影响 wasm64 构建、链接、补丁、打包或跨端探针的脚本才触发重编；
+  // 其余离线治理、发布上传、wasm32 专用脚本、包元数据与单测均跳过 20+ 分钟构建。
+  const toolingAffectsBuild = toolingPaths.some(isWasm64BuildTooling);
   if (layer === 'tooling' && !toolingAffectsBuild) {
     reasons.push('只改 workflow / 包元数据 / 单测或离线治理脚本：不重编 wasm 产物');
   }
