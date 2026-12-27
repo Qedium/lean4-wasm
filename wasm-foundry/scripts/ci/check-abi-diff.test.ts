@@ -169,4 +169,31 @@ describe('check-abi-diff (Layer 4)', () => {
       'src/Lean/Meta/Tactic/Simp/Main.lean',
     ]);
   });
+
+  it('拒绝越界或非法的 --files 与 --base-ref 参数', () => {
+    const root = mkdtempSync(join(tmpdir(), 'abi-diff-invalid-'));
+    const bootLean = join(root, 'lean');
+    const bootLib = join(root, 'lib');
+    const repo = join(root, 'repo');
+    writeFileSync(bootLean, '');
+    mkdirSync(bootLib);
+    mkdirSync(repo);
+
+    const baseArgs = ['--boot-lean', bootLean, '--boot-lib', bootLib, '--repo', repo];
+    for (const badFile of [
+      '../outside.lean',
+      'src/../secret.lean',
+      'src/./Foo.lean',
+      'src//Foo.lean',
+      'src/Foo.c',
+      'src/Foo.lean/',
+      'src/Foo\0.lean',
+    ]) {
+      expect(() => parseAbiDiffOptions([...baseArgs, '--files', badFile])).toThrow();
+    }
+
+    for (const badRef of ['--exec=id', 'v4.36.0..HEAD', 'bad ref', 'bad\0ref']) {
+      expect(() => parseAbiDiffOptions([...baseArgs, `--base-ref=${badRef}`])).toThrow(/git ref/);
+    }
+  });
 });

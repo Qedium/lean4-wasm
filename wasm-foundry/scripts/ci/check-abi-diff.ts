@@ -17,7 +17,7 @@ import {
   statSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import {
   CliError,
   optionalString,
@@ -317,6 +317,48 @@ const ABI_SPEC: Record<string, FlagSpec> = {
   timeout: { kind: 'number', valueName: 'ms' },
 };
 
+const validateGitRef = (ref: string, label: string): string => {
+  if (
+    ref.length === 0 ||
+    ref.startsWith('-') ||
+    ref.includes('..') ||
+    /\s/.test(ref) ||
+    ref.includes('\0')
+  ) {
+    throw new CliError(`${label} 不是合法的 git ref: ${JSON.stringify(ref)}`);
+  }
+  return ref;
+};
+
+const validateSrcLeanPath = (rawPath: string): string => {
+  if (rawPath.includes('\0')) {
+    throw new CliError(`--files 含非法空字节路径: ${JSON.stringify(rawPath)}`);
+  }
+  const normalized = rawPath.trim().replace(/\\/g, '/');
+  if (normalized.length === 0 || normalized.endsWith('/') || !/^src\/.+\.lean$/.test(normalized)) {
+    throw new CliError(`--files 条目必须位于 src/ 下且以 .lean 结尾: ${JSON.stringify(rawPath)}`);
+  }
+  const segments = normalized.split('/');
+  if (segments.some((seg) => seg === '' || seg === '.' || seg === '..')) {
+    throw new CliError(`--files 含非法路径段: ${JSON.stringify(rawPath)}`);
+  }
+  const virtualSrc = resolve('/virtual-root', 'src');
+  const virtualTarget = resolve('/virtual-root', normalized);
+  if (!virtualTarget.startsWith(`${virtualSrc}${sep}`)) {
+    throw new CliError(`--files 路径越界: ${JSON.stringify(rawPath)}`);
+  }
+  return normalized;
+};
+
+const resolveContainedUnderSrc = (root: string, underSrc: string): string => {
+  const srcRoot = resolve(root, 'src');
+  const target = resolve(srcRoot, underSrc);
+  if (!target.startsWith(`${srcRoot}${sep}`)) {
+    throw new CliError(`路径越界（超出 src/ 根目录）: ${underSrc}`);
+  }
+  return target;
+};
+
 export const parseAbiDiffOptions = (argv: readonly string[]): AbiDiffOptions => {
   const parsed = parseArgs(argv, ABI_SPEC);
   const timeoutMs = parsed.flags.timeout === undefined ? 180_000 : requireNumber(parsed, 'timeout');
@@ -328,14 +370,19 @@ export const parseAbiDiffOptions = (argv: readonly string[]): AbiDiffOptions => 
   const files = filesRaw
     ? filesRaw
         .split(',')
-        .map((item) => item.trim().replace(/\\/g, '/'))
+        .map((item) => item.trim())
         .filter(Boolean)
+        .map(validateSrcLeanPath)
     : undefined;
+  const baseRef = validateGitRef(
+    optionalString(parsed, 'base-ref') ?? leanTag(resolveLeanPin()),
+    '--base-ref',
+  );
   return {
     bootLean: requireFile(requireString(parsed, 'boot-lean'), 'boot-lean'),
     bootLib: requireDir(requireString(parsed, 'boot-lib'), 'boot-lib'),
     repo: requireDir(requireString(parsed, 'repo'), 'repo'),
-    baseRef: optionalString(parsed, 'base-ref') ?? leanTag(resolveLeanPin()),
+    baseRef,
     ...(cgenDir === undefined ? {} : { cgenDir: requireDir(cgenDir, 'cgen-dir') }),
     ...(files === undefined ? {} : { files }),
     strictInternal: Boolean(parsed.flags['strict-internal']),
@@ -344,9 +391,25 @@ export const parseAbiDiffOptions = (argv: readonly string[]): AbiDiffOptions => 
 };
 
 const discoverChangedLeanFiles = (repo: string, baseRef: string): string[] => {
-  const res = spawnSync('git', ['-C', repo, 'diff', '--name-only', baseRef, 'HEAD', '--', 'src/'], {
-    encoding: 'utf8',
-  });
+  const safeBaseRef = validateGitRef(baseRef, '--base-ref');
+  const res = spawnSync(
+    'git',
+    [
+      '-C',
+      repo,
+      '-c',
+      'core.quotepath=false',
+      'diff',
+      '--name-only',
+      safeBaseRef,
+      'HEAD',
+      '--',
+      'src/',
+    ],
+    {
+      encoding: 'utf8',
+    },
+  );
   if (res.error) throw res.error;
   if (res.status !== 0) {
     throw new Error(`git diff ${baseRef} HEAD 失败 (${res.status}): ${res.stderr}`);
@@ -444,11 +507,12 @@ export const runAbiDiffCheck = (options: AbiDiffOptions): AbiDiffReport[] => {
     const reports: AbiDiffReport[] = [];
     const allBreaking: Array<{ moduleName: string; change: AbiChange }> = [];
 
-    for (const repoRel of changed) {
+    for (const rawRepoRel of changed) {
+      const repoRel = validateSrcLeanPath(rawRepoRel);
       const underSrc = repoRel.replace(/^src\//, '');
       const cRel = underSrc.replace(/\.lean$/, '.c');
-      const baseSrcFile = join(baseWorktree, 'src', underSrc);
-      const currSrcFile = join(options.repo, 'src', underSrc);
+      const baseSrcFile = resolveContainedUnderSrc(baseWorktree, underSrc);
+      const currSrcFile = resolveContainedUnderSrc(options.repo, underSrc);
       if (!existsSync(baseSrcFile) || !statSync(baseSrcFile).isFile()) {
         console.log(`[abi] 新增模块（基准不存在），跳过对比: ${repoRel}`);
         continue;
