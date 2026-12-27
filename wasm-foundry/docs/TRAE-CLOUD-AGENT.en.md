@@ -6,7 +6,7 @@ Trae Cloud automatically loads root [AGENTS.md](../../AGENTS.md) at session star
 
 ## 1. Continuous Multi-Issue Queue (GOV-01 §7)
 
-1. **Sync fresh `origin/main` before every issue**: run `git fetch origin main` and branch cleanly from `origin/main` (`agent/<topic>` or `fix/<topic>`). Never stack a second issue onto a previous PR branch.
+1. **Sync fresh `origin/main` before every issue**: run `git fetch origin main` and branch cleanly from `origin/main` (using an org auto-merge allowlisted prefix such as `fix/<topic>`, `feat/<topic>`, `docs/<topic>`, `chore/<topic>`, `refactor/<topic>`, `perf/<topic>`, or `test/<topic>`; **never use `agent/`**, which `auto-merge` skips). Never stack a second issue onto a previous PR branch.
 2. **Inspect and auto-skip ineligible issues**: check targets with `gh issue list` / `gh issue view` and automatically skip any issue that:
    - carries `status:deferred`;
    - already has an open PR;

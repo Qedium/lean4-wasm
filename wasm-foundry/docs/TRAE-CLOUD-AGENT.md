@@ -6,7 +6,7 @@ Trae 云端容器开局会自动加载根目录 [AGENTS.md](../../AGENTS.md)，�
 
 ## 1. 连续领单队列（GOV-01 §7）
 
-1. **每单开工前先同步基线**：执行 `git fetch origin main`，从最新 `origin/main` 切出独立分支（`agent/<topic>` 或 `fix/<topic>`），严禁在旧分支上叠加第二单。
+1. **每单开工前先同步基线**：执行 `git fetch origin main`，从最新 `origin/main` 切出独立分支（使用组织自动合并白名单前缀：`fix/<topic>`、`feat/<topic>`、`docs/<topic>`、`chore/<topic>`、`refactor/<topic>`、`perf/<topic>`、`test/<topic>`，**严禁使用 `agent/` 前缀**，否则 `auto-merge` 会跳过），严禁在旧分支上叠加第二单。
 2. **先查队列再认领**：用 `gh issue list` / `gh issue view` 检查目标 Issue；遇到以下情况**必须自动跳过**：
    - 带 `status:deferred` 标签；
    - 已有开放中的关联 PR；
