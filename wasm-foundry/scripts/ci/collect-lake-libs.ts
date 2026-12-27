@@ -3,8 +3,8 @@
 //
 // 用法：
 //   node scripts/ci/collect-lake-libs.ts --base work/olean32 --lake work/mathlib/mathlib4 --out work/mathlib-official-lib
-import { cpSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { cpSync, existsSync, mkdirSync, readdirSync, realpathSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
 import { parseArgs, requireString, runCli, type FlagSpec } from '../lib/cli.ts';
 import { isMainModule } from '../lib/entry.ts';
 import { requireDir } from '../lib/fs-guards.ts';
@@ -37,9 +37,10 @@ export const collectLakeLibs = (
 ): CollectLakeResult => {
   const resolvedBase = requireDir(baseDir, 'base');
   const resolvedLake = requireDir(lakeDir, 'lake');
-  mkdirSync(outDir, { recursive: true });
-  if (resolvedBase !== outDir) {
-    cpSync(resolvedBase, outDir, { recursive: true, force: true });
+  const resolvedOut = resolve(outDir);
+  mkdirSync(resolvedOut, { recursive: true });
+  if (realpathSync(resolvedBase) !== realpathSync(resolvedOut)) {
+    cpSync(resolvedBase, resolvedOut, { recursive: true, force: true });
   }
   const libDirs = findLakeLibDirs(resolvedLake);
   let copiedFiles = 0;
@@ -47,7 +48,7 @@ export const collectLakeLibs = (
     const files = walkLibrary(libDir);
     for (const file of files) {
       const rel = relative(libDir, file);
-      const dest = join(outDir, rel);
+      const dest = join(resolvedOut, rel);
       mkdirSync(dirname(dest), { recursive: true });
       cpSync(file, dest, { force: true });
       copiedFiles += 1;
