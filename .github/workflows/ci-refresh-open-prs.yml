@@ -13,6 +13,8 @@ on:
       - 'wasm-foundry/vitest.config.ts'
   pull_request:
     types: [ready_for_review, unlabeled]
+  schedule:
+    - cron: '0 */6 * * *'
   workflow_dispatch:
 
 permissions:
