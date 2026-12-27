@@ -7,9 +7,6 @@ on:
 
 permissions:
   contents: read
-  issues: write
-  pull-requests: write
-  actions: read
 
 concurrency:
   group: pr-diff-comment-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
