@@ -68,6 +68,37 @@ const leanVersion =
   manifest.leanVersion ??
   manifest.runtime?.match(/\b(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b/)?.[1] ??
   'unknown';
+export const hasRemoteBranchHead = (remoteHeads, branch) => {
+  if (typeof remoteHeads !== 'string' || !remoteHeads.trim() || !branch) return false;
+  const targetRef = `refs/heads/${branch}`;
+  for (const rawLine of remoteHeads.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const parts = line.split(/\s+/);
+    if (parts[1] === targetRef) return true;
+  }
+  return false;
+};
+
+export const buildModelScopeCloneArgs = ({
+  credentialHelper,
+  repoUrl,
+  work,
+  repoBranch,
+  hasTargetBranch,
+}) => [
+  '-c',
+  'credential.helper=',
+  '-c',
+  `credential.helper=${credentialHelper}`,
+  'clone',
+  '--depth',
+  '1',
+  ...(hasTargetBranch && repoBranch ? ['--branch', repoBranch] : []),
+  repoUrl,
+  work,
+];
+
 export const parseCliArgs = parseFlagMap;
 
 const PROD_MODELSCOPE_REPO_LOWER = 'hqzmsu/lean4-assets';
@@ -689,22 +720,19 @@ const upload = async () => {
         },
       ).trim(),
     );
+    const hasTargetBranch = hasRemoteBranchHead(remoteHeads, repoBranch);
     if (remoteHeads) {
       console.log(`modelscope: 克隆 ${repoPrefix}/${repo} 到临时目录`);
       withRetry('clone', () =>
         execFileSync(
           'git',
-          [
-            '-c',
-            'credential.helper=',
-            '-c',
-            `credential.helper=${credentialHelper}`,
-            'clone',
-            '--depth',
-            '1',
+          buildModelScopeCloneArgs({
+            credentialHelper,
             repoUrl,
             work,
-          ],
+            repoBranch,
+            hasTargetBranch,
+          }),
           {
             stdio: 'pipe',
             // 仓库里的 LFS 文件不会被改写，跳过 smudge 以免每次上传都重新下载 100MB。
@@ -729,7 +757,7 @@ const upload = async () => {
     }
     // push 与 git-lfs 子进程共用仓库内的 helper 配置；helper 只读环境变量，不含密钥。
     configureCredentials(work);
-    if (releaseRoute.channel === 'staging') {
+    if (remoteHeads && releaseRoute.channel === 'staging' && !hasTargetBranch) {
       execFileSync('git', ['checkout', '-B', repoBranch], {
         cwd: work,
         stdio: 'pipe',

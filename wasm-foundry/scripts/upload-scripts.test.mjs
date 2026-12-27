@@ -13,7 +13,9 @@ import {
 } from './upload-assets.mjs';
 import {
   assertSafeAssetBasename,
+  buildModelScopeCloneArgs,
   buildRangeProbes,
+  hasRemoteBranchHead,
   parseCliArgs,
   resolveModelScopeTargetRepo,
   validateRequestedRoot,
@@ -493,5 +495,36 @@ describe('isUploadedS3ObjectVerified', () => {
         '',
       ),
     ).toBe(true);
+  });
+
+  it('hasRemoteBranchHead 与 buildModelScopeCloneArgs 精确识别远端目标分支并在存在时传 --branch', () => {
+    const heads = [
+      '1111111111111111111111111111111111111111\trefs/heads/master',
+      '2222222222222222222222222222222222222222\trefs/heads/staging',
+      '3333333333333333333333333333333333333333\trefs/heads/staging-old',
+    ].join('\n');
+    expect(hasRemoteBranchHead(heads, 'staging')).toBe(true);
+    expect(hasRemoteBranchHead(heads, 'master')).toBe(true);
+    expect(hasRemoteBranchHead(heads, 'stag')).toBe(false);
+    expect(hasRemoteBranchHead('', 'staging')).toBe(false);
+
+    const withBranch = buildModelScopeCloneArgs({
+      credentialHelper: '/tmp/helper.sh',
+      repoUrl: 'https://modelscope.cn/datasets/org/repo.git',
+      work: '/tmp/work',
+      repoBranch: 'staging',
+      hasTargetBranch: true,
+    });
+    expect(withBranch).toContain('--branch');
+    expect(withBranch[withBranch.indexOf('--branch') + 1]).toBe('staging');
+
+    const withoutBranch = buildModelScopeCloneArgs({
+      credentialHelper: '/tmp/helper.sh',
+      repoUrl: 'https://modelscope.cn/datasets/org/repo.git',
+      work: '/tmp/work',
+      repoBranch: 'staging',
+      hasTargetBranch: false,
+    });
+    expect(withoutBranch).not.toContain('--branch');
   });
 });
