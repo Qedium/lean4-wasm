@@ -138,6 +138,7 @@ export const mergeRuntimeManifest = (
 ): MergeManifestResult => {
   const source = assertManifestShape(sourceRaw, 'source');
   const target = targetRaw === undefined ? undefined : assertManifestShape(targetRaw, 'target');
+  const previousSerialized = target === undefined ? null : `${JSON.stringify(target, null, 2)}\n`;
 
   const sourceArch = resolveArch(source);
   if (target !== undefined) {
@@ -208,9 +209,9 @@ export const mergeRuntimeManifest = (
     seenIds.add(id);
   }
 
-  const merged: Record<string, unknown> = { ...source, assets: filteredAssets };
+  const merged: Record<string, unknown> = structuredClone({ ...source, assets: filteredAssets });
   if (mergedExtensions.length > 0) {
-    merged.extensions = mergedExtensions;
+    merged.extensions = structuredClone(mergedExtensions);
   } else {
     delete merged.extensions;
   }
@@ -235,7 +236,6 @@ export const mergeRuntimeManifest = (
   }
 
   const serialized = `${JSON.stringify(merged, null, 2)}\n`;
-  const previousSerialized = target === undefined ? null : `${JSON.stringify(target, null, 2)}\n`;
   const changed = previousSerialized !== serialized;
 
   return {
