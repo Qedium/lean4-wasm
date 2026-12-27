@@ -25,7 +25,7 @@ import {
 import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
-import { extname, join, resolve, sep } from 'node:path';
+import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { zstdDecompressSync } from 'node:zlib';
 import { chromium } from 'playwright-core';
 import {
@@ -311,6 +311,108 @@ interface BrowserProbeResponse {
   }>;
 }
 
+const resolveContainedDistPath = (distDir: string, rawPath: string): string => {
+  if (rawPath.includes('\0')) throw new CliError(`路径包含空字符: ${JSON.stringify(rawPath)}`);
+  const resolvedDist = resolve(distDir);
+  const target = resolve(resolvedDist, rawPath);
+  const rel = relative(resolvedDist, target);
+  if (rel === '' || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+    throw new CliError(`路径越界访问 distDir: ${rawPath}`);
+  }
+  return target;
+};
+
+export const resolveDistManifestPath = (distDir: string, manifestPath: string): string => {
+  const normalized = manifestPath.replace(/^\/+/, '');
+  return resolveContainedDistPath(distDir, normalized);
+};
+
+const decodeRequestPath = (rawPath: string): string | undefined => {
+  try {
+    return decodeURIComponent(rawPath);
+  } catch {
+    return undefined;
+  }
+};
+
+export interface CrossDiffStaticServerInput {
+  readonly distDir: string;
+  readonly libDirs: readonly string[];
+  readonly manifest: readonly string[];
+  readonly serializedCases: string;
+}
+
+export const createCrossDiffStaticServer = ({
+  distDir,
+  libDirs,
+  manifest,
+  serializedCases,
+}: CrossDiffStaticServerInput) =>
+  createServer(async (req: IncomingMessage, res: ServerResponse) => {
+    const headers = {
+      'Cross-Origin-Opener-Policy': 'same-origin',
+      'Cross-Origin-Embedder-Policy': 'require-corp',
+      'Cross-Origin-Resource-Policy': 'same-origin',
+      'Cache-Control': 'no-store',
+    };
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if (url.pathname === '/') {
+      send(res, 200, { ...headers, 'Content-Type': 'text/html; charset=utf-8' }, PAGE_HTML);
+      return;
+    }
+    if (url.pathname === '/cross-diff-cases.json') {
+      send(res, 200, { ...headers, 'Content-Type': 'application/json' }, serializedCases);
+      return;
+    }
+    if (url.pathname === '/cross-diff-manifest.json') {
+      send(res, 200, { ...headers, 'Content-Type': 'application/json' }, JSON.stringify(manifest));
+      return;
+    }
+    if (url.pathname.startsWith('/lean-lib/')) {
+      const rel = decodeRequestPath(url.pathname.slice('/lean-lib/'.length));
+      if (rel === undefined) {
+        send(res, 400, headers);
+        return;
+      }
+      for (const dir of libDirs) {
+        const resolvedDir = resolve(dir);
+        const filePath = resolve(resolvedDir, rel);
+        if (!filePath.startsWith(resolvedDir + sep)) continue;
+        try {
+          const body = await readFile(filePath);
+          send(res, 200, { ...headers, 'Content-Type': 'application/octet-stream' }, body);
+          return;
+        } catch {
+          // 尝试下一层目录。
+        }
+      }
+      send(res, 404, headers);
+      return;
+    }
+    const decodedPathname = decodeRequestPath(url.pathname);
+    if (decodedPathname === undefined) {
+      send(res, 400, headers);
+      return;
+    }
+    const resolvedDist = resolve(distDir);
+    const filePath = resolve(resolvedDist, `.${decodedPathname}`);
+    if (filePath !== resolvedDist && !filePath.startsWith(resolvedDist + sep)) {
+      send(res, 403, headers);
+      return;
+    }
+    try {
+      const body = await readFile(filePath);
+      send(
+        res,
+        200,
+        { ...headers, 'Content-Type': MIME_TYPES[extname(filePath)] ?? 'application/octet-stream' },
+        body,
+      );
+    } catch {
+      send(res, 404, headers);
+    }
+  });
+
 export const runChromeCrossDiff = async (
   distDir: string,
   libDirs: readonly string[],
@@ -319,7 +421,7 @@ export const runChromeCrossDiff = async (
   options: Pick<CrossDiffOptions, 'gluePath' | 'manifestPath' | 'timeoutMs'>,
 ): Promise<Map<string, CrossSideResult>> => {
   const baseManifest = JSON.parse(
-    readFileSync(resolve(distDir, `.${options.manifestPath}`), 'utf8'),
+    readFileSync(resolveDistManifestPath(distDir, options.manifestPath), 'utf8'),
   ) as string[];
   const extraFiles = helperLib
     ? collectOleanManifest(helperLib, {
@@ -343,65 +445,11 @@ export const runChromeCrossDiff = async (
     })),
   );
 
-  const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
-    const headers = {
-      'Cross-Origin-Opener-Policy': 'same-origin',
-      'Cross-Origin-Embedder-Policy': 'require-corp',
-      'Cross-Origin-Resource-Policy': 'same-origin',
-      'Cache-Control': 'no-store',
-    };
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-    if (url.pathname === '/') {
-      send(res, 200, { ...headers, 'Content-Type': 'text/html; charset=utf-8' }, PAGE_HTML);
-      return;
-    }
-    if (url.pathname === '/cross-diff-cases.json') {
-      send(res, 200, { ...headers, 'Content-Type': 'application/json' }, serializedCases);
-      return;
-    }
-    if (url.pathname === '/cross-diff-manifest.json') {
-      send(
-        res,
-        200,
-        { ...headers, 'Content-Type': 'application/json' },
-        JSON.stringify(mergedManifest),
-      );
-      return;
-    }
-    if (url.pathname.startsWith('/lean-lib/')) {
-      const rel = decodeURIComponent(url.pathname.slice('/lean-lib/'.length));
-      for (const dir of libDirs) {
-        const resolvedDir = resolve(dir);
-        const filePath = resolve(resolvedDir, rel);
-        if (!filePath.startsWith(resolvedDir + sep)) continue;
-        try {
-          const body = await readFile(filePath);
-          send(res, 200, { ...headers, 'Content-Type': 'application/octet-stream' }, body);
-          return;
-        } catch {
-          // 尝试下一层目录。
-        }
-      }
-      send(res, 404, headers);
-      return;
-    }
-    const resolvedDist = resolve(distDir);
-    const filePath = resolve(resolvedDist, `.${decodeURIComponent(url.pathname)}`);
-    if (filePath !== resolvedDist && !filePath.startsWith(resolvedDist + sep)) {
-      send(res, 403, headers);
-      return;
-    }
-    try {
-      const body = await readFile(filePath);
-      send(
-        res,
-        200,
-        { ...headers, 'Content-Type': MIME_TYPES[extname(filePath)] ?? 'application/octet-stream' },
-        body,
-      );
-    } catch {
-      send(res, 404, headers);
-    }
+  const server = createCrossDiffStaticServer({
+    distDir,
+    libDirs,
+    manifest: mergedManifest,
+    serializedCases,
   });
 
   await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));

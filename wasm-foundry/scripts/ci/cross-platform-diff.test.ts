@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { zstdCompressSync } from 'node:zlib';
@@ -9,9 +10,11 @@ import {
   selectCrossDiffCases,
 } from '../lib/cross-diff-corpus.ts';
 import {
+  createCrossDiffStaticServer,
   parseCrossDiffOptions,
   prepareDistFromPackedRuntime,
   prepareHelperModules,
+  resolveDistManifestPath,
   runCrossDiffSuite,
   runNativeCase,
 } from './cross-platform-diff.ts';
@@ -23,6 +26,20 @@ const makeTempDir = (): string => {
   temps.push(dir);
   return dir;
 };
+
+const httpGet = (origin: string, path: string): Promise<{ status: number; body: string }> =>
+  new Promise((resolvePromise, reject) => {
+    const req = httpRequest(origin, { path }, (res) => {
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk: Buffer | string) => {
+        body += chunk.toString();
+      });
+      res.on('end', () => resolvePromise({ status: res.statusCode ?? 0, body }));
+    });
+    req.on('error', reject);
+    req.end();
+  });
 
 describe('cross-platform-diff CLI 与准备工作', () => {
   afterEach(() => {
@@ -96,6 +113,59 @@ describe('cross-platform-diff CLI 与准备工作', () => {
         'bad',
       ]),
     ).toThrow(/--suite/);
+  });
+
+  it('resolveDistManifestPath 规范化 --manifest 并拦截越界路径', () => {
+    const dir = makeTempDir();
+    const distDir = join(dir, 'dist');
+    mkdirSync(distDir);
+
+    expect(resolveDistManifestPath(distDir, '/olean-manifest.json')).toBe(
+      join(distDir, 'olean-manifest.json'),
+    );
+    expect(resolveDistManifestPath(distDir, 'olean-manifest.json')).toBe(
+      join(distDir, 'olean-manifest.json'),
+    );
+    expect(resolveDistManifestPath(distDir, '/nested/../olean-manifest.json')).toBe(
+      join(distDir, 'olean-manifest.json'),
+    );
+    expect(() => resolveDistManifestPath(distDir, '../outside.json')).toThrow(/越界/);
+    expect(() => resolveDistManifestPath(distDir, '/../outside.json')).toThrow(/越界/);
+    expect(() => resolveDistManifestPath(distDir, '/')).toThrow(/越界/);
+  });
+
+  it('createCrossDiffStaticServer 对畸形 percent-encoding 返回 400', async () => {
+    const dir = makeTempDir();
+    const distDir = join(dir, 'dist');
+    const libDir = join(dir, 'lib');
+    mkdirSync(distDir);
+    mkdirSync(libDir);
+    writeFileSync(join(distDir, 'ok.txt'), 'ok');
+
+    const server = createCrossDiffStaticServer({
+      distDir,
+      libDirs: [libDir],
+      manifest: ['Init/Demo.olean'],
+      serializedCases: '[]',
+    });
+    await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
+    try {
+      const address = server.address();
+      if (address === null || typeof address === 'string') throw new Error('缺少监听端口');
+      const origin = `http://127.0.0.1:${address.port}`;
+
+      const ok = await httpGet(origin, '/ok.txt');
+      expect(ok).toEqual({ status: 200, body: 'ok' });
+
+      const malformedDist = await httpGet(origin, '/%E0%A4%A');
+      expect(malformedDist.status).toBe(400);
+      const malformedLib = await httpGet(origin, '/lean-lib/%E0%A4%A');
+      expect(malformedLib.status).toBe(400);
+      const traversal = await httpGet(origin, '/%2e%2e%2foutside.txt');
+      expect(traversal.status).toBe(403);
+    } finally {
+      await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+    }
   });
 
   it('prepareHelperModules 与 runNativeCase 正确调用原生 lean 与解析结果', () => {
