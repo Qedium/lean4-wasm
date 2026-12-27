@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
@@ -17,6 +18,7 @@ import {
   validateRequestedRoot,
   verifyRemoteAsset,
   withRetry,
+  verifyModelScopeHeadAsset,
 } from './upload-modelscope.mjs';
 
 const uploadModelScopeScript = fileURLToPath(new URL('./upload-modelscope.mjs', import.meta.url));
@@ -365,6 +367,71 @@ describe('upload-modelscope', () => {
         expectedTail: tail,
       }),
     ).rejects.toMatchObject({ code: 'cors', host: 'cdn-lfs.modelscope.cn' });
+  });
+
+  it('verifyModelScopeHeadAsset 对 LFS pointer 与非 LFS 二进制资产均强制 fail-closed 校验', () => {
+    const rawBin = Buffer.from([0x00, 0xff, 0xfe, 0x80, 0x28, 0xb5, 0x2f, 0xfd]);
+    const rawSha = createHash('sha256').update(rawBin).digest('hex');
+    const asset = { name: 'lean-init.pack.zst.bin', bytes: rawBin.length, sha256: rawSha };
+
+    const validPointer = Buffer.from(
+      `version https://git-lfs.github.com/spec/v1\noid sha256:${rawSha}\nsize ${rawBin.length}\n`,
+      'utf8',
+    );
+    let capturedMaxBuffer = 0;
+    expect(() =>
+      verifyModelScopeHeadAsset({
+        rootDir: 'wasm-lean4/4.36.0',
+        asset,
+        workDir: '/tmp/ms',
+        execCmdBuffer: (_cmd, _args, opts) => {
+          capturedMaxBuffer = opts.maxBuffer;
+          return validPointer;
+        },
+      }),
+    ).not.toThrow();
+    expect(capturedMaxBuffer).toBeGreaterThanOrEqual(asset.bytes + 1024);
+
+    const badPointer = Buffer.from(
+      `version https://git-lfs.github.com/spec/v1\noid sha256:${'0'.repeat(64)}\nsize ${rawBin.length}\n`,
+      'utf8',
+    );
+    expect(() =>
+      verifyModelScopeHeadAsset({
+        rootDir: 'wasm-lean4/4.36.0',
+        asset,
+        workDir: '/tmp/ms',
+        execCmdBuffer: () => badPointer,
+      }),
+    ).toThrow(/LFS pointer sha256/);
+
+    expect(() =>
+      verifyModelScopeHeadAsset({
+        rootDir: 'wasm-lean4/4.36.0',
+        asset,
+        workDir: '/tmp/ms',
+        execCmdBuffer: () => rawBin,
+      }),
+    ).not.toThrow();
+
+    const corruptedBin = Buffer.from([0x00, 0xff, 0xfe, 0x80, 0x28, 0xb5, 0x2f, 0x00]);
+    expect(() =>
+      verifyModelScopeHeadAsset({
+        rootDir: 'wasm-lean4/4.36.0',
+        asset,
+        workDir: '/tmp/ms',
+        execCmdBuffer: () => corruptedBin,
+      }),
+    ).toThrow(/非 LFS 资产/);
+
+    expect(() =>
+      verifyModelScopeHeadAsset({
+        rootDir: 'wasm-lean4/4.36.0',
+        asset: { ...asset, bytes: -1 },
+        workDir: '/tmp/ms',
+        execCmdBuffer: () => rawBin,
+      }),
+    ).toThrow(/预期字节数非法/);
   });
 });
 

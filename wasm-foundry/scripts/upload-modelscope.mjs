@@ -849,17 +849,12 @@ const upload = async () => {
       return remoteHead;
     });
     for (const asset of selectedAssets) {
-      const pointer = execFileSync('git', ['show', `HEAD:${rootDir}/${asset.name}`], {
-        cwd: work,
-        encoding: 'utf8',
+      verifyModelScopeHeadAsset({
+        rootDir,
+        asset,
+        workDir: work,
         env: gitEnv,
       });
-      if (
-        pointer.startsWith('version https://git-lfs.github.com/spec/v1') &&
-        !pointer.includes(`oid sha256:${asset.sha256}`)
-      ) {
-        throw new Error(`${asset.name} LFS pointer sha256 与清单不一致`);
-      }
     }
   } finally {
     if (keep) {
@@ -871,6 +866,51 @@ const upload = async () => {
         console.warn(`modelscope: 临时目录清理失败，可手动删除 ${work}`);
       }
     }
+  }
+};
+
+const MIN_GIT_SHOW_MAX_BUFFER = 2 * 1024 * 1024;
+const LFS_POINTER_PREFIX = 'version https://git-lfs.github.com/spec/v1';
+
+/**
+ * 校验已提交到 `HEAD` 的 ModelScope 资产：
+ * - Git LFS pointer 必须解析出与清单一致的 `oid sha256:<hex>`；
+ * - 非 LFS 资产必须以原始字节 Buffer 读取并强制校验字节数与 SHA-256（fail-closed，避免 UTF-8 解码损坏）。
+ */
+export const verifyModelScopeHeadAsset = ({
+  rootDir,
+  asset,
+  workDir,
+  env,
+  execCmdBuffer = (command, args, options) => execFileSync(command, args, options),
+}) => {
+  if (!Number.isSafeInteger(asset?.bytes) || asset.bytes < 0) {
+    throw new Error(`${asset?.name ?? '(unknown)'} 预期字节数非法: ${String(asset?.bytes)}`);
+  }
+  const safeName = assertSafeAssetBasename(asset.name);
+  const raw = execCmdBuffer('git', ['show', `HEAD:${rootDir}/${safeName}`], {
+    cwd: workDir,
+    env,
+    maxBuffer: Math.max(MIN_GIT_SHOW_MAX_BUFFER, asset.bytes + 1024),
+  });
+  const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+  const isLfsPointer =
+    buf.length <= 4096 &&
+    buf.subarray(0, LFS_POINTER_PREFIX.length).toString('utf8') === LFS_POINTER_PREFIX;
+  const existingState = isLfsPointer
+    ? { pointerText: buf.toString('utf8') }
+    : { bytes: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength) };
+  const verdict = classifyExistingReleaseFile(existingState, {
+    bytes: asset.bytes,
+    sha256: asset.sha256,
+  });
+  if (verdict !== 'skip') {
+    if ('pointerText' in existingState) {
+      throw new Error(`${safeName} LFS pointer sha256 与清单不一致`);
+    }
+    throw new Error(
+      `${safeName} 非 LFS 资产字节数或 SHA-256 与清单不一致（expected ${asset.bytes} bytes / ${asset.sha256}）`,
+    );
   }
 };
 
