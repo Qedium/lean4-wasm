@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { zstdDecompressSync } from 'node:zlib';
@@ -76,5 +76,31 @@ describe('packLibrary', () => {
         packLibrary({ libDir, files: [badPath], outDir: join(root, 'out') }),
       ).toThrowError(CliError);
     }
+  });
+
+  it('拒绝非法或包含路径遍历的 prefix 并在创建 outDir 前抛出 CliError', () => {
+    const root = mkdtempSync(join(tmpdir(), 'pack-lean-prefix-'));
+    const libDir = join(root, 'lib');
+    mkdirSync(libDir);
+    writeFileSync(join(libDir, 'Init.olean'), Buffer.from('ok'));
+
+    for (const badPrefix of ['../evil', 'a/b', 'a\\b', '.hidden', '', 'bad prefix', '-leading']) {
+      const outDir = join(root, 'out-should-not-exist');
+      expect(() =>
+        packLibrary({ libDir, files: ['Init.olean'], outDir, prefix: badPrefix }),
+      ).toThrowError(CliError);
+      expect(existsSync(outDir)).toBe(false);
+    }
+
+    const okOutDir = join(root, 'out-ok');
+    const okResult = packLibrary({
+      libDir,
+      files: ['Init.olean'],
+      outDir: okOutDir,
+      prefix: 'lean_v1.2-64',
+    });
+    expect(okResult.files).toBe(1);
+    expect(existsSync(join(okOutDir, 'lean_v1.2-64.index.json'))).toBe(true);
+    expect(existsSync(join(okOutDir, 'lean_v1.2-64-receipt.json'))).toBe(true);
   });
 });
