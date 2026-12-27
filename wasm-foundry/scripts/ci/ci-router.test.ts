@@ -147,6 +147,36 @@ describe('显式 Fail-Closed CI 路由决策器（ci-router）', () => {
     expect(emptyDiff.failClosed).toBe(true);
   });
 
+  it('包含 .. 遍历段的变更路径强制 fail-closed 回退全量 CI，普通含双点文件名不受影响', () => {
+    for (const badPath of [
+      'wasm-foundry/docs/../.github/workflows/ci.yml',
+      '../secret.txt',
+      'wasm-foundry\\..\\package.json',
+    ]) {
+      const decision = evaluateCiRoutes({
+        manifest,
+        eventName: 'pull_request',
+        changedPaths: [badPath],
+      });
+      expect(decision.full).toBe(true);
+      expect(decision.failClosed).toBe(true);
+      expect(decision.lanes.docs_only).toBe(false);
+      expect(decision.lanes.foundry_test).toBe(true);
+      expect(decision.lanes.cpp_wasm).toBe(true);
+      expect(decision.unmatchedPaths).toHaveLength(1);
+    }
+
+    const benign = evaluateCiRoutes({
+      manifest,
+      eventName: 'pull_request',
+      changedPaths: ['wasm-foundry/docs/a..b.md'],
+    });
+    expect(benign.full).toBe(false);
+    expect(benign.failClosed).toBe(false);
+    expect(benign.lanes.docs_only).toBe(true);
+    expect(benign.lanes.cpp_wasm).toBe(false);
+  });
+
   it('formatGitHubOutputs 输出标准 key=value 键值对，且非法清单会被拒绝', () => {
     const decision = evaluateCiRoutes({
       manifest,

@@ -289,6 +289,12 @@ export const evaluateCiRoutes = (options: {
   }
 
   for (const path of changedPaths) {
+    if (path.split('/').includes('..')) {
+      unmatchedPaths.push(path);
+      allDocsOnly = false;
+      continue;
+    }
+
     if (manifest.always_full_paths.some((rule) => matchPathRule(path, rule))) {
       alwaysFullHits.push(path);
     }
