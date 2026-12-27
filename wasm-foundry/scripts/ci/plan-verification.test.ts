@@ -110,6 +110,21 @@ describe('computeVerificationPlan', () => {
     expect(plan.crossDiffSuites).toEqual(['init', 'extended']);
   });
 
+  it('跨端差分运行器自身改动重跑 init + extended suite，单测改动不触发 suite', () => {
+    const plan = computeVerificationPlan(['wasm-foundry/scripts/ci/cross-platform-diff.ts']);
+    expect(plan.layer).toBe('tooling');
+    expect(plan.nativeElab).toBe(false);
+    expect(plan.nativeDiff).toBe(false);
+    expect(plan.wasm64Build).toBe(true);
+    expect(plan.crossDiffSuites).toEqual(['init', 'extended']);
+
+    const unitTest = computeVerificationPlan([
+      'wasm-foundry/scripts/ci/cross-platform-diff.test.ts',
+    ]);
+    expect(unitTest.wasm64Build).toBe(false);
+    expect(unitTest.crossDiffSuites).toEqual([]);
+  });
+
   it('原生差分 / 双检验器脚本改动保留原生差分，但不跑跨端 suite', () => {
     const plan = computeVerificationPlan(['wasm-foundry/scripts/lib/differential-fuzz.ts']);
     expect(plan.layer).toBe('tooling');
