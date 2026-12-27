@@ -704,4 +704,28 @@ describe('verifyModelScopeHeadAsset', () => {
       }),
     ).toThrow(/非 LFS 资产/);
   });
+
+  it('parseArgs 对未知参数、多余位置参数、缺值以及非法 --mode/--target 严格 fail-closed', () => {
+    const ok = parseArgs([
+      '--artifact-dir',
+      '/tmp/a',
+      '--mode',
+      'on-demand',
+      '--target',
+      'modelscope',
+      '--dry-run',
+    ]);
+    expect(ok.mode).toBe('on-demand');
+    expect(ok.target).toBe('modelscope');
+    expect(ok.dryRun).toBe(true);
+
+    expect(() => parseArgs(['--artifact-dir', '/tmp/a', '--dry-runn'])).toThrow(/未知参数/);
+    expect(() => parseArgs(['--artifact-dir', '/tmp/a', 'stray-positional'])).toThrow(/位置参数/);
+    expect(() => parseArgs(['--artifact-dir', '/tmp/a', '--bucket'])).toThrow(/需要一个值/);
+    expect(() => parseArgs(['--artifact-dir', '/tmp/a', '--bucket', ''])).toThrow(/不能为空字符串/);
+    expect(() => parseArgs(['--artifact-dir', '/tmp/a', '--mode', 'lazy'])).toThrow(/--mode/);
+    expect(() => parseArgs(['--artifact-dir', '/tmp/a', '--target', 'modelscpoe'])).toThrow(
+      /--target/,
+    );
+  });
 });
