@@ -15,6 +15,7 @@ This directory maintains the architectural decisions, intentional divergence reg
 | [MUTUAL-TAILCALL-TRAMPOLINE.en.md](MUTUAL-TAILCALL-TRAMPOLINE.en.md) | Interpreter mutual tail-call trampoline and explicit heap work-stack design |
 | [ON-DEMAND.en.md](ON-DEMAND.en.md) | Full Mathlib on-demand chunk planning, core-tactic closure sizing, and browser loader design |
 | [MATHLIB-PUBLISH.en.md](MATHLIB-PUBLISH.en.md) | Runbook for publishing Mathlib extension artifacts to Cloudflare R2 and ModelScope (`gh` CLI & Web UI approval flow) |
+| [TRAE-CLOUD-AGENT.en.md](TRAE-CLOUD-AGENT.en.md) | Trae Cloud continuous multi-issue queue playbook (GOV-01 §7), 3.8 GB sandbox guardrails, and lightweight local gates |
 
 ## Active Workflow Map (`.github/workflows/`)
 
