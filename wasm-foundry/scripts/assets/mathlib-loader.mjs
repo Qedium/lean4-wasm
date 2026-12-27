@@ -22,11 +22,11 @@ export const planModules = (index, imports) => {
   while (stack.length > 0) {
     const module = stack.pop();
     if (selected.has(module)) continue;
-    const entry = index.modules[module];
-    if (entry === undefined) {
+    if (!Object.hasOwn(index.modules, module)) {
       missing.add(module);
       continue;
     }
+    const entry = index.modules[module];
     selected.add(module);
     for (const imported of entry.imports) {
       if (!selected.has(imported)) stack.push(imported);
