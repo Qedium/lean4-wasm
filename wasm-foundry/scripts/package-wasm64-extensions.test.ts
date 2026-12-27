@@ -246,4 +246,21 @@ describe('packageWasm64Extensions', () => {
       /模块清单重复/,
     );
   });
+
+  it('拒绝非法或包含路径穿越的 spec.keyPrefix', () => {
+    const root = workspace();
+    const libDir = join(root, 'lib');
+    writeLib(libDir, { 'Std/Data.olean': 'ok' });
+    for (const badPrefix of ['wasm-lean4/../evil', '/leading', 'a//b', 'a\\..\\b', '///']) {
+      const specPath = join(root, 'bad-spec.json');
+      writeFileSync(
+        specPath,
+        JSON.stringify({
+          keyPrefix: badPrefix,
+          extensions: [{ id: 'std', label: 'Std', lib: libDir, roots: ['Std'], prefix: 'std' }],
+        }),
+      );
+      expect(() => packageWasm64Extensions({ specPath, outDir: join(root, 'out') })).toThrow();
+    }
+  });
 });

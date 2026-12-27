@@ -79,6 +79,14 @@ export interface PackageWasm64Options {
 
 const sha256 = (data: Uint8Array): string => createHash('sha256').update(data).digest('hex');
 
+const normalizePrefix = (raw: string, label: string): string => {
+  try {
+    return normalizeReleasePath(raw, { label, stripTrailingSlash: true });
+  } catch (error) {
+    throw new CliError(error instanceof Error ? error.message : String(error));
+  }
+};
+
 export const packageWasm64Runtime = (options: PackageWasm64Options): Wasm64RuntimeManifest => {
   const glueFile = requireFile(options.gluePath, 'lean-lsp-adapted.mjs');
   const wasmFile = requireFile(options.wasmPath, 'lean-lsp.wasm');
@@ -87,10 +95,9 @@ export const packageWasm64Runtime = (options: PackageWasm64Options): Wasm64Runti
   const outDir = options.outDir;
 
   const leanVersion = options.leanVersion ?? LEAN_PIN.version;
-  const keyPrefix = (options.keyPrefix ?? `wasm-lean4/${leanVersion}-wasm64`).replace(
-    /^\/+|\/+$/g,
-    '',
-  );
+  const explicitKeyPrefix =
+    options.keyPrefix !== undefined ? normalizePrefix(options.keyPrefix, 'keyPrefix') : undefined;
+  const keyPrefix = explicitKeyPrefix ?? `wasm-lean4/${leanVersion}-wasm64`;
   const bucket = options.bucket ?? 'lean4-ide-releases';
   const fallbackBaseUrl =
     options.fallbackBaseUrl ??
@@ -233,14 +240,13 @@ export const packageWasm64Runtime = (options: PackageWasm64Options): Wasm64Runti
   }
 
   const cacheKey = computeRuntimeCacheKey('wasm64', assets, extensions ?? []);
-  const finalKeyPrefix = (
-    options.keyPrefix ??
+  const finalKeyPrefix =
+    explicitKeyPrefix ??
     immutableReleasePrefix({
       leanVersion,
       cacheKey,
       ref: options.ref,
-    })
-  ).replace(/^\/+|\/+$/g, '');
+    });
   assets = assets.map((asset) => ({ ...asset, key: `${finalKeyPrefix}/${asset.name}` }));
   if (extensions) {
     extensions = extensions.map((extension) => ({
@@ -255,7 +261,10 @@ export const packageWasm64Runtime = (options: PackageWasm64Options): Wasm64Runti
   const mirrorBaseUrl =
     options.mirrorBaseUrl ?? 'https://modelscope.cn/datasets/HQZMSu/lean4-assets/resolve/master/';
   const mirrorLabel = options.mirrorLabel ?? '魔搭镜像（国内）';
-  const mirrorPrefix = (options.mirrorPrefix ?? finalKeyPrefix).replace(/^\/+|\/+$/g, '');
+  const mirrorPrefix =
+    options.mirrorPrefix !== undefined
+      ? normalizePrefix(options.mirrorPrefix, 'mirrorPrefix')
+      : finalKeyPrefix;
 
   const manifest: Wasm64RuntimeManifest = {
     schemaVersion: 1,

@@ -18,6 +18,7 @@ import {
 } from './lib/cli.ts';
 import { isMainModule } from './lib/entry.ts';
 import { requireDir, requireFile } from './lib/fs-guards.ts';
+import { normalizeReleasePath } from './lib/release-paths.ts';
 import { packLibrary } from './pack-lean-lib.ts';
 
 export interface Wasm64ExtensionAsset {
@@ -74,6 +75,15 @@ const readSpec = (path: string): SpecFile => {
   if (typeof raw.keyPrefix !== 'string' || raw.keyPrefix.trim() === '') {
     throw new CliError('扩展 spec 缺少 keyPrefix');
   }
+  let normalizedKeyPrefix: string;
+  try {
+    normalizedKeyPrefix = normalizeReleasePath(raw.keyPrefix, {
+      label: '扩展 spec keyPrefix',
+      stripTrailingSlash: true,
+    });
+  } catch (error) {
+    throw new CliError(error instanceof Error ? error.message : String(error));
+  }
   if (!Array.isArray(raw.extensions) || raw.extensions.length === 0) {
     throw new CliError('扩展 spec 的 extensions 不能为空');
   }
@@ -106,7 +116,7 @@ const readSpec = (path: string): SpecFile => {
       }
     }
   }
-  return raw as SpecFile;
+  return { ...(raw as SpecFile), keyPrefix: normalizedKeyPrefix };
 };
 
 const MODULE_ARTIFACT_SUFFIXES = [
@@ -175,7 +185,7 @@ export const packageWasm64Extensions = (
   const spec = readSpec(options.specPath);
   const outDir = options.outDir;
   mkdirSync(outDir, { recursive: true });
-  const keyPrefix = spec.keyPrefix.replace(/^\/+|\/+$/g, '');
+  const keyPrefix = spec.keyPrefix;
   const level = options.level ?? spec.level ?? 19;
   const chunkBytes = options.chunkBytes ?? spec.chunkBytes;
   if (!Number.isInteger(level) || level < 1 || level > 22) {
