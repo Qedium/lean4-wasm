@@ -181,8 +181,8 @@ const NATIVE_DIFF_TOOLING =
   /(differential-fuzz|divergences|wasm64-patch-equivalence|verify-dual-checkers)/;
 /** C++ ASan/UBSan 门禁脚本或语料改动后，重新跑一次 sanitizer 审计。 */
 const CPP_SANITIZER_TOOLING = /(run-cpp-sanitizer-gate|cpp-memory-corpus)/;
-/** 跨端差分语料 / 探针改动只需重跑 Chrome 侧 suite，不需要重建原生 Stage 1。 */
-const CROSS_DIFF_TOOLING = /cross-diff/;
+/** 跨端差分语料 / 探针 / 差分运行器改动只需重跑 Chrome 侧 suite，不需要重建原生 Stage 1。 */
+const CROSS_DIFF_TOOLING = /cross-(?:platform-)?diff/;
 
 const normalizePath = (path: string): string =>
   path.trim().replace(/\\/g, '/').replace(/^\.\//, '');
@@ -266,7 +266,9 @@ export const computeVerificationPlan = (
   const toolingPaths = paths.filter((path) => classifyVerificationPath(path) === 'tooling');
   const nativeDiffTooling = toolingPaths.some((path) => NATIVE_DIFF_TOOLING.test(path));
   const cppSanitizerTooling = toolingPaths.some((path) => CPP_SANITIZER_TOOLING.test(path));
-  const crossDiffTooling = toolingPaths.some((path) => CROSS_DIFF_TOOLING.test(path));
+  const crossDiffTooling = toolingPaths.some(
+    (path) => !isUnitTestPath(path) && CROSS_DIFF_TOOLING.test(path),
+  );
   const abiTooling = toolingPaths.some((path) => /check-abi-diff/.test(path));
 
   if (hasLeanCore) {
