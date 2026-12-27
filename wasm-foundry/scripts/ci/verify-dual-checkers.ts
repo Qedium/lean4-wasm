@@ -168,6 +168,16 @@ const DUAL_SPEC: Record<string, FlagSpec> = {
   timeout: { kind: 'number', valueName: 'ms' },
 };
 
+const LEAN_MODULE_NAME_RE = /^[A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z_][A-Za-z0-9_']*)*$/;
+
+/** 校验 Lean 模块标识符，防止路径穿越、命令参数注入或非法分隔符。 */
+export const validateLeanModuleName = (name: string, label: string): string => {
+  if (!name || !LEAN_MODULE_NAME_RE.test(name)) {
+    throw new CliError(`--${label} 必须是合法的 Lean 模块名，收到 ${JSON.stringify(name)}`);
+  }
+  return name;
+};
+
 export const parseDualCheckerOptions = (argv: readonly string[]): DualCheckerOptions => {
   const parsed = parseArgs(argv, DUAL_SPEC);
   const timeoutMs = parsed.flags.timeout === undefined ? 180_000 : requireNumber(parsed, 'timeout');
@@ -177,7 +187,7 @@ export const parseDualCheckerOptions = (argv: readonly string[]): DualCheckerOpt
   const leanchecker = optionalString(parsed, 'leanchecker');
   const leanexport = optionalString(parsed, 'leanexport');
   const nanoda = optionalString(parsed, 'nanoda');
-  const rejectModuleName = optionalString(parsed, 'reject-module');
+  const rejectModuleRaw = optionalString(parsed, 'reject-module');
   const externalCheckerCmd = optionalString(parsed, 'external-checker');
   const theoremsRaw = optionalString(parsed, 'theorems');
   const rejectRaw = optionalString(parsed, 'reject-theorems');
@@ -189,9 +199,15 @@ export const parseDualCheckerOptions = (argv: readonly string[]): DualCheckerOpt
     throw new CliError('启用 --nanoda 时必须同时提供 --leanexport 用于生成 NDJSON 导出文件');
   }
 
+  const moduleName = validateLeanModuleName(requireString(parsed, 'module'), 'module');
+  const rejectModuleName =
+    rejectModuleRaw === undefined
+      ? undefined
+      : validateLeanModuleName(rejectModuleRaw, 'reject-module');
+
   return {
     oleanDir: requireDir(requireString(parsed, 'olean-dir'), 'olean-dir'),
-    moduleName: requireString(parsed, 'module'),
+    moduleName,
     bootLib: requireDir(requireString(parsed, 'boot-lib'), 'boot-lib'),
     theorems: theoremsRaw
       ? theoremsRaw
@@ -235,6 +251,11 @@ export const runDualCheckerSuite = (
   options: DualCheckerOptions,
   exec: ExecCommandFn = defaultExecCommand,
 ): DualCheckerReport => {
+  validateLeanModuleName(options.moduleName, 'module');
+  if (options.rejectModuleName !== undefined) {
+    validateLeanModuleName(options.rejectModuleName, 'reject-module');
+  }
+
   const workDir = mkdtempSync(join(tmpdir(), 'dual-checker-'));
   const toolPath = options.leanchecker ?? options.leanexport;
   const bootBinDir = toolPath ? dirname(toolPath) : undefined;
