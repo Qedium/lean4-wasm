@@ -1,3 +1,4 @@
+import { composeUrl } from './lib/manifest-sources.mjs';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -171,6 +172,27 @@ describe('fetch-assets', () => {
     );
     expect(() => toZstd({ ...asset, sha256: 'b'.repeat(64) }, upstreamGz)).toThrow(
       /verification failed/,
+    );
+  });
+});
+
+describe('composeUrl fallback baseUrl normalization', () => {
+  it('preserves the final path segment when fallback baseUrl lacks a trailing slash', () => {
+    expect(
+      composeUrl(
+        'https://github.com/Qedium/lean4-wasm/releases/download/runtime-v4.36.0',
+        'lean.wasm.gz.bin',
+      ),
+    ).toBe(
+      'https://github.com/Qedium/lean4-wasm/releases/download/runtime-v4.36.0/lean.wasm.gz.bin',
+    );
+    expect(
+      composeUrl(
+        'https://github.com/Qedium/lean4-wasm/releases/download/runtime-v4.36.0/',
+        'lean.wasm.gz.bin',
+      ),
+    ).toBe(
+      'https://github.com/Qedium/lean4-wasm/releases/download/runtime-v4.36.0/lean.wasm.gz.bin',
     );
   });
 });

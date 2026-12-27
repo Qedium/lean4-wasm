@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync, zstdCompressSync, constants as zlibConstants } from 'node:zlib';
 import { isMainModule } from './lib/entry.ts';
-import { assetSources } from './lib/manifest-sources.mjs';
+import { assetSources, composeUrl } from './lib/manifest-sources.mjs';
 import { sha256Hex } from './lib/publish-primitives.ts';
 
 /**
@@ -102,7 +102,7 @@ const fetchUpstream = async (manifest, asset) => {
   if (!asset.upstream || !asset.upstreamBytes || !asset.upstreamSha256) {
     throw new Error(`${asset.name} 缺少 upstream 字段，无法生成 zstd 资产`);
   }
-  const url = new URL(asset.upstream, manifest.fallback.baseUrl).href;
+  const url = composeUrl(manifest.fallback.baseUrl, asset.upstream);
   const response = await fetchWithRetry(url, {
     headers: { 'Accept-Encoding': 'identity' },
     redirect: 'follow',
@@ -161,7 +161,7 @@ const fetchFromSources = async (manifest, asset, primaryOverride) => {
 const fetchPrecompressedFallback = async (manifest, asset) => {
   if (!manifest.fallback?.baseUrl || !asset.name) return null;
   try {
-    const url = new URL(asset.name, manifest.fallback.baseUrl).href;
+    const url = composeUrl(manifest.fallback.baseUrl, asset.name);
     const response = await fetchWithRetry(url, {
       headers: { 'Accept-Encoding': 'identity' },
       redirect: 'follow',
