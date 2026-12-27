@@ -2,8 +2,8 @@ name: Sync Issue Checklist
 
 on:
   push:
-    branches-ignore:
-      - gh-pages
+    branches:
+      - main
 
 concurrency:
   group: sync-issue-checklist-${{ github.ref }}

@@ -6,10 +6,13 @@ name: Refresh Stale Open PRs (Domino v2)
 on:
   push:
     branches: [main]
+    paths:
+      - '.github/**'
+      - 'wasm-foundry/scripts/ci/**'
+      - 'wasm-foundry/eslint.config.mjs'
+      - 'wasm-foundry/vitest.config.ts'
   pull_request:
     types: [ready_for_review, unlabeled]
-  schedule:
-    - cron: '*/15 * * * *'
   workflow_dispatch:
 
 permissions:

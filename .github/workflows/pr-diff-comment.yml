@@ -12,8 +12,8 @@ permissions:
   actions: read
 
 concurrency:
-  group: pr-diff-comment-${{ github.event.workflow_run.id }}
-  cancel-in-progress: false
+  group: pr-diff-comment-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: true
 
 jobs:
   upsert-pr-comment:
