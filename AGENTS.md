@@ -40,10 +40,10 @@
 
 | 分类 | 典型操作 | 执行策略 |
 | --- | --- | --- |
-| **重活（严禁沙箱本地执行）** | 1. 对 100+ MiB 的 `lean*.wasm` 执行 `wasm-opt`（峰值内存 6–10 GB，必 OOM；`PreToolUse` Hook 已自动拦截）<br>2. 全量 Emscripten 编译/链接 `lean.wasm` / `lean-lsp.wasm`（如 `emcmake`、`emcc`/`em++` 链接完整产物、直接执行 `link-wasm64-release.sh` / `link-wasm64-lsp.sh`）<br>3. 全量重编 `Init` / `Std` / `Batteries` / `Mathlib` `.olean`<br>4. 全量 Clang ASan/UBSan 构建整个 Lean 内核（如 `stage1` / `stage2` 全量构建） | **严禁在 3.8 GB 云端沙箱本地运行**；一律改完源码/脚本后 `git push` 交给 GitHub Actions runner 执行 |
+| **重活（严禁沙箱本地执行）** | 1. 对 100+ MiB 的 `lean*.wasm` 执行 `wasm-opt`（峰值内存 6–10 GB，必 OOM；本地桌面端由 Hook 拦截，云端靠本规则自律）<br>2. 全量 Emscripten 编译/链接 `lean.wasm` / `lean-lsp.wasm`（如 `emcmake`、`emcc`/`em++` 链接完整产物、直接执行 `link-wasm64-release.sh` / `link-wasm64-lsp.sh`）<br>3. 全量重编 `Init` / `Std` / `Batteries` / `Mathlib` `.olean`<br>4. 全量 Clang ASan/UBSan 构建整个 Lean 内核（如 `stage1` / `stage2` 全量构建） | **严禁在 3.8 GB 云端沙箱本地运行**；一律改完源码/脚本后 `git push` 交给 GitHub Actions runner 执行 |
 | **轻活（可在沙箱本地安全执行）** | 1. `wasm-foundry/` 下的 `format:check`、`lint`、`typecheck`、`verify:manifest`、`verify:docs`、`verify:narrative`、`test:coverage`、`actionlint` 等 TypeScript/JS 工具链与单测<br>2. `shellcheck`、`bash -n` 等脚本静态检查<br>3. 仅涉及单文件或极小隔离夹具（如小型 `.lean` / C++ 隔离夹具）的轻量验证 | 可在云端沙箱本地安全运行 |
 
-> **高内存本地工作站例外**：若本机具备充足内存且确需运行重型构建，必须在启动进程时显式设置环境变量 `TRAE_HOOK_ALLOW_HEAVY_LOCAL=1` 以放行 `.trae/hooks.json` 的 `PreToolUse` 拦截（命令行内联 `VAR=1 cmd` 前缀无法绕过）。
+> **高内存本地工作站例外**：若本机具备充足内存且确需运行重型构建，必须在启动进程时显式设置环境变量 `TRAE_HOOK_ALLOW_HEAVY_LOCAL=1` 以放行本地桌面端的 `PreToolUse` 拦截（命令行内联 `VAR=1 cmd` 前缀无法绕过；Trae 云端容器默认不执行桌面端 Hook，仍严禁本地跑重活）。
 
 ---
 
@@ -67,13 +67,13 @@
 ## 5. PR 协作、4 车道并发与 Merge Queue 治理
 
 - **主干合入与 Merge Queue 就绪**：从最新 `origin/main` 拉出 clean 分支，单一主题提交 PR，统一使用 **Squash and merge**（或通过 GitHub **Merge Queue** 自动排队合入），合并后自动删除源分支；**Agent 不得擅自代用户 merge PR**。核心门禁工作流（`.github/workflows/ci.yml`）已启用 `merge_group:` 触发，且 `concurrency.cancel-in-progress` 对 `merge_group` 恒为 `false`（禁止取消排队中的合入检验）；PR 专属步骤严格以 `if: github.event_name == 'pull_request'` 保护。
-- **4 车道并行 Agent 协作（`lane:agent-1` .. `lane:agent-4`）**：多 Agent 并行推进时，每个任务独占一条逻辑车道标签（`lane:agent-1`、`lane:agent-2`、`lane:agent-3`、`lane:agent-4`）与独立 `git worktree` / 分支，避免跨车道文件踩踏与 CI 队列相互取消；同一车道内保持单一主题 PR。
+- **4 车道并行 Agent 协作（`lane:agent-1` .. `lane:agent-4`）**：多 Agent 并行推进时，每个任务独占一条逻辑车道标签（`lane:agent-1`、`lane:agent-2`、`lane:agent-3`、`lane:agent-4`）与独立 `git worktree` / 分支，避免跨车道文件踩踏与 CI 队列相互取消；同一车道内保持单一主题 PR。Trae 云端连续领单开工前必读 [TRAE-CLOUD-AGENT](wasm-foundry/docs/TRAE-CLOUD-AGENT.md)（默认按 GOV-01 §7 连续领单至队列清空，严禁新建 `TODO.md`，云端不执行本地桌面端 Hook，以文档自律与 CI 兜底为准）。
 - **PR 描述防摆设与 `human:fast-track` 豁免**：提 PR 前必须如实填写双语「变更摘要」（中文折叠块置顶 + 英文 `## Summary`）并按实际执行情况勾选「验证方式」复选框 `[x]`（由 `pr-governance.yml` 调用 `Qedium/.github` 共享 `pr-governance` Action 自动拦截）。对于维护者发起的紧急/低摩擦人工小修，打上 **`human:fast-track`** 标签可干净豁免严格双语与复选框格式校验（不影响安全与单测门禁）。
 - **零 LLM 结构化 PR Diff 机器人与评审标签（`review:*` / `impact:*`）**：每个 PR 自动运行两阶段最小 TCB 工作流（只读 `pr-diff-summary.yml` 产出 L1/L2/L3 报告产物 + 零 checkout `workflow_run` `pr-diff-comment.yml` 幂等更新 `<!-- qedium-pr-diff-summary -->` 置顶评论并同步受控标签）：
   - `review:fast`（纯文档/测试或小范围低风险改动）、`review:standard`（常规 `wasm-foundry` 工具链改动）、`review:deep`（触及 L2 运行时/TCB 边界、大体积变更或测试断言净减少，需深度审阅）。
   - `impact:runtime`（触及 `src/**`、`stage0/**`、`CMakeLists.txt`、`CMakePresets.json`、`flake.nix`、`lean-toolchain`）、`impact:tcb`（触及 `.github/workflows/**`、`.github/actions/**`、`.github/ci-routes.json`、`wasm-foundry/scripts/ci/**`）。
 - **显式 Fail-Closed CI 路由清单**：`.github/ci-routes.json`（schema `qedium-ci-routes-v1`）与 `wasm-foundry/scripts/ci/ci-router.ts` 定义 `foundry_static`、`foundry_test`、`cpp_wasm`、`docs_only` 车道；`push` / `merge_group` / `workflow_dispatch`、命中 `always_full_paths`、未知顶层路径或缺失 diff 边界时严格 fail-closed 回退全量执行。
-- **唯一进度真相源（严禁根目录 `TODO.md`）**：不再在仓库根目录创建或提交临时 `TODO.md`（`PreToolUse` Hook 自动拦截）。任务拆解与 `- [ ]` 进度看板一律维护在 **GitHub Issue / Discussion**；每个 PR 必须关联 `Part of #<id>` 或 `Closes #<id>`。阶段性推进时，**直接在 commit message 写入 `Check: #<Issue号> <关键词1>, <关键词2>`（或 `Done: <关键词>` 配合 `Refs: #<Issue号>`）**，push 后由 `.github/workflows/sync-issue-checklist.yml` 自动把对应 `- [ ]` 勾选为 `- [x]` 并附 commit 短 SHA（无需依赖 `gh` CLI；PR 描述仍正常勾选 `[x]`）。
+- **唯一进度真相源（严禁根目录 `TODO.md`）**：不再在仓库根目录创建或提交临时 `TODO.md`（本地桌面端由 Hook 自动拦截，云端靠自律与 CI 兜底）。任务拆解与 `- [ ]` 进度看板一律维护在 **GitHub Issue / Discussion**；每个 PR 必须关联 `Part of #<id>` 或 `Closes #<id>`。阶段性推进时，**直接在 commit message 写入 `Check: #<Issue号> <关键词1>, <关键词2>`（或 `Done: <关键词>` 配合 `Refs: #<Issue号>`）**，push 后由 `.github/workflows/sync-issue-checklist.yml` 自动把对应 `- [ ]` 勾选为 `- [x]` 并附 commit 短 SHA（无需依赖 `gh` CLI；PR 描述仍正常勾选 `[x]`）。
 - 交付前必须在 `wasm-foundry/` 实际运行静态检查与测试门禁（`format:check`、`lint`、`typecheck`、`verify:manifest`、`verify:docs`、`verify:narrative`、`verify:upstream`、`test:coverage`）并如实报告结果。
 - **Windows PowerShell 5.1 编码与转义避坑**：
   1. 严禁用 PowerShell 重定向（`>` / `Out-File` / `Set-Content`）写入含中文或 UTF-8 的文档/脚本（默认 CP936/BOM 极易乱码），一律使用文件编辑工具或 `node` 显式 `utf8` 写入；
