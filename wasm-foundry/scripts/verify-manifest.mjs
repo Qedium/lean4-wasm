@@ -22,6 +22,34 @@ export const MAX_COMPRESSED_BYTES = 25 * 1024 * 1024;
 const isNonEmptyString = (value) => typeof value === 'string' && value.trim() !== '';
 const isHttps = (value) => typeof value === 'string' && value.startsWith('https://');
 
+const hasControlChar = (value) => {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+};
+
+/** 校验 asset.name 为安全的单段文件名（禁止路径分隔符、遍历段、控制字符与首尾空白）。 */
+export const validateAssetName = (name, assetLabel, recordError) => {
+  if (!isNonEmptyString(name)) return;
+  if (name !== name.trim()) {
+    recordError(`${assetLabel}.name 不能包含首尾空白: ${JSON.stringify(name)}`);
+    return;
+  }
+  if (name === '.' || name === '..' || name.includes('..')) {
+    recordError(`${assetLabel}.name 不能是 .、.. 或包含 .. 遍历段: ${name}`);
+    return;
+  }
+  if (name.includes('/') || name.includes('\\')) {
+    recordError(`${assetLabel}.name 不能包含路径分隔符: ${name}`);
+    return;
+  }
+  if (name.includes('\0') || hasControlChar(name)) {
+    recordError(`${assetLabel}.name 不能包含空字节或控制字符: ${JSON.stringify(name)}`);
+  }
+};
+
 /** 校验单个资产条目（扩展资产与 depIndexAsset 共用）。 */
 export const validateAssetEntry = (
   asset,
@@ -34,6 +62,7 @@ export const validateAssetEntry = (
       recordError(`${assetLabel}.${field} 必须是非空字符串`);
     }
   }
+  validateAssetName(asset?.name, assetLabel, recordError);
   if (!Number.isSafeInteger(asset?.bytes) || asset.bytes <= 0) {
     recordError(`${assetLabel}.bytes 必须是正整数`);
   } else if (asset.bytes > MAX_COMPRESSED_BYTES) {
@@ -259,6 +288,7 @@ export const validateManifest = async (
       }
 
       if (isNonEmptyString(asset?.name)) {
+        validateAssetName(asset.name, label, fail);
         if (names.has(asset.name)) fail(`${label}.name 重复: ${asset.name}`);
         names.add(asset.name);
       }
