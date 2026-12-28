@@ -328,7 +328,10 @@ describe('sync-runtime-manifest', () => {
       const cli = spawnSync(
         process.execPath,
         [SCRIPT_PATH, '--source', sourcePath, '--target', targetPath, '--check'],
-        { encoding: 'utf8' },
+        {
+          encoding: 'utf8',
+          env: { ...process.env, GITHUB_REF: 'refs/heads/main' },
+        },
       );
       expect(cli.status).not.toBe(0);
       expect(cli.stderr).toContain('存在漂移');
