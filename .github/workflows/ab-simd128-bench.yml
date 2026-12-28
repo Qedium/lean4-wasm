@@ -41,7 +41,7 @@ jobs:
         if: matrix.variant == 'scalar'
         run: |
           sed -i 's/ -msimd128//g' scripts/lib/wasm64-linker-profile.sh scripts/build-wasm64-gmp.sh scripts/patch-wasm64.sh
-          sed -i "/-msimd128/d" scripts/patch-wasm64.sh
+          sed -i "s/ '-msimd128'//g" scripts/patch-wasm64.sh
           grep -n "WASM64_ARCH_FLAGS\|CFLAGS=" scripts/lib/wasm64-linker-profile.sh scripts/build-wasm64-gmp.sh
 
       - name: 'Build GMP fresh (${{ matrix.variant }})'
