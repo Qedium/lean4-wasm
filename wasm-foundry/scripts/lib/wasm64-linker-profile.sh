@@ -26,7 +26,7 @@ WASM64_DEBUG_FLAGS=(-sEXCEPTION_STACK_TRACES=1 --profiling-funcs)
 # Shared memory/thread/runtime baseline defaults.
 WASM64_ALLOW_MEMORY_GROWTH=1
 WASM64_INITIAL_MEMORY=536870912            # 512 MiB baseline (CLI release default)
-WASM64_MAXIMUM_MEMORY=8589934592           # 8 GiB ceiling (breaks 4 GiB wasm32 limit)
+WASM64_MAXIMUM_MEMORY=17179869184          # 16 GiB ceiling (breaks 4 GiB wasm32 limit)
 WASM64_STACK_SIZE=16777216                 # 16 MiB main stack
 WASM64_DEFAULT_PTHREAD_STACK_SIZE=67108864 # 64 MiB pthread stack (base & CLI release default)
 WASM64_PTHREAD_POOL_SIZE=8                 # 8 workers (base & CLI release default)

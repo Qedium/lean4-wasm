@@ -135,7 +135,7 @@ SHA-256 索引，可把「基础 Init/Std/Lean」「mathlib 基线」「教学�
 ## 5. 与 wasm32 / wasm64 的关系
 
 - **wasm32 生产入口**：面向全平台兼容与学校机房托底，默认加载 `Init` + 按需 `Std` / `Batteries`（并规划按需接入 `Aesop`、`Plausible`、`Qq`、`Duper` 等轻量教学与程序验证库），避免 4 GiB 地址空间被全量 Mathlib 撑爆；`mathlib-core-tactics` 扩展的 189 模块基线 + 832 增量已由 `spike-wasm64` 的 `core-tactics` 模式验证。
-- **wasm64 实验入口**：Memory64 链接上限已提升至 **8 GiB**（`-sMAXIMUM_MEMORY=8589934592`），不再受 4 GiB 限制，可直接复用官方 64 位预编译缓存按 `import` 闭包分片按需加载**全量 Mathlib 4（10,035 模块 / 130 分片）**（`mathlib-full`，已发布至 Cloudflare R2 与魔搭镜像）；private scope 只在编译对应模块自身时需要，因此下游按需场景无需全量拉取。
+- **wasm64 实验入口**：Memory64 链接上限已提升至 **16 GiB**（`-sMAXIMUM_MEMORY=17179869184`），不再受 4 GiB 限制，可直接复用官方 64 位预编译缓存按 `import` 闭包分片按需加载**全量 Mathlib 4（10,035 模块 / 130 分片）**（`mathlib-full`，已发布至 Cloudflare R2 与魔搭镜像）；private scope 只在编译对应模块自身时需要，因此下游按需场景无需全量拉取。
 
 ## 6. 复现与后续
 
