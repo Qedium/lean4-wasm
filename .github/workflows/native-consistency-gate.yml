@@ -44,13 +44,16 @@ permissions:
 
 concurrency:
   group: consistency-v2-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 jobs:
   plan:
     name: 验证分层
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       native_elab: ${{ steps.plan.outputs.native_elab }}
       native_diff: ${{ steps.plan.outputs.native_diff }}
@@ -66,13 +69,42 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24
+      - name: 'PR 合并去重（避免重复跑刚在 PR 通过的 40 分钟原生门禁）'
+        id: dedup
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+        run: |
+          if [ "$EVENT_NAME" != "push" ] || [[ "$COMMIT_MSG" == *"[full-consistency]"* ]]; then
+            echo "skip_merged=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          merged=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '[.[] | select(.merged_at != null)] | length' || echo 0)
+          if [ "$merged" -gt 0 ]; then
+            echo "skip_merged=true" >> "$GITHUB_OUTPUT"
+            echo "PR merge commit already verified by required 原生一致性总门禁; skipping duplicate push run (nightly schedule still runs full)."
+          else
+            echo "skip_merged=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: '计算验证分层'
         id: plan
         env:
           EVENT_NAME: ${{ github.event_name }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
-        run: bash wasm-foundry/scripts/ci/plan-step.sh
+          SKIP_MERGED: ${{ steps.dedup.outputs.skip_merged }}
+        run: |
+          if [ "$SKIP_MERGED" = "true" ]; then
+            {
+              echo "native_elab=false"
+              echo "native_diff=false"
+              echo "abi_diff=false"
+              echo "cpp_sanitizer=false"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          bash wasm-foundry/scripts/ci/plan-step.sh
 
   abi-diff:
     needs: plan
