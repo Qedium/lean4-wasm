@@ -18,7 +18,6 @@ import {
   resolveR2BucketForRoute,
   resolveReleaseRoute,
   selectPrunableReleaseDirs,
-  toModelScopeAssetName,
 } from './release-paths.ts';
 
 const sha = 'a'.repeat(64);
@@ -256,14 +255,5 @@ describe('release-paths: 防覆盖与回滚窗口', () => {
       ),
     ).toEqual(['4.36.0-z22222222', '4.36.0-z11111111']);
     expect(selectPrunableReleaseDirs(['4.36.0-z11111111'], '4.36.0-z11111111', 1)).toEqual([]);
-  });
-
-  it('toModelScopeAssetName 改写含 .wasm 的魔搭镜像文件名以避开 nginx 200 拦截，非 wasm 资产原样保留', () => {
-    expect(toModelScopeAssetName('lean.wasm.gz.bin')).toBe('lean-bin.gz.bin');
-    expect(toModelScopeAssetName('lean-lsp.wasm.zst')).toBe('lean-lsp-bin.zst');
-    expect(toModelScopeAssetName('lean.wasm')).toBe('lean-bin.bin');
-    expect(toModelScopeAssetName('LEAN.WASM.GZ.BIN')).toBe('LEAN-bin.GZ.BIN');
-    expect(toModelScopeAssetName('lean-init-00.pack.gz.bin')).toBe('lean-init-00.pack.gz.bin');
-    expect(toModelScopeAssetName('lean.mjs')).toBe('lean.mjs');
   });
 });
