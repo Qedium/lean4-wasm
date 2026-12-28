@@ -1108,11 +1108,12 @@ extern "C" LEAN_EXPORT void lean_init_task_manager_using(unsigned num_workers) {
 }
 
 static unsigned get_lean_num_threads() {
-#ifndef LEAN_EMSCRIPTEN
     if (char const * num_threads = std::getenv("LEAN_NUM_THREADS")) {
-        return atoi(num_threads);
+        int n = atoi(num_threads);
+        if (n > 0) {
+            return static_cast<unsigned>(n);
+        }
     }
-#endif
     return hardware_concurrency();
 }
 
