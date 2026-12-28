@@ -461,6 +461,20 @@ describe('upload-modelscope', () => {
         execCmdBuffer: () => rawBin,
       }),
     ).toThrow(/预期字节数非法/);
+
+    let capturedGitSpec = '';
+    expect(() =>
+      verifyModelScopeHeadAsset({
+        rootDir: 'wasm-lean4/4.36.0',
+        asset: { name: 'lean.wasm.gz.bin', bytes: rawBin.length, sha256: rawSha },
+        workDir: '/tmp/ms',
+        execCmdBuffer: (_cmd, args) => {
+          capturedGitSpec = args[1];
+          return validPointer;
+        },
+      }),
+    ).not.toThrow();
+    expect(capturedGitSpec).toBe('HEAD:wasm-lean4/4.36.0/lean-bin.gz.bin');
   });
 });
 

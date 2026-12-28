@@ -43,6 +43,7 @@ node --input-type=module -e '
     orderAssetsPointerLast,
     resolveImmutableAssetKey,
     resolveReleaseRoute,
+    toModelScopeAssetName,
   } from "./scripts/lib/release-paths.ts";
 
   const sleep = (ms) =>
@@ -141,10 +142,11 @@ node --input-type=module -e '
   );
   const seenNames = new Set();
   for (const asset of allAssets) {
-    if (seenNames.has(asset.name)) {
-      throw new Error(`modelscope 扁平布局出现重名资产: ${asset.name}`);
+    const mirrorName = toModelScopeAssetName(asset.name);
+    if (seenNames.has(mirrorName)) {
+      throw new Error(`modelscope 扁平布局出现重名资产: ${mirrorName}`);
     }
-    seenNames.add(asset.name);
+    seenNames.add(mirrorName);
     const sourcePath = path.join("./runtime", asset.source || asset.name);
     const data = fs.readFileSync(sourcePath);
     if (data.byteLength !== asset.bytes) {
@@ -154,7 +156,7 @@ node --input-type=module -e '
     if (localSha256 !== asset.sha256) {
       throw new Error(`${asset.name} sha256 mismatch: ${localSha256} != ${asset.sha256}`);
     }
-    const target = path.join(work, prefix, asset.name);
+    const target = path.join(work, prefix, mirrorName);
     fs.mkdirSync(path.dirname(target), { recursive: true });
     if (fs.existsSync(target)) {
       const raw = fs.readFileSync(target);
@@ -170,7 +172,7 @@ node --input-type=module -e '
       if (verdict === "skip") continue;
       if (verdict === "conflict") {
         throw new Error(
-          `${prefix}/${asset.name} 已存在且字节/哈希不一致，拒绝原地覆盖不可变对象；请更新 cacheKey 后发布`,
+          `${prefix}/${mirrorName} 已存在且字节/哈希不一致，拒绝原地覆盖不可变对象；请更新 cacheKey 后发布`,
         );
       }
     }
@@ -217,7 +219,8 @@ node --input-type=module -e '
     return head;
   });
   for (const asset of allAssets) {
-    const pointer = execFileSync("git", ["show", `HEAD:${prefix}/${asset.name}`], {
+    const mirrorName = toModelScopeAssetName(asset.name);
+    const pointer = execFileSync("git", ["show", `HEAD:${prefix}/${mirrorName}`], {
       cwd: work,
       encoding: "utf8",
       env,

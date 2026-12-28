@@ -411,3 +411,14 @@ export const resolveModelScopeRepoForRoute = (
   }
   return (options.stagingRepo ?? '').trim() || DEFAULT_STAGING_MODELSCOPE_REPO;
 };
+
+/**
+ * 魔搭（ModelScope）nginx 会拦截文件名含 `.wasm` 的路径并直接返回无 CORS 的 200，
+ * 跳过 302 → `cdn-lfs-*.modelscope.cn` 阿里云 OSS CDN 重定向。
+ * 上传与一跳解析统一将 `.wasm.` 替换为 `-bin.`（纯 `.wasm` 后缀替换为 `-bin.bin`），
+ * 保留原有压缩后缀以命中 git-lfs 规则并确保正常 302 到 OSS CDN。
+ */
+export const toModelScopeAssetName = (name: string): string =>
+  name.replace(/\.wasm(\.|$)/gi, (_match, suffix: string) =>
+    suffix === '.' ? '-bin.' : '-bin.bin',
+  );
