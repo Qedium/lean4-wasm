@@ -60,6 +60,7 @@ describe('patch-wasm32.sh & patch-wasm64.sh', () => {
     expect(patched).not.toContain('--all-features');
     expect(patched).not.toContain('wasm_opt');
     expect(patched).not.toContain('MEMORY64');
+    expect(patched).not.toContain('-msimd128');
   });
 
   it('patch-wasm64.sh preserves proven wasm64 -O3 and 64 MiB stack settings idempotently', () => {
@@ -74,8 +75,11 @@ describe('patch-wasm32.sh & patch-wasm64.sh', () => {
     expect(patched).toContain('-sDEFAULT_PTHREAD_STACK_SIZE=67108864');
     expect(patched).toContain('-sPTHREAD_POOL_SIZE=8');
     expect(patched).toContain('-sEXIT_RUNTIME=0');
-    expect(patched).toContain('emcc -sMEMORY64=1 -mtail-call -c -O3');
-    expect(patched).toContain('emcc -sMEMORY64=1 -mtail-call -O3 -pthread');
+    expect(patched).toContain("'-DCMAKE_C_FLAGS=-sMEMORY64=1 -mtail-call -msimd128'");
+    expect(patched).toContain("'-DCMAKE_CXX_FLAGS=-sMEMORY64=1 -mtail-call -msimd128'");
+    expect(patched).toContain("'-DCMAKE_EXE_LINKER_FLAGS=-sMEMORY64=1 -mtail-call -msimd128'");
+    expect(patched).toContain('emcc -sMEMORY64=1 -mtail-call -msimd128 -c -O3');
+    expect(patched).toContain('emcc -sMEMORY64=1 -mtail-call -msimd128 -O3 -pthread');
     expect(patched).not.toContain('-sMALLOC=mimalloc');
     expect(patched).not.toContain('-sPROXY_TO_PTHREAD=1');
   });
@@ -124,6 +128,7 @@ describe('patch-wasm32.sh & patch-wasm64.sh', () => {
     expect(lspFlags).toContain('-O3');
     expect(lspFlags).toContain('-sMEMORY64=1');
     expect(lspFlags).toContain('-mtail-call');
+    expect(lspFlags).toContain('-msimd128');
     expect(lspFlags).toContain('-sINITIAL_MEMORY=268435456');
     expect(lspFlags).toContain('-sDEFAULT_PTHREAD_STACK_SIZE=33554432');
     expect(lspFlags).toContain('-sPTHREAD_POOL_SIZE=16');
@@ -132,6 +137,7 @@ describe('patch-wasm32.sh & patch-wasm64.sh', () => {
 
     const releaseFlags = dumpFlags('WASM64_PROXY_TO_PTHREAD=0');
     expect(releaseFlags).toContain('-O3');
+    expect(releaseFlags).toContain('-msimd128');
     expect(releaseFlags).toContain('-sINITIAL_MEMORY=536870912');
     expect(releaseFlags).toContain('-sDEFAULT_PTHREAD_STACK_SIZE=67108864');
     expect(releaseFlags).toContain('-sPTHREAD_POOL_SIZE=8');
@@ -139,9 +145,15 @@ describe('patch-wasm32.sh & patch-wasm64.sh', () => {
     expect(releaseFlags).not.toContain('-sPROXY_TO_PTHREAD=1');
 
     const baseFlags = dumpFlags('WASM64_INITIAL_MEMORY=2147483648; WASM64_MALLOC=""');
+    expect(baseFlags).toContain('-msimd128');
     expect(baseFlags).toContain('-sINITIAL_MEMORY=2147483648');
     expect(baseFlags.some((flag) => flag.startsWith('-sMALLOC='))).toBe(false);
     expect(baseFlags).not.toContain('-sPROXY_TO_PTHREAD=1');
+  });
+
+  it('build-wasm64-gmp.sh compiles static GMP with -sMEMORY64=1 and -msimd128', () => {
+    const gmpScript = readFileSync(join(SCRIPTS_DIR, 'build-wasm64-gmp.sh'), 'utf8');
+    expect(gmpScript).toContain('CFLAGS="-O2 -sMEMORY64=1 -msimd128"');
   });
 
   it('link-wasm64-lsp.sh, link-wasm64-release.sh, and patch-wasm32.sh do not invoke wasm-opt with --all-features', () => {
