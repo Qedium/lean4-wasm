@@ -28,28 +28,8 @@ on:
       - 'wasm-foundry/scripts/wasm64-patch-equivalence.ts'
       - 'wasm-foundry/docs/DIVERGENCES.md'
       - '.github/workflows/native-consistency-gate.yml'
+  # 必跑汇总总门禁需要所有 PR 都上报状态；内部通过 plan 分层跳过无关 PR。
   pull_request:
-    paths:
-      - 'src/**'
-      - 'wasm-foundry/scripts/ci/check-abi-diff.ts'
-      - 'wasm-foundry/scripts/ci/ensure-boot.sh'
-      - 'wasm-foundry/scripts/ci/ensure-nanoda.sh'
-      - 'wasm-foundry/scripts/ci/native-build-stage1.sh'
-      - 'wasm-foundry/scripts/ci/native-run-elab.sh'
-      - 'wasm-foundry/scripts/ci/plan-step.sh'
-      - 'wasm-foundry/scripts/ci/plan-verification.ts'
-      - 'wasm-foundry/scripts/ci/run-cpp-sanitizer-gate.ts'
-      - 'wasm-foundry/scripts/ci/verify-dual-checkers.ts'
-      - 'wasm-foundry/scripts/lib/cli.ts'
-      - 'wasm-foundry/scripts/lib/cpp-memory-corpus.ts'
-      - 'wasm-foundry/scripts/lib/differential-fuzz.ts'
-      - 'wasm-foundry/scripts/lib/divergences.ts'
-      - 'wasm-foundry/scripts/lib/entry.ts'
-      - 'wasm-foundry/scripts/lib/fs-guards.ts'
-      - 'wasm-foundry/scripts/lib/patch-equivalence-*.ts'
-      - 'wasm-foundry/scripts/wasm64-patch-equivalence.ts'
-      - 'wasm-foundry/docs/DIVERGENCES.md'
-      - '.github/workflows/native-consistency-gate.yml'
   schedule:
     - cron: '30 19 * * *'
   workflow_dispatch:
@@ -80,6 +60,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: wasm-foundry/scripts
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
@@ -284,3 +266,34 @@ jobs:
             --lib "$GITHUB_WORKSPACE/build-asan/stage1/lib/lean" \
             --summary "$GITHUB_STEP_SUMMARY" \
             --report "$RUNNER_TEMP/cpp-sanitizer-report.json"
+
+  # 必跑汇总总门禁：接入 Protect main required_status_checks，避免 auto-merge 在重型门禁跑完前抢跑合并。
+  summary:
+    name: 原生一致性总门禁
+    needs: [plan, abi-diff, native-consistency, cpp-sanitizer]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: '汇总原生一致性门禁结果'
+        env:
+          PLAN: ${{ needs.plan.result }}
+          ABI: ${{ needs.abi-diff.result }}
+          NATIVE: ${{ needs.native-consistency.result }}
+          SANITIZER: ${{ needs.cpp-sanitizer.result }}
+        run: |
+          set -euo pipefail
+          echo "plan=$PLAN abi-diff=$ABI native-consistency=$NATIVE cpp-sanitizer=$SANITIZER"
+          if [ "$PLAN" != "success" ]; then
+            echo "::error::验证分层 (plan) 必须为 success（实际为 ${PLAN}）"
+            exit 1
+          fi
+          for item in "abi-diff:$ABI" "native-consistency:$NATIVE" "cpp-sanitizer:$SANITIZER"; do
+            name="${item%%:*}"
+            res="${item#*:}"
+            case "$res" in
+              success|skipped) ;;
+              *) echo "::error::上游任务 ${name} 未通过（result=${res}）"; exit 1 ;;
+            esac
+          done
+          echo "原生一致性总门禁通过（未触发的分层为 skipped）"
