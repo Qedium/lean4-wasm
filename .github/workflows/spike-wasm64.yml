@@ -90,7 +90,7 @@ permissions:
 
 concurrency:
   group: spike-wasm64-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'publish' && 'publish' || github.ref_name }}
-  cancel-in-progress: ${{ !(github.event_name == 'workflow_dispatch' && inputs.mode == 'publish') && github.event_name != 'schedule' && !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+  cancel-in-progress: ${{ !(github.event_name == 'workflow_dispatch' && inputs.mode == 'publish') && github.event_name != 'schedule' }}
 
 env:
   # 固定 wasm-llvm commit：跟随默认分支 HEAD 时，patch-wasm64.sh 的锚点替换会随上游改动失效。
@@ -238,14 +238,46 @@ jobs:
           bash scripts/ci/llvm-build.sh fetch
           bash scripts/ci/verify-wasm64-patches.sh
       - name: '缓存 runtime 产物'
+        id: runtime_cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             wasm-foundry/work/build-wasm
             wasm-foundry/work/emcache
           key: wasm64-runtime-v19-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'wasm-foundry/scripts/link-wasm64-*.sh', 'src/CMakeLists.txt', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/library/**', 'src/runtime/**', 'src/util/shell.cpp') }}
+      - name: '安装 ccache（Emscripten 增量编译缓存）'
+        if: steps.runtime_cache.outputs.cache-hit != 'true'
+        run: command -v ccache >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y ccache)
+      - name: '恢复 Emscripten ccache（与原生 ccache 隔离）'
+        id: emcc_ccache
+        if: steps.runtime_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: /home/runner/.cache/ccache-wasm64
+          key: wasm64-emcc-ccache-v1-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'wasm-foundry/scripts/link-wasm64-*.sh', 'src/CMakeLists.txt', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/library/**', 'src/runtime/**', 'src/util/shell.cpp') }}
+          restore-keys: |
+            wasm64-emcc-ccache-v1-
       - name: runtime
-        run: bash scripts/ci/llvm-build.sh emsdk runtime
+        id: runtime_build
+        env:
+          CCACHE_DIR: /home/runner/.cache/ccache-wasm64
+          CCACHE_MAXSIZE: 4G
+          EM_COMPILER_WRAPPER: ccache
+        run: |
+          if command -v ccache >/dev/null 2>&1; then
+            ccache -z || true
+          fi
+          bash scripts/ci/llvm-build.sh emsdk runtime
+          if command -v ccache >/dev/null 2>&1; then
+            ccache -s || true
+          fi
+      - name: '保存 Emscripten ccache'
+        if: always() && steps.runtime_cache.outputs.cache-hit != 'true' && steps.emcc_ccache.outputs.cache-hit != 'true' && steps.runtime_build.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: /home/runner/.cache/ccache-wasm64
+          key: wasm64-emcc-ccache-v1-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'wasm-foundry/scripts/link-wasm64-*.sh', 'src/CMakeLists.txt', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/library/**', 'src/runtime/**', 'src/util/shell.cpp') }}
       - name: '缓存 cgen（机器生成的 C 源码）'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
@@ -300,15 +332,47 @@ jobs:
           path: wasm-foundry/work/cgen
           key: wasm64-cgen-v5-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'src/Lean/Meta/WHNF.lean', 'src/Lean/Meta/Tactic/Simp/Main.lean') }}
       - name: '缓存 objects'
+        id: obj_cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: wasm-foundry/work/obj
           key: wasm64-obj-v13-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'wasm-foundry/scripts/link-wasm64-*.sh', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/runtime/**', 'src/Lean/Meta/WHNF.lean', 'src/Lean/Meta/Tactic/Simp/Main.lean') }}
+      - name: '安装 ccache（Emscripten objects 增量编译缓存）'
+        if: steps.obj_cache.outputs.cache-hit != 'true'
+        run: command -v ccache >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y ccache)
+      - name: '恢复 Emscripten objects ccache'
+        id: obj_ccache
+        if: steps.obj_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: /home/runner/.cache/ccache-wasm64
+          key: wasm64-emcc-obj-ccache-v1-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'wasm-foundry/scripts/link-wasm64-*.sh', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/runtime/**', 'src/Lean/Meta/WHNF.lean', 'src/Lean/Meta/Tactic/Simp/Main.lean') }}
+          restore-keys: |
+            wasm64-emcc-obj-ccache-v1-
+            wasm64-emcc-ccache-v1-
       - name: '写入 emsdk 路径'
         run: bash scripts/ci/llvm-build.sh emsdk
       - name: objects
         id: objects
-        run: bash scripts/ci/llvm-build.sh objects
+        env:
+          CCACHE_DIR: /home/runner/.cache/ccache-wasm64
+          CCACHE_MAXSIZE: 4G
+          EM_COMPILER_WRAPPER: ccache
+        run: |
+          if command -v ccache >/dev/null 2>&1; then
+            ccache -z || true
+          fi
+          bash scripts/ci/llvm-build.sh objects
+          if command -v ccache >/dev/null 2>&1; then
+            ccache -s || true
+          fi
+      - name: '保存 Emscripten objects ccache'
+        if: always() && steps.obj_cache.outputs.cache-hit != 'true' && steps.obj_ccache.outputs.cache-hit != 'true' && steps.objects.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: /home/runner/.cache/ccache-wasm64
+          key: wasm64-emcc-obj-ccache-v1-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'wasm-foundry/scripts/link-wasm64-*.sh', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/runtime/**', 'src/Lean/Meta/WHNF.lean', 'src/Lean/Meta/Tactic/Simp/Main.lean') }}
       - name: '立即保存 objects 缓存'
         if: always() && steps.objects.outcome == 'success'
         continue-on-error: true
