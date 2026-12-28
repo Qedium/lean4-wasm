@@ -1,6 +1,8 @@
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { computeRuntimeCacheKey } from './lib/cache-key.ts';
 import {
@@ -8,6 +10,8 @@ import {
   syncRuntimeManifestFile,
   type RuntimeManifest,
 } from './sync-runtime-manifest.ts';
+
+const SCRIPT_PATH = join(dirname(fileURLToPath(import.meta.url)), 'sync-runtime-manifest.ts');
 
 const makeWasm64 = (
   cacheKey: string,
@@ -236,5 +240,103 @@ describe('sync-runtime-manifest', () => {
     expect(() => mergeRuntimeManifest(stagingDepIndexSource, undefined)).toThrow(
       /wasm-lean4-staging/,
     );
+  });
+
+  it('保留扩展的资产 key 发生漂移时准确报告 changed=true、不原地篡改入参且 --check 非零退出', () => {
+    const source = makeWasm64('w64-base', [
+      {
+        id: 'std',
+        label: 'Std / Lean',
+        requires: [],
+        assets: [
+          {
+            name: 'lean-std-64.index.json',
+            key: 'wasm-lean4/4.36.0-w64-base/std.json',
+            bytes: 120,
+            sha256: 'b'.repeat(64),
+          },
+        ],
+      },
+    ]);
+    const synced = mergeRuntimeManifest(
+      source,
+      makeWasm64('w64-base', [
+        {
+          id: 'std',
+          label: 'Std / Lean',
+          requires: [],
+          assets: [
+            {
+              name: 'lean-std-64.index.json',
+              key: 'wasm-lean4/4.36.0-w64-base/std.json',
+              bytes: 120,
+              sha256: 'b'.repeat(64),
+            },
+          ],
+        },
+        {
+          id: 'mathlib-full',
+          label: 'Mathlib 4',
+          mode: 'on-demand',
+          requires: ['std'],
+          assets: [
+            {
+              name: 'mathlib-full.index.json',
+              key: 'wasm-lean4/4.36.0-w64-base/mf.json',
+              bytes: 240,
+              sha256: 'c'.repeat(64),
+            },
+          ],
+          depIndexAsset: {
+            name: 'mathlib-full.deps.json',
+            key: 'wasm-lean4/4.36.0-w64-base/mf.deps.json',
+            bytes: 80,
+            sha256: 'd'.repeat(64),
+          },
+        },
+      ]),
+    );
+
+    // 构造仅保留扩展 key 漂移的目标清单（顶层 assets 与 cacheKey 均已匹配）
+    const driftedTarget = structuredClone(synced.manifest) as unknown as {
+      extensions: Array<{
+        assets: Array<{ key: string }>;
+        depIndexAsset?: { key: string };
+      }>;
+    };
+    const originalAssetKey = 'wasm-lean4/stale-prefix/mf.json';
+    const originalDepKey = 'wasm-lean4/stale-prefix/mf.deps.json';
+    driftedTarget.extensions[1]!.assets[0]!.key = originalAssetKey;
+    driftedTarget.extensions[1]!.depIndexAsset!.key = originalDepKey;
+
+    const merged = mergeRuntimeManifest(source, driftedTarget);
+    expect(merged.changed).toBe(true);
+    // 调用方传入的 target 对象不得被原地修改
+    expect(driftedTarget.extensions[1]!.assets[0]!.key).toBe(originalAssetKey);
+    expect(driftedTarget.extensions[1]!.depIndexAsset!.key).toBe(originalDepKey);
+    expect(merged.manifest.extensions?.[1]?.assets[0]?.key).toBe(
+      `wasm-lean4/4.36.0-${merged.newCacheKey}/mf.json`,
+    );
+
+    const dir = mkdtempSync(join(tmpdir(), 'sync-manifest-drift-'));
+    try {
+      const sourcePath = join(dir, 'source.json');
+      const targetPath = join(dir, 'target.json');
+      writeFileSync(sourcePath, `${JSON.stringify(source, null, 2)}\n`);
+      writeFileSync(targetPath, `${JSON.stringify(driftedTarget, null, 2)}\n`);
+
+      const cli = spawnSync(
+        process.execPath,
+        [SCRIPT_PATH, '--source', sourcePath, '--target', targetPath, '--check'],
+        {
+          encoding: 'utf8',
+          env: { ...process.env, GITHUB_REF: 'refs/heads/main' },
+        },
+      );
+      expect(cli.status).not.toBe(0);
+      expect(cli.stderr).toContain('存在漂移');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
