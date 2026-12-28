@@ -1,0 +1,13 @@
+{
+  "exact": [
+    ".github/anti-tamper.json"
+  ],
+  "botExemptions": [
+    {
+      "author": "dependabot[bot]",
+      "branchPrefix": "dependabot/npm_and_yarn/",
+      "paths": ["wasm-foundry/package.json", "wasm-foundry/pnpm-lock.yaml"],
+      "reason": "dependabot-npm-lockfile"
+    }
+  ]
+}
