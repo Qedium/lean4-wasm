@@ -56,6 +56,7 @@ import {
   resolveModelScopeRepoForRoute,
   selectPrunableReleaseDirs,
   resolveReleaseRoute,
+  toModelScopeAssetName,
 } from './lib/release-paths.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -231,7 +232,7 @@ const localFileOf = (asset) => {
 const repoPrefix = repoType === 'model' ? 'models' : 'datasets';
 
 const remoteUrl = (name) =>
-  `https://modelscope.cn/${repoPrefix}/${repo}/resolve/${repoBranch}/${rootDir}/${name}`;
+  `https://modelscope.cn/${repoPrefix}/${repo}/resolve/${repoBranch}/${rootDir}/${toModelScopeAssetName(name)}`;
 const repoUrl = `https://www.modelscope.cn/${repoPrefix}/${repo}.git`;
 
 // token 只通过环境变量交给 git 的临时 credential helper，不拼进 URL，
@@ -692,7 +693,7 @@ https://modelscope.cn/${repoPrefix}/${repo}/resolve/${repoBranch}/${rootDir}/<na
   copyFileSync(localLicense, join(work, 'LICENSE'));
 
   mkdirSync(join(work, rootDir), { recursive: true });
-  const sums = `${allAssets.map((asset) => `${asset.sha256}  ${asset.name}`).join('\n')}\n`;
+  const sums = `${allAssets.map((asset) => `${asset.sha256}  ${toModelScopeAssetName(asset.name)}`).join('\n')}\n`;
   writeFileSync(join(work, rootDir, 'SHA256SUMS'), sums);
 };
 
@@ -800,7 +801,8 @@ const upload = async () => {
     mkdirSync(target, { recursive: true });
     for (const asset of orderAssetsPointerLast(selectedAssets)) {
       const safeName = assertSafeAssetBasename(asset.name);
-      const destination = join(target, safeName);
+      const mirrorName = toModelScopeAssetName(safeName);
+      const destination = join(target, mirrorName);
       if (existsSync(destination)) {
         const raw = readFileSync(destination);
         const pointerText = raw.toString('utf8');
@@ -813,7 +815,7 @@ const upload = async () => {
         });
         if (verdict === 'skip') continue;
         if (verdict === 'conflict') {
-          fail(`${rootDir}/${asset.name} 已存在且字节/哈希不一致，拒绝原地覆盖不可变对象`);
+          fail(`${rootDir}/${mirrorName} 已存在且字节/哈希不一致，拒绝原地覆盖不可变对象`);
         }
       }
       copyFileSync(localFileOf(asset), destination);
@@ -916,7 +918,8 @@ export const verifyModelScopeHeadAsset = ({
     throw new Error(`${asset?.name ?? '(unknown)'} 预期字节数非法: ${String(asset?.bytes)}`);
   }
   const safeName = assertSafeAssetBasename(asset.name);
-  const raw = execCmdBuffer('git', ['show', `HEAD:${rootDir}/${safeName}`], {
+  const mirrorName = toModelScopeAssetName(safeName);
+  const raw = execCmdBuffer('git', ['show', `HEAD:${rootDir}/${mirrorName}`], {
     cwd: workDir,
     env,
     maxBuffer: Math.max(MIN_GIT_SHOW_MAX_BUFFER, asset.bytes + 1024),
