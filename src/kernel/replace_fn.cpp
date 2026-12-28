@@ -4,6 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 
 Author: Leonardo de Moura
 */
+#include <cstdint>
 #include <vector>
 #include <memory>
 #include <utility>
@@ -23,141 +24,168 @@ class replace_rec_fn {
     std::function<optional<expr>(expr const &, unsigned)> m_f;
     bool                                                  m_use_cache;
 
-    expr save_result(expr const & e, unsigned offset, expr r, bool shared) {
+    expr save_result(lean_object * e_raw, unsigned offset, expr r, bool shared) {
         if (shared)
-            m_cache.insert(mk_pair(mk_pair(e.raw(), offset), r));
+            m_cache.insert(mk_pair(mk_pair(e_raw, offset), r));
         return r;
     }
 
     // 与 replace_fn 相同的堆栈化后序遍历，额外携带 binder 深度 offset。
     //
-    // `shared` 必须在表达式被复制进 frame 之前算好：frame 自己持有的那份引用
-    // 会把引用计数从 1 抬到 2。若沿用递归版在 apply 入口判断，每个节点都会被
-    // 误判成共享，等于关掉 is_likely_unshared 的免缓存快路径。
+    // `e` 以借用指针形式存放（根节点 `e0` 钉住整棵不可变输入 DAG），避免入栈时
+    // 抬高引用计数而误触发 `is_likely_unshared` 失效；`c0`/`c1` 用默认零分配的
+    // `object_ref`（`box(0)` 哨兵），最多只需暂存 2 个子节点（`Let` 第 3 个直接用 `*result`）。
     struct frame {
-        expr e;
-        unsigned offset;
-        unsigned state;
-        bool shared;
-        // 用 optional 而不是 expr：expr 的默认构造会去建一个 dummy 常量。
-        optional<expr> c0, c1, c2;
-        frame(expr e, unsigned offset, bool shared)
-            : e(std::move(e)), offset(offset), state(0), shared(shared) {}
+        lean_object * e;
+        object_ref c0;
+        object_ref c1;
+        uint32_t offset;
+        uint8_t flags; // bits [0..1]: state (0..3), bit 2: shared
+
+        frame(lean_object * e, unsigned offset, bool shared) noexcept
+            : e(e), offset(offset), flags(shared ? 4u : 0u) {}
+
+        unsigned state() const noexcept { return flags & 3u; }
+        bool shared() const noexcept { return (flags & 4u) != 0; }
+        void set_state(unsigned s) noexcept { flags = static_cast<uint8_t>((flags & 4u) | (s & 3u)); }
+    };
+    static_assert(sizeof(frame) == (sizeof(void *) == 8 ? 32 : 20), "replace_rec_fn::frame layout");
+
+    struct stack_guard {
+        std::vector<frame> & stack;
+        size_t base;
+        ~stack_guard() {
+            while (stack.size() > base)
+                stack.pop_back();
+        }
     };
 
     bool wants_cache(expr const & e) const { return m_use_cache && !is_likely_unshared(e); }
 
     expr apply(expr const & e0, unsigned offset0) {
-        std::vector<frame> stack;
-        stack.reserve(32);
+        // 线程局部 watermark 栈：支持 `m_f` 回调同线程重入 `replace()`，绝不调用 clear()。
+        static thread_local std::vector<frame> tls_stack;
+        if (tls_stack.capacity() < 32)
+            tls_stack.reserve(32);
+        const size_t base = tls_stack.size();
+        stack_guard guard { tls_stack, base };
+
         bool root_shared = wants_cache(e0);
-        stack.emplace_back(e0, offset0, root_shared);
+        tls_stack.emplace_back(e0.raw(), offset0, root_shared);
         optional<expr> result;
 
         auto push_child = [&](expr const & child_ref, unsigned offset) {
             bool child_shared = wants_cache(child_ref);
-            expr child = child_ref;
-            stack.emplace_back(std::move(child), offset, child_shared);
+            tls_stack.emplace_back(child_ref.raw(), offset, child_shared);
         };
 
-        while (!stack.empty()) {
-            size_t fi = stack.size() - 1;
-            if (stack[fi].state == 0) {
-                if (stack[fi].shared) {
-                    auto it = m_cache.find(mk_pair(stack[fi].e.raw(), stack[fi].offset));
+        while (tls_stack.size() > base) {
+            size_t fi = tls_stack.size() - 1;
+            lean_object * e_raw = tls_stack[fi].e;
+            expr const & cur_e = TO_REF(expr, e_raw);
+            unsigned offset = tls_stack[fi].offset;
+            bool shared = tls_stack[fi].shared();
+
+            if (tls_stack[fi].state() == 0) {
+                if (shared) {
+                    auto it = m_cache.find(mk_pair(e_raw, offset));
                     if (it != m_cache.end()) {
                         result = it->second;
-                        stack.pop_back();
+                        tls_stack.pop_back();
                         continue;
                     }
                 }
 
-                if (optional<expr> r = m_f(stack[fi].e, stack[fi].offset)) {
-                    result = save_result(stack[fi].e, stack[fi].offset, std::move(*r), stack[fi].shared);
-                    stack.pop_back();
+                if (optional<expr> r = m_f(cur_e, offset)) {
+                    result = save_result(e_raw, offset, std::move(*r), shared);
+                    tls_stack.pop_back();
                     continue;
                 }
 
-                unsigned offset = stack[fi].offset;
-                switch (stack[fi].e.kind()) {
+                switch (cur_e.kind()) {
                 case expr_kind::Const: case expr_kind::Sort:
                 case expr_kind::BVar:  case expr_kind::Lit:
                 case expr_kind::MVar:  case expr_kind::FVar:
-                    result = save_result(stack[fi].e, offset, stack[fi].e, stack[fi].shared);
-                    stack.pop_back();
+                    result = save_result(e_raw, offset, cur_e, shared);
+                    tls_stack.pop_back();
                     break;
                 case expr_kind::MData:
-                    stack[fi].state = 1;
-                    push_child(mdata_expr(stack[fi].e), offset);
+                    tls_stack[fi].set_state(1);
+                    push_child(mdata_expr(cur_e), offset);
                     break;
                 case expr_kind::Proj:
-                    stack[fi].state = 1;
-                    push_child(proj_expr(stack[fi].e), offset);
+                    tls_stack[fi].set_state(1);
+                    push_child(proj_expr(cur_e), offset);
                     break;
                 case expr_kind::App:
-                    stack[fi].state = 1;
-                    push_child(app_fn(stack[fi].e), offset);
+                    tls_stack[fi].set_state(1);
+                    push_child(app_fn(cur_e), offset);
                     break;
                 case expr_kind::Pi: case expr_kind::Lambda:
-                    stack[fi].state = 1;
-                    push_child(binding_domain(stack[fi].e), offset);
+                    tls_stack[fi].set_state(1);
+                    push_child(binding_domain(cur_e), offset);
                     break;
                 case expr_kind::Let:
-                    stack[fi].state = 1;
-                    push_child(let_type(stack[fi].e), offset);
+                    tls_stack[fi].set_state(1);
+                    push_child(let_type(cur_e), offset);
                     break;
                 }
                 continue;
             }
 
             lean_assert(result);
-            unsigned offset = stack[fi].offset;
-            switch (stack[fi].e.kind()) {
-            case expr_kind::MData:
-                stack[fi].c0 = *result;
-                result = save_result(stack[fi].e, offset, update_mdata(stack[fi].e, *stack[fi].c0), stack[fi].shared);
-                stack.pop_back();
+            switch (cur_e.kind()) {
+            case expr_kind::MData: {
+                expr new_e = update_mdata(cur_e, *result);
+                result = save_result(e_raw, offset, std::move(new_e), shared);
+                tls_stack.pop_back();
                 break;
-            case expr_kind::Proj:
-                stack[fi].c0 = *result;
-                result = save_result(stack[fi].e, offset, update_proj(stack[fi].e, *stack[fi].c0), stack[fi].shared);
-                stack.pop_back();
+            }
+            case expr_kind::Proj: {
+                expr new_e = update_proj(cur_e, *result);
+                result = save_result(e_raw, offset, std::move(new_e), shared);
+                tls_stack.pop_back();
                 break;
+            }
             case expr_kind::App:
-                if (stack[fi].state == 1) {
-                    stack[fi].c0 = *result;
-                    stack[fi].state = 2;
-                    push_child(app_arg(stack[fi].e), offset);
+                if (tls_stack[fi].state() == 1) {
+                    tls_stack[fi].c0 = std::move(*result);
+                    tls_stack[fi].set_state(2);
+                    push_child(app_arg(cur_e), offset);
                 } else {
-                    stack[fi].c1 = *result;
-                    result = save_result(stack[fi].e, offset, update_app(stack[fi].e, *stack[fi].c0, *stack[fi].c1), stack[fi].shared);
-                    stack.pop_back();
+                    lean_object * c0_raw = tls_stack[fi].c0.raw();
+                    expr new_e = update_app(cur_e, TO_REF(expr, c0_raw), *result);
+                    result = save_result(e_raw, offset, std::move(new_e), shared);
+                    tls_stack.pop_back();
                 }
                 break;
             case expr_kind::Pi: case expr_kind::Lambda:
-                if (stack[fi].state == 1) {
-                    stack[fi].c0 = *result;
-                    stack[fi].state = 2;
-                    push_child(binding_body(stack[fi].e), offset + 1);
+                if (tls_stack[fi].state() == 1) {
+                    tls_stack[fi].c0 = std::move(*result);
+                    tls_stack[fi].set_state(2);
+                    push_child(binding_body(cur_e), offset + 1);
                 } else {
-                    stack[fi].c1 = *result;
-                    result = save_result(stack[fi].e, offset, update_binding(stack[fi].e, *stack[fi].c0, *stack[fi].c1), stack[fi].shared);
-                    stack.pop_back();
+                    lean_object * c0_raw = tls_stack[fi].c0.raw();
+                    expr new_e = update_binding(cur_e, TO_REF(expr, c0_raw), *result);
+                    result = save_result(e_raw, offset, std::move(new_e), shared);
+                    tls_stack.pop_back();
                 }
                 break;
             case expr_kind::Let:
-                if (stack[fi].state == 1) {
-                    stack[fi].c0 = *result;
-                    stack[fi].state = 2;
-                    push_child(let_value(stack[fi].e), offset);
-                } else if (stack[fi].state == 2) {
-                    stack[fi].c1 = *result;
-                    stack[fi].state = 3;
-                    push_child(let_body(stack[fi].e), offset + 1);
+                if (tls_stack[fi].state() == 1) {
+                    tls_stack[fi].c0 = std::move(*result);
+                    tls_stack[fi].set_state(2);
+                    push_child(let_value(cur_e), offset);
+                } else if (tls_stack[fi].state() == 2) {
+                    tls_stack[fi].c1 = std::move(*result);
+                    tls_stack[fi].set_state(3);
+                    push_child(let_body(cur_e), offset + 1);
                 } else {
-                    stack[fi].c2 = *result;
-                    result = save_result(stack[fi].e, offset, update_let(stack[fi].e, *stack[fi].c0, *stack[fi].c1, *stack[fi].c2), stack[fi].shared);
-                    stack.pop_back();
+                    lean_object * c0_raw = tls_stack[fi].c0.raw();
+                    lean_object * c1_raw = tls_stack[fi].c1.raw();
+                    expr new_e = update_let(cur_e, TO_REF(expr, c0_raw), TO_REF(expr, c1_raw), *result);
+                    result = save_result(e_raw, offset, std::move(new_e), shared);
+                    tls_stack.pop_back();
                 }
                 break;
             default:
@@ -165,7 +193,7 @@ class replace_rec_fn {
             }
         }
         lean_assert(result);
-        return *result;
+        return std::move(*result);
     }
 public:
     template<typename F>
@@ -182,142 +210,167 @@ class replace_fn {
     lean::unordered_map<lean_object *, expr> m_cache;
     lean_object * m_f;
 
-    expr save_result(expr const & e, expr const & r, bool shared) {
+    expr save_result(lean_object * e_raw, expr r, bool shared) {
         if (shared)
-            m_cache.insert(mk_pair(e.raw(), r));
+            m_cache.insert(mk_pair(e_raw, r));
         return r;
     }
 
     // wasm64 的浏览器 worker 只有约 1 MB 原生栈（Memory64 不会放大调用栈），
-    // 递归遍历深表达式会直接爆栈。这里改用显式堆栈做后序遍历：语义与递归版一致
-    // （先回调 f，再递归子节点），但栈深度由堆承载，不再受 V8 原生栈限制。
-    //
-    // `shared` 必须在表达式被复制进 frame 之前算好：frame 自己持有的那份引用
-    // 会把引用计数从 1 抬到 2。若沿用递归版在 apply 入口调用 is_shared，
-    // 每个节点都会被误判成共享，导致整棵表达式树都写进 m_cache。
+    // 递归遍历深表达式会直接爆栈。这里改用线程局部 watermark 显式堆栈做后序遍历：
+    // 语义与递归版一致（先回调 f，再递归子节点），支持 `lean_apply_1` 同线程重入。
+    // `e` 借用自被根节点钉住的不可变 DAG，不额外抬高引用计数；`c0`/`c1` 为零分配哨兵 `object_ref`。
     struct frame {
-        expr e;
-        unsigned state;
-        bool shared;
-        // 用 optional 而不是 expr：expr 的默认构造会去建一个 dummy 常量。
-        optional<expr> c0, c1, c2;
-        frame(expr e, bool shared):e(std::move(e)), state(0), shared(shared) {}
+        lean_object * e;
+        object_ref c0;
+        object_ref c1;
+        uint8_t flags; // bits [0..1]: state (0..3), bit 2: shared
+
+        frame(lean_object * e, bool shared) noexcept
+            : e(e), flags(shared ? 4u : 0u) {}
+
+        unsigned state() const noexcept { return flags & 3u; }
+        bool shared() const noexcept { return (flags & 4u) != 0; }
+        void set_state(unsigned s) noexcept { flags = static_cast<uint8_t>((flags & 4u) | (s & 3u)); }
+    };
+    static_assert(sizeof(frame) == (sizeof(void *) == 8 ? 32 : 16), "replace_fn::frame layout");
+
+    struct stack_guard {
+        std::vector<frame> & stack;
+        size_t base;
+        ~stack_guard() {
+            while (stack.size() > base)
+                stack.pop_back();
+        }
     };
 
     expr apply(expr const & e0) {
-        std::vector<frame> stack;
-        stack.reserve(32);
+        static thread_local std::vector<frame> tls_stack;
+        if (tls_stack.capacity() < 32)
+            tls_stack.reserve(32);
+        const size_t base = tls_stack.size();
+        stack_guard guard { tls_stack, base };
+
         bool root_shared = is_shared(e0);
-        stack.emplace_back(e0, root_shared);
+        tls_stack.emplace_back(e0.raw(), root_shared);
         optional<expr> result;
 
         auto push_child = [&](expr const & child_ref) {
             bool child_shared = is_shared(child_ref);
-            expr child = child_ref;
-            stack.emplace_back(std::move(child), child_shared);
+            tls_stack.emplace_back(child_ref.raw(), child_shared);
         };
 
-        while (!stack.empty()) {
-            size_t fi = stack.size() - 1;
-            if (stack[fi].state == 0) {
-                if (stack[fi].shared) {
-                    auto it = m_cache.find(stack[fi].e.raw());
+        while (tls_stack.size() > base) {
+            size_t fi = tls_stack.size() - 1;
+            lean_object * e_raw = tls_stack[fi].e;
+            expr const & cur_e = TO_REF(expr, e_raw);
+            bool shared = tls_stack[fi].shared();
+
+            if (tls_stack[fi].state() == 0) {
+                if (shared) {
+                    auto it = m_cache.find(e_raw);
                     if (it != m_cache.end()) {
                         result = it->second;
-                        stack.pop_back();
+                        tls_stack.pop_back();
                         continue;
                     }
                 }
 
-                lean_inc(stack[fi].e.raw());
+                lean_inc(e_raw);
                 lean_inc_ref(m_f);
-                lean_object * r = lean_apply_1(m_f, stack[fi].e.raw());
+                lean_object * r = lean_apply_1(m_f, e_raw);
                 if (!lean_is_scalar(r)) {
                     expr e_new(lean_ctor_get(r, 0), true);
                     lean_dec_ref(r);
-                    result = save_result(stack[fi].e, e_new, stack[fi].shared);
-                    stack.pop_back();
+                    result = save_result(e_raw, std::move(e_new), shared);
+                    tls_stack.pop_back();
                     continue;
                 }
 
-                switch (stack[fi].e.kind()) {
+                switch (cur_e.kind()) {
                 case expr_kind::Const: case expr_kind::Sort:
                 case expr_kind::BVar:  case expr_kind::Lit:
                 case expr_kind::MVar:  case expr_kind::FVar:
-                    result = save_result(stack[fi].e, stack[fi].e, stack[fi].shared);
-                    stack.pop_back();
+                    result = save_result(e_raw, cur_e, shared);
+                    tls_stack.pop_back();
                     break;
                 case expr_kind::MData:
-                    stack[fi].state = 1;
-                    push_child(mdata_expr(stack[fi].e));
+                    tls_stack[fi].set_state(1);
+                    push_child(mdata_expr(cur_e));
                     break;
                 case expr_kind::Proj:
-                    stack[fi].state = 1;
-                    push_child(proj_expr(stack[fi].e));
+                    tls_stack[fi].set_state(1);
+                    push_child(proj_expr(cur_e));
                     break;
                 case expr_kind::App:
-                    stack[fi].state = 1;
-                    push_child(app_fn(stack[fi].e));
+                    tls_stack[fi].set_state(1);
+                    push_child(app_fn(cur_e));
                     break;
                 case expr_kind::Pi: case expr_kind::Lambda:
-                    stack[fi].state = 1;
-                    push_child(binding_domain(stack[fi].e));
+                    tls_stack[fi].set_state(1);
+                    push_child(binding_domain(cur_e));
                     break;
                 case expr_kind::Let:
-                    stack[fi].state = 1;
-                    push_child(let_type(stack[fi].e));
+                    tls_stack[fi].set_state(1);
+                    push_child(let_type(cur_e));
                     break;
                 }
                 continue;
             }
 
             lean_assert(result);
-            switch (stack[fi].e.kind()) {
-            case expr_kind::MData:
-                stack[fi].c0 = *result;
-                result = save_result(stack[fi].e, update_mdata(stack[fi].e, *stack[fi].c0), stack[fi].shared);
-                stack.pop_back();
+            switch (cur_e.kind()) {
+            case expr_kind::MData: {
+                expr new_e = update_mdata(cur_e, *result);
+                result = save_result(e_raw, std::move(new_e), shared);
+                tls_stack.pop_back();
                 break;
-            case expr_kind::Proj:
-                stack[fi].c0 = *result;
-                result = save_result(stack[fi].e, update_proj(stack[fi].e, *stack[fi].c0), stack[fi].shared);
-                stack.pop_back();
+            }
+            case expr_kind::Proj: {
+                expr new_e = update_proj(cur_e, *result);
+                result = save_result(e_raw, std::move(new_e), shared);
+                tls_stack.pop_back();
                 break;
+            }
             case expr_kind::App:
-                if (stack[fi].state == 1) {
-                    stack[fi].c0 = *result;
-                    stack[fi].state = 2;
-                    push_child(app_arg(stack[fi].e));
+                if (tls_stack[fi].state() == 1) {
+                    tls_stack[fi].c0 = std::move(*result);
+                    tls_stack[fi].set_state(2);
+                    push_child(app_arg(cur_e));
                 } else {
-                    stack[fi].c1 = *result;
-                    result = save_result(stack[fi].e, update_app(stack[fi].e, *stack[fi].c0, *stack[fi].c1), stack[fi].shared);
-                    stack.pop_back();
+                    lean_object * c0_raw = tls_stack[fi].c0.raw();
+                    expr new_e = update_app(cur_e, TO_REF(expr, c0_raw), *result);
+                    result = save_result(e_raw, std::move(new_e), shared);
+                    tls_stack.pop_back();
                 }
                 break;
             case expr_kind::Pi: case expr_kind::Lambda:
-                if (stack[fi].state == 1) {
-                    stack[fi].c0 = *result;
-                    stack[fi].state = 2;
-                    push_child(binding_body(stack[fi].e));
+                if (tls_stack[fi].state() == 1) {
+                    tls_stack[fi].c0 = std::move(*result);
+                    tls_stack[fi].set_state(2);
+                    push_child(binding_body(cur_e));
                 } else {
-                    stack[fi].c1 = *result;
-                    result = save_result(stack[fi].e, update_binding(stack[fi].e, *stack[fi].c0, *stack[fi].c1), stack[fi].shared);
-                    stack.pop_back();
+                    lean_object * c0_raw = tls_stack[fi].c0.raw();
+                    expr new_e = update_binding(cur_e, TO_REF(expr, c0_raw), *result);
+                    result = save_result(e_raw, std::move(new_e), shared);
+                    tls_stack.pop_back();
                 }
                 break;
             case expr_kind::Let:
-                if (stack[fi].state == 1) {
-                    stack[fi].c0 = *result;
-                    stack[fi].state = 2;
-                    push_child(let_value(stack[fi].e));
-                } else if (stack[fi].state == 2) {
-                    stack[fi].c1 = *result;
-                    stack[fi].state = 3;
-                    push_child(let_body(stack[fi].e));
+                if (tls_stack[fi].state() == 1) {
+                    tls_stack[fi].c0 = std::move(*result);
+                    tls_stack[fi].set_state(2);
+                    push_child(let_value(cur_e));
+                } else if (tls_stack[fi].state() == 2) {
+                    tls_stack[fi].c1 = std::move(*result);
+                    tls_stack[fi].set_state(3);
+                    push_child(let_body(cur_e));
                 } else {
-                    stack[fi].c2 = *result;
-                    result = save_result(stack[fi].e, update_let(stack[fi].e, *stack[fi].c0, *stack[fi].c1, *stack[fi].c2), stack[fi].shared);
-                    stack.pop_back();
+                    lean_object * c0_raw = tls_stack[fi].c0.raw();
+                    lean_object * c1_raw = tls_stack[fi].c1.raw();
+                    expr new_e = update_let(cur_e, TO_REF(expr, c0_raw), TO_REF(expr, c1_raw), *result);
+                    result = save_result(e_raw, std::move(new_e), shared);
+                    tls_stack.pop_back();
                 }
                 break;
             default:
@@ -325,7 +378,7 @@ class replace_fn {
             }
         }
         lean_assert(result);
-        return *result;
+        return std::move(*result);
     }
 public:
     replace_fn(lean_object * f):m_f(f) {}
