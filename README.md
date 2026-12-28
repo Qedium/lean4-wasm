@@ -4,7 +4,7 @@
 
 Docs: [简体中文](wasm-foundry/README.md) | [English](wasm-foundry/README.en.md) · Browser IDE: [Qedium/lean-init-ide](https://github.com/Qedium/lean-init-ide)
 
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25445877.svg)](https://doi.org/10.5281/zenodo.25445877)
+DOI: [10.5281/zenodo.25445877](https://doi.org/10.5281/zenodo.25445877)
 
 > An ABI-compatible WebAssembly soft fork of `leanprover/lean4` (`v4.36.0`) powering the browser Lean 4 compiler and LSP runtime in [Qedium/lean-init-ide](https://github.com/Qedium/lean-init-ide).
 
