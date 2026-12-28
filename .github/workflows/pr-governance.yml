@@ -11,7 +11,8 @@ permissions:
 
 concurrency:
   group: pr-governance-${{ github.ref }}
-  cancel-in-progress: true
+  # 带 --label 创建 PR 会连发 opened + labeled；若开启取消会留下 CANCELLED 僵尸状态卡住 Ruleset。
+  cancel-in-progress: false
 
 jobs:
   governance:
