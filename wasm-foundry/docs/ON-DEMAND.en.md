@@ -148,7 +148,7 @@ asset layers.
 ## 5. Relationship to wasm32 / wasm64
 
 - **wasm32 production entry point**: targets universal compatibility and school computer labs with `Init` plus on-demand `Std` / `Batteries` (and planned lightweight teaching/verification libraries such as `Aesop`, `Plausible`, `Qq`, and `Duper`), avoiding the 4 GiB address-space limit. The `core-tactics` mode of `spike-wasm64` builds and gates the smaller tactic subset.
-- **wasm64 experimental entry point**: Memory64 is linked with an **8 GiB** ceiling (`-sMAXIMUM_MEMORY=8589934592`), directly reusing official 64-bit precompiled caches to serve **full Mathlib 4 on demand (10,035 modules / 130 chunks)** (`mathlib-full`, published to Cloudflare R2 and ModelScope). Because the private scope is only needed when compiling a module itself, downstream on-demand sessions never need to fetch the full archive.
+- **wasm64 experimental entry point**: Memory64 is linked with a **16 GiB** ceiling (`-sMAXIMUM_MEMORY=17179869184`), directly reusing official 64-bit precompiled caches to serve **full Mathlib 4 on demand (10,035 modules / 130 chunks)** (`mathlib-full`, published to Cloudflare R2 and ModelScope). Because the private scope is only needed when compiling a module itself, downstream on-demand sessions never need to fetch the full archive.
 
 ## 6. Reproduce and next steps
 

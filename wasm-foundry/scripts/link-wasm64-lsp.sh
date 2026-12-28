@@ -35,7 +35,7 @@ fi
 mkdir -p "$DIST"
 
 # 相对于 wasm64-linker-profile.sh 基线的 LSP 目标显式覆盖：
-# - INITIAL_MEMORY=268435456 (256 MiB，基线 512 MiB)：与 wasm32 生产一致，按需扩展到 8 GiB，
+# - INITIAL_MEMORY=268435456 (256 MiB，基线 512 MiB)：与 wasm32 生产一致，按需扩展到 16 GiB，
 #   小文件不再无谓提交 512 MiB 线性内存，前端也能真实观测到 memory.grow。
 # - DEFAULT_PTHREAD_STACK_SIZE=33554432 (32 MiB，基线 64 MiB)：降低多 worker 驻留栈内存。
 # - PTHREAD_POOL_SIZE=16 (基线 8)：与 wasm32 线上已验证的 16 对齐，避免 48 个预创建 Worker
