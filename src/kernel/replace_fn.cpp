@@ -14,6 +14,22 @@ Author: Leonardo de Moura
 namespace lean {
 namespace {
 
+#ifndef LEAN_NOINLINE
+#if defined(__GNUC__) || defined(__clang__)
+#define LEAN_NOINLINE __attribute__((noinline))
+#else
+#define LEAN_NOINLINE
+#endif
+#endif
+
+#ifndef LEAN_COLD_NOINLINE
+#if defined(__GNUC__) || defined(__clang__)
+#define LEAN_COLD_NOINLINE __attribute__((noinline, cold))
+#else
+#define LEAN_COLD_NOINLINE
+#endif
+#endif
+
 inline std::size_t mix_hash(std::size_t h) noexcept {
     if constexpr (sizeof(std::size_t) >= 8) {
         h ^= h >> 30;
@@ -78,7 +94,7 @@ class flat_expr_cache {
         return m_size >= (m_slots.size() * 7) / 10;
     }
 
-    void rehash(std::size_t new_cap) {
+    LEAN_COLD_NOINLINE void rehash(std::size_t new_cap) {
         std::vector<slot, lean::allocator<slot>> new_slots(new_cap);
         const std::size_t mask = new_cap - 1;
         for (slot & s : m_slots) {
@@ -115,7 +131,7 @@ public:
         }
     }
 
-    bool insert(lean_object * key, object_ref const & val, unsigned offset = 0) {
+    LEAN_NOINLINE bool insert(lean_object * key, object_ref const & val, unsigned offset = 0) {
         lean_assert(key != nullptr);
         if (m_slots.empty()) {
             rehash(k_initial_capacity);
@@ -162,7 +178,7 @@ class replace_rec_fn {
     std::function<optional<expr>(expr const &, unsigned)> m_f;
     bool                                                  m_use_cache;
 
-    expr save_result(lean_object * e_raw, unsigned offset, expr r, bool shared) {
+    LEAN_NOINLINE expr save_result(lean_object * e_raw, unsigned offset, expr r, bool shared) {
         if (shared)
             m_cache.insert(e_raw, r, offset);
         return r;
@@ -192,29 +208,37 @@ class replace_rec_fn {
     struct stack_guard {
         std::vector<frame> & stack;
         size_t base;
-        ~stack_guard() {
+        LEAN_NOINLINE ~stack_guard() {
             while (stack.size() > base)
                 stack.pop_back();
         }
     };
+
+    LEAN_COLD_NOINLINE static void reserve_stack(std::vector<frame> & stack) {
+        stack.reserve(32);
+    }
+
+    LEAN_NOINLINE static void push_frame(std::vector<frame> & stack, lean_object * e_raw, unsigned offset, bool shared) {
+        stack.emplace_back(e_raw, offset, shared);
+    }
 
     bool wants_cache(expr const & e) const { return m_use_cache && !is_likely_unshared(e); }
 
     expr apply(expr const & e0, unsigned offset0) {
         // 线程局部 watermark 栈：支持 `m_f` 回调同线程重入 `replace()`，绝不调用 clear()。
         static thread_local std::vector<frame> tls_stack;
-        if (tls_stack.capacity() < 32)
-            tls_stack.reserve(32);
+        if (LEAN_UNLIKELY(tls_stack.capacity() < 32))
+            reserve_stack(tls_stack);
         const size_t base = tls_stack.size();
         stack_guard guard { tls_stack, base };
 
         bool root_shared = wants_cache(e0);
-        tls_stack.emplace_back(e0.raw(), offset0, root_shared);
+        push_frame(tls_stack, e0.raw(), offset0, root_shared);
         optional<expr> result;
 
         auto push_child = [&](expr const & child_ref, unsigned offset) {
             bool child_shared = wants_cache(child_ref);
-            tls_stack.emplace_back(child_ref.raw(), offset, child_shared);
+            push_frame(tls_stack, child_ref.raw(), offset, child_shared);
         };
 
         while (tls_stack.size() > base) {
@@ -348,7 +372,7 @@ class replace_fn {
     flat_expr_cache<false> m_cache;
     lean_object * m_f;
 
-    expr save_result(lean_object * e_raw, expr r, bool shared) {
+    LEAN_NOINLINE expr save_result(lean_object * e_raw, expr r, bool shared) {
         if (shared)
             m_cache.insert(e_raw, r);
         return r;
@@ -376,26 +400,34 @@ class replace_fn {
     struct stack_guard {
         std::vector<frame> & stack;
         size_t base;
-        ~stack_guard() {
+        LEAN_NOINLINE ~stack_guard() {
             while (stack.size() > base)
                 stack.pop_back();
         }
     };
 
+    LEAN_COLD_NOINLINE static void reserve_stack(std::vector<frame> & stack) {
+        stack.reserve(32);
+    }
+
+    LEAN_NOINLINE static void push_frame(std::vector<frame> & stack, lean_object * e_raw, bool shared) {
+        stack.emplace_back(e_raw, shared);
+    }
+
     expr apply(expr const & e0) {
         static thread_local std::vector<frame> tls_stack;
-        if (tls_stack.capacity() < 32)
-            tls_stack.reserve(32);
+        if (LEAN_UNLIKELY(tls_stack.capacity() < 32))
+            reserve_stack(tls_stack);
         const size_t base = tls_stack.size();
         stack_guard guard { tls_stack, base };
 
         bool root_shared = is_shared(e0);
-        tls_stack.emplace_back(e0.raw(), root_shared);
+        push_frame(tls_stack, e0.raw(), root_shared);
         optional<expr> result;
 
         auto push_child = [&](expr const & child_ref) {
             bool child_shared = is_shared(child_ref);
-            tls_stack.emplace_back(child_ref.raw(), child_shared);
+            push_frame(tls_stack, child_ref.raw(), child_shared);
         };
 
         while (tls_stack.size() > base) {

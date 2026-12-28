@@ -24,6 +24,22 @@ Author: Leonardo de Moura
 #include "kernel/inductive.h"
 
 namespace lean {
+#ifndef LEAN_NOINLINE
+#if defined(__GNUC__) || defined(__clang__)
+#define LEAN_NOINLINE __attribute__((noinline))
+#else
+#define LEAN_NOINLINE
+#endif
+#endif
+
+#ifndef LEAN_COLD_NOINLINE
+#if defined(__GNUC__) || defined(__clang__)
+#define LEAN_COLD_NOINLINE __attribute__((noinline, cold))
+#else
+#define LEAN_COLD_NOINLINE
+#endif
+#endif
+
 static name * g_kernel_fresh = nullptr;
 static expr * g_dont_care    = nullptr;
 static name * g_bool_true    = nullptr;
@@ -386,7 +402,7 @@ bool type_checker::is_prop(expr const & e) {
 
 /** \brief Apply normalizer extensions to \c e.
     If `cheap == true`, then we don't perform delta-reduction when reducing major premise. */
-optional<expr> type_checker::reduce_recursor(expr const & e, bool cheap_rec, bool cheap_proj) {
+LEAN_NOINLINE optional<expr> type_checker::reduce_recursor(expr const & e, bool cheap_rec, bool cheap_proj) {
     if (env().is_quot_initialized()) {
         if (optional<expr> r = quot_reduce_rec(e, [&](expr const & e) { return whnf(e); })) {
             return r;
@@ -402,7 +418,7 @@ optional<expr> type_checker::reduce_recursor(expr const & e, bool cheap_rec, boo
     return none_expr();
 }
 
-expr type_checker::whnf_fvar(expr const & e, bool cheap_rec, bool cheap_proj) {
+LEAN_COLD_NOINLINE expr type_checker::whnf_fvar(expr const & e, bool cheap_rec, bool cheap_proj) {
     if (optional<local_decl> decl = m_lctx.find_local_decl(e)) {
         if (optional<expr> const & v = decl->get_value()) {
             /* zeta-reduction */
@@ -413,7 +429,7 @@ expr type_checker::whnf_fvar(expr const & e, bool cheap_rec, bool cheap_proj) {
 }
 
 /* Auxiliary method for `reduce_proj` */
-optional<expr> type_checker::reduce_proj_core(expr c, name const & sname, unsigned idx) {
+LEAN_NOINLINE optional<expr> type_checker::reduce_proj_core(expr c, name const & sname, unsigned idx) {
     if (is_string_lit(c))
         c = whnf(string_lit_to_constructor(c));
     buffer<expr> args;
@@ -437,7 +453,7 @@ optional<expr> type_checker::reduce_proj_core(expr c, name const & sname, unsign
 }
 
 /* If `cheap == true`, then we don't perform delta-reduction when reducing major premise. */
-optional<expr> type_checker::reduce_proj(expr const & e, bool cheap_rec, bool cheap_proj) {
+LEAN_NOINLINE optional<expr> type_checker::reduce_proj(expr const & e, bool cheap_rec, bool cheap_proj) {
     unsigned idx;
     if (!to_proj_idx(proj_idx(e), idx))
         return none_expr();
@@ -449,13 +465,23 @@ optional<expr> type_checker::reduce_proj(expr const & e, bool cheap_rec, bool ch
     return reduce_proj_core(c, proj_sname(e), idx);
 }
 
-static bool is_let_fvar(local_ctx const & lctx, expr const & e) {
+LEAN_NOINLINE static bool is_let_fvar(local_ctx const & lctx, expr const & e) {
     lean_assert(is_fvar(e));
     if (optional<local_decl> decl = lctx.find_local_decl(e)) {
         return static_cast<bool>(decl->get_value());
     } else {
         return false;
     }
+}
+
+LEAN_COLD_NOINLINE static void record_unfold_if_const(diagnostics * diag, expr const & e) {
+    auto f = get_app_fn(e);
+    if (is_constant(f))
+        diag->record_unfold(const_name(f));
+}
+
+LEAN_NOINLINE static void whnf_core_cache_insert(expr_map<expr> & cache, expr const & e, expr const & r) {
+    cache.insert(mk_pair(e, r));
 }
 
 /** \brief Weak head normal form core procedure. It does not perform delta reduction nor normalization extensions.
@@ -520,11 +546,8 @@ expr type_checker::whnf_core(expr const & e, bool cheap_rec, bool cheap_proj) {
                           cheap_rec, cheap_proj);
         } else if (f == f0) {
             if (auto r = reduce_recursor(e, cheap_rec, cheap_proj)) {
-                if (m_diag) {
-                    auto f = get_app_fn(e);
-                    if (is_constant(f))
-                        m_diag->record_unfold(const_name(f));
-                }
+                if (LEAN_UNLIKELY(m_diag != nullptr))
+                    record_unfold_if_const(m_diag, e);
                 /* iota-reduction and quotient reduction rules */
                 return whnf_core(*r, cheap_rec, cheap_proj);
             } else {
@@ -541,7 +564,7 @@ expr type_checker::whnf_core(expr const & e, bool cheap_rec, bool cheap_proj) {
     }
 
     if (!cheap_rec && !cheap_proj) {
-        m_st->m_whnf_core.insert(mk_pair(e, r));
+        whnf_core_cache_insert(m_st->m_whnf_core, e, r);
     }
     return r;
 }
@@ -623,7 +646,7 @@ template<typename F> optional<expr> type_checker::reduce_bin_nat_op(F const & f,
     return some_expr(mk_lit(literal(r)));
 }
 
-optional<expr> type_checker::reduce_pow(expr const & e) {
+LEAN_COLD_NOINLINE optional<expr> type_checker::reduce_pow(expr const & e) {
     expr arg1 = whnf(app_arg(app_fn(e)));
     if (!is_nat_lit_ext(arg1)) return none_expr();
     expr arg2 = whnf(app_arg(e));
@@ -640,7 +663,7 @@ optional<expr> type_checker::reduce_pow(expr const & e) {
     return some_expr(mk_lit(literal(nat(nat_pow(base.raw(), exp.raw())))));
 }
 
-optional<expr> type_checker::reduce_shiftLeft(expr const & e) {
+LEAN_COLD_NOINLINE optional<expr> type_checker::reduce_shiftLeft(expr const & e) {
     expr arg1 = whnf(app_arg(app_fn(e)));
     if (!is_nat_lit_ext(arg1)) return none_expr();
     expr arg2 = whnf(app_arg(e));
@@ -665,7 +688,7 @@ template<typename F> optional<expr> type_checker::reduce_bin_nat_pred(F const & 
     return f(v1.raw(), v2.raw()) ? some_expr(mk_bool_true()) : some_expr(mk_bool_false());
 }
 
-optional<expr> type_checker::reduce_nat(expr const & e) {
+LEAN_NOINLINE optional<expr> type_checker::reduce_nat(expr const & e) {
     unsigned nargs = get_app_num_args(e);
     if (nargs == 1) {
         expr const & f = app_fn(e);
