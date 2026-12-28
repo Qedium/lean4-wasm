@@ -37,7 +37,7 @@ emcc "${WASM64_ARCH_FLAGS[@]}" "$WASM64_OPT_LEVEL" -pthread -fwasm-exceptions @"
   "${WASM64_LINK_FLAGS[@]}" \
   -o "$DIST/lean.mjs"
 
-# emcc -O3 已按精确目标特性（Memory64、tail-call、wasm-exceptions）自动运行 wasm-opt -O3，
+# emcc -O3 已按精确目标特性（Memory64、tail-call、SIMD128、wasm-exceptions）自动运行 wasm-opt -O3，
 # 禁止再额外追加 `wasm-opt -O3 --all-features`。
 
 ls -l "$DIST/lean.mjs" "$DIST/lean.wasm"
