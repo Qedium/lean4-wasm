@@ -336,7 +336,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: wasm-foundry/work/obj
-          key: wasm64-obj-v13-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'wasm-foundry/scripts/link-wasm64-*.sh', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/runtime/**', 'src/Lean/Meta/WHNF.lean', 'src/Lean/Meta/Tactic/Simp/Main.lean') }}
+          key: wasm64-obj-v14-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'wasm-foundry/scripts/link-wasm64-*.sh', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/runtime/**', 'src/Lean/Meta/WHNF.lean', 'src/Lean/Meta/Tactic/Simp/Main.lean') }}
       - name: '安装 ccache（Emscripten objects 增量编译缓存）'
         if: steps.obj_cache.outputs.cache-hit != 'true'
         run: command -v ccache >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y ccache)
@@ -373,18 +373,19 @@ jobs:
         with:
           path: /home/runner/.cache/ccache-wasm64
           key: wasm64-emcc-obj-ccache-v1-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'wasm-foundry/scripts/link-wasm64-*.sh', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/runtime/**', 'src/Lean/Meta/WHNF.lean', 'src/Lean/Meta/Tactic/Simp/Main.lean') }}
-      - name: '立即保存 objects 缓存'
-        if: always() && steps.objects.outcome == 'success'
-        continue-on-error: true
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: wasm-foundry/work/obj
-          key: wasm64-obj-v13-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'wasm-foundry/scripts/link-wasm64-*.sh', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/runtime/**', 'src/Lean/Meta/WHNF.lean', 'src/Lean/Meta/Tactic/Simp/Main.lean') }}
       - name: link
+        id: link
         run: |
           bash scripts/ci/llvm-build.sh link
           grep -q 'initialize_Init_Data_Random' "$GITHUB_WORKSPACE/wasm-foundry/work/obj/symtab.c"
           grep -q 'l_IO_getRandomBytes___boxed' "$GITHUB_WORKSPACE/wasm-foundry/work/obj/symtab.c"
+      - name: '立即保存 objects 缓存'
+        if: always() && steps.obj_cache.outputs.cache-hit != 'true' && steps.link.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: wasm-foundry/work/obj
+          key: wasm64-obj-v14-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'wasm-foundry/scripts/link-wasm64-*.sh', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/runtime/**', 'src/Lean/Meta/WHNF.lean', 'src/Lean/Meta/Tactic/Simp/Main.lean') }}
       - name: '校验 return_call、whnfCoreStep、simpLoopStep'
         run: bash scripts/ci/wasm64-check-disasm.sh
       - name: '链接 LSP 变体（PROXY_TO_PTHREAD）'
@@ -537,7 +538,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: wasm-foundry/work/obj
-          key: wasm64-obj-v13-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'wasm-foundry/scripts/link-wasm64-*.sh', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/runtime/**', 'src/Lean/Meta/WHNF.lean', 'src/Lean/Meta/Tactic/Simp/Main.lean') }}
+          key: wasm64-obj-v14-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'wasm-foundry/scripts/link-wasm64-*.sh', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/runtime/**', 'src/Lean/Meta/WHNF.lean', 'src/Lean/Meta/Tactic/Simp/Main.lean') }}
       - name: '准备官方 64 位 oleans'
         run: |
           BOOT="$(node scripts/ci/boot-dir.ts)"
