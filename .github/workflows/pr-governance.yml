@@ -21,8 +21,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          # lean4-wasm 含 15 年上游历史，禁止全量 fetch-depth: 0；仅浅克隆 HEAD，按需浅拉 BASE。
+          # lean4-wasm 含 15 年上游历史，禁止全量 fetch-depth: 0；仅浅克隆 HEAD 并只检出 .github/（跳过 14k+ 上游文件检出），按需浅拉 BASE。
           fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: .github
           persist-credentials: false
       - name: '按需浅拉 PR Base 提交（避免全量历史拉取）'
         env:
