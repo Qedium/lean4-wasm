@@ -400,44 +400,53 @@ class interpreter {
     // stack of join points
     std::vector<fn_body const *> m_jp_stack;
 
+    static inline uint32_t checked_u32_index(size_t v, char const * what) {
+        if (v > UINT32_MAX) {
+            throw exception(sstream() << "interpreter: " << what << " index (" << v << ") exceeds uint32_t limit");
+        }
+        return static_cast<uint32_t>(v);
+    }
+
     /** \brief A reference-count operation deferred by tail-call frame reuse. */
     struct pending_ref_op {
         object * m_obj;
-        size_t   m_count;
+        uint32_t m_count;
         bool     m_inc;
     };
+    static_assert(sizeof(pending_ref_op) == (sizeof(void *) == 8 ? 16 : 12), "pending_ref_op layout");
 
     /** \brief Explicit heap frame replacing one C++ recursion level of the old evaluator.
         `m_b` is the execution cursor *inside* the body, so a Lean-to-Lean call only pushes
         another `eval_frame` and resumes from `m_b` after the callee returns. */
     struct eval_frame {
         name m_fn;
-        // base pointers into the stacks above
-        size_t m_arg_bp;
-        size_t m_jp_bp;
         // current instruction node
         fn_body const * m_b;
         // entry node of `m_fn`, used to restart self tail recursion
         fn_body const * m_entry;
+        // base pointers into the stacks above (narrowed to uint32_t with overflow guards)
+        uint32_t m_arg_bp;
+        uint32_t m_jp_bp;
+        uint32_t m_result_slot;
+        // tail-call ref ops owned by this frame (see `m_pending_ops`/`m_pending_segments`)
+        uint32_t m_pending_ops_bp;
+        uint32_t m_pending_segments_bp;
+        // IR type of the result (14 enum values), only used for debug tracing on `Ret`
+        uint8_t m_result_type;
         // where the frame result is delivered; `false` for interpreter entry frames
         bool m_has_result_slot;
-        size_t m_result_slot;
-        // IR type of the result, only used for debug tracing on `Ret`
-        type m_result_type;
         // `load` of a nullary constant: cache the result under the original (unchanged) name
         bool m_cache_result;
         bool m_cache_is_scalar;
-        // tail-call ref ops owned by this frame (see `m_pending_ops`/`m_pending_segments`)
-        size_t m_pending_ops_bp;
-        size_t m_pending_segments_bp;
     };
+    static_assert(sizeof(eval_frame) == (sizeof(void *) == 8 ? 48 : 36), "eval_frame layout");
 
     std::vector<eval_frame> m_call_stack;
     // Reference-count ops produced by tail-call frame reuse, executed when the frame returns.
     std::vector<pending_ref_op> m_pending_ops;
     // Segment boundaries into `m_pending_ops`; one per reused tail call, so segments can be
     // replayed innermost-first while preserving the original order inside each segment.
-    std::vector<size_t> m_pending_segments;
+    std::vector<uint32_t> m_pending_segments;
     elab_environment const & m_env;
     options const & m_opts;
     // if `false`, use IR code where possible
@@ -700,7 +709,7 @@ private:
     /** \brief Call `fn` with `args`, either synchronously (native code) or by pushing a frame.
         Returns `true` with `out` for the native path and `false` after pushing a frame. */
     struct small_obj_buf {
-        static constexpr size_t c_inline_cap = 64;
+        static constexpr size_t c_inline_cap = 16;
         object * m_inline[c_inline_cap];
         std::vector<object *> m_heap;
         object ** m_data;
@@ -1067,7 +1076,7 @@ private:
                     bool is_root = fi == base;
                     lean_assert(is_root || f.m_has_result_slot);
                     size_t result_slot = f.m_result_slot;
-                    DEBUG_CODE(type result_type = f.m_result_type;)
+                    DEBUG_CODE(type result_type = static_cast<type>(f.m_result_type);)
                     m_arg_stack.resize(f.m_arg_bp);
                     m_jp_stack.resize(f.m_jp_bp);
                     m_call_stack.pop_back();
@@ -1138,7 +1147,17 @@ private:
             // Tagged scalars (`is_scalar`) make `inc`/`dec` a no-op; skipping them keeps
             // mutual tail recursion on small `Nat`/`Bool` strictly O(1) in heap frames/ops.
             if (!is_scalar(obj)) {
-                m_pending_ops.push_back(pending_ref_op { obj, n.get_small_value(), is_inc });
+                size_t cnt = n.get_small_value();
+                if (cnt > UINT32_MAX) {
+                    m_pending_ops.resize(ops_mark);
+                    return false;
+                }
+                if (m_pending_ops.size() >= c_max_pending_ref_ops) {
+                    m_pending_ops.resize(ops_mark);
+                    throw exception(sstream() << "interpreter: deferred tail-call reference-count ops limit ("
+                                              << c_max_pending_ref_ops << ") exceeded; tail recursion is too long");
+                }
+                m_pending_ops.push_back(pending_ref_op { obj, static_cast<uint32_t>(cnt), is_inc });
             }
             cur = is_inc ? &fn_body_inc_cont(*cur) : &fn_body_dec_cont(*cur);
         }
@@ -1174,10 +1193,14 @@ private:
         for (size_t i = 0; i < args.size(); i++) {
             m_arg_stack[f.m_arg_bp + i] = m_arg_stack[old_size + i];
         }
-        m_arg_stack.resize(f.m_arg_bp + decl_max_var(d).get_small_value());
-        m_jp_stack.resize(f.m_jp_bp + decl_max_jp(d).get_small_value());
+        size_t new_arg_sz = static_cast<size_t>(f.m_arg_bp) + decl_max_var(d).get_small_value();
+        size_t new_jp_sz = static_cast<size_t>(f.m_jp_bp) + decl_max_jp(d).get_small_value();
+        (void)checked_u32_index(new_arg_sz, "arg_stack");
+        (void)checked_u32_index(new_jp_sz, "jp_stack");
+        m_arg_stack.resize(new_arg_sz);
+        m_jp_stack.resize(new_jp_sz);
         if (has_ops) {
-            m_pending_segments.push_back(ops_mark);
+            m_pending_segments.push_back(checked_u32_index(ops_mark, "pending_ops"));
         }
         f.m_fn = decl_fun_id(d);
         f.m_entry = &decl_fun_body(d);
@@ -1206,20 +1229,24 @@ private:
                        }
                        tout() << "\n";);
         });
+        uint32_t arg_bp_u32 = checked_u32_index(arg_bp, "arg_bp");
+        uint32_t jp_bp_u32 = checked_u32_index(m_jp_stack.size(), "jp_bp");
+        uint32_t pending_ops_bp_u32 = checked_u32_index(m_pending_ops.size(), "pending_ops_bp");
+        uint32_t pending_segments_bp_u32 = checked_u32_index(m_pending_segments.size(), "pending_segments_bp");
         m_call_stack.emplace_back();
         eval_frame & f = m_call_stack.back();
         f.m_fn = decl_fun_id(d);
-        f.m_arg_bp = arg_bp;
-        f.m_jp_bp = m_jp_stack.size();
         f.m_b = nullptr;
         f.m_entry = nullptr;
-        f.m_has_result_slot = false;
+        f.m_arg_bp = arg_bp_u32;
+        f.m_jp_bp = jp_bp_u32;
         f.m_result_slot = 0;
-        f.m_result_type = type::TObject;
+        f.m_pending_ops_bp = pending_ops_bp_u32;
+        f.m_pending_segments_bp = pending_segments_bp_u32;
+        f.m_result_type = static_cast<uint8_t>(type::TObject);
+        f.m_has_result_slot = false;
         f.m_cache_result = false;
         f.m_cache_is_scalar = false;
-        f.m_pending_ops_bp = m_pending_ops.size();
-        f.m_pending_segments_bp = m_pending_segments.size();
     }
 
     void pop_meta_frame(value DEBUG_CODE(r), type DEBUG_CODE(t)) {
@@ -1254,22 +1281,31 @@ private:
                        }
                        tout() << "\n";);
         });
+        size_t new_arg_sz = arg_bp + decl_max_var(d).get_small_value();
+        size_t new_jp_sz = m_jp_stack.size() + decl_max_jp(d).get_small_value();
+        (void)checked_u32_index(new_arg_sz, "arg_stack");
+        (void)checked_u32_index(new_jp_sz, "jp_stack");
+        uint32_t arg_bp_u32 = checked_u32_index(arg_bp, "arg_bp");
+        uint32_t jp_bp_u32 = checked_u32_index(m_jp_stack.size(), "jp_bp");
+        uint32_t result_slot_u32 = checked_u32_index(result_slot, "result_slot");
+        uint32_t pending_ops_bp_u32 = checked_u32_index(m_pending_ops.size(), "pending_ops_bp");
+        uint32_t pending_segments_bp_u32 = checked_u32_index(m_pending_segments.size(), "pending_segments_bp");
         m_call_stack.emplace_back();
         eval_frame & f = m_call_stack.back();
         f.m_fn = decl_fun_id(d);
-        f.m_arg_bp = arg_bp;
-        f.m_jp_bp = m_jp_stack.size();
         f.m_b = &decl_fun_body(d);
         f.m_entry = f.m_b;
+        f.m_arg_bp = arg_bp_u32;
+        f.m_jp_bp = jp_bp_u32;
+        f.m_result_slot = result_slot_u32;
+        f.m_pending_ops_bp = pending_ops_bp_u32;
+        f.m_pending_segments_bp = pending_segments_bp_u32;
+        f.m_result_type = static_cast<uint8_t>(result_type);
         f.m_has_result_slot = has_result_slot;
-        f.m_result_slot = result_slot;
-        f.m_result_type = result_type;
         f.m_cache_result = cache_result;
         f.m_cache_is_scalar = cache_is_scalar;
-        f.m_pending_ops_bp = m_pending_ops.size();
-        f.m_pending_segments_bp = m_pending_segments.size();
-        m_arg_stack.resize(arg_bp + decl_max_var(d).get_small_value());
-        m_jp_stack.resize(f.m_jp_bp + decl_max_jp(d).get_small_value());
+        m_arg_stack.resize(new_arg_sz);
+        m_jp_stack.resize(new_jp_sz);
         check_system();
     }
 
@@ -1286,13 +1322,14 @@ private:
             return m_symbol_cache.emplace(fn, std::move(e_new)).first->second;
         }
         lock.unlock();
+        decl d = get_decl(fn);
         std::unique_lock<std::shared_mutex> unique_lock(*g_native_symbol_cache_mutex);
         ne = g_native_symbol_cache->find(fn);
         if (ne != g_native_symbol_cache->end()) {
-            symbol_cache_entry e_new { get_decl(fn), ne->second };
+            symbol_cache_entry e_new { std::move(d), ne->second };
             return m_symbol_cache.emplace(fn, std::move(e_new)).first->second;
         }
-        symbol_cache_entry e_new { get_decl(fn), {nullptr, false} };
+        symbol_cache_entry e_new { std::move(d), {nullptr, false} };
         if (m_prefer_native || decl_tag(e_new.m_decl) == decl_kind::Extern || has_init_attribute(m_env, fn)) {
             string_ref mangled = get_symbol_stem(m_env, fn);
             string_ref boxed_mangled = mk_mangled_boxed_name(mangled);
