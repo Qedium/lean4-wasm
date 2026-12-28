@@ -10,7 +10,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CliError, optionalString, parseArgs, runCli, type FlagSpec } from '../lib/cli.ts';
 import { isMainModule } from '../lib/entry.ts';
-import { normalizeReleasePath, toModelScopeAssetName } from '../lib/release-paths.ts';
+import { normalizeReleasePath } from '../lib/release-paths.ts';
 
 export interface ManifestAssetRecord {
   readonly name: string;
@@ -155,8 +155,7 @@ export const extractManifestAssetUrls = (
     }
 
     if (mirrorBaseUrl) {
-      const mirrorName = toModelScopeAssetName(cleanName);
-      const mirrorPath = mirrorPrefix ? `${mirrorPrefix}/${mirrorName}` : cleanKey;
+      const mirrorPath = mirrorPrefix ? `${mirrorPrefix}/${cleanName}` : cleanKey;
       pushTarget({
         manifestPath,
         source: 'modelscope',

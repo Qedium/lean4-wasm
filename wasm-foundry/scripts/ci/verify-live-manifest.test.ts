@@ -62,7 +62,7 @@ describe('extractManifestAssetUrls', () => {
     expect(targets).toHaveLength(4);
     expect(targets.map((t) => t.url)).toEqual([
       'https://modelscope.cn/datasets/HQZMSu/lean4-assets/resolve/master/wasm-lean4/4.36.0-z95e59062/lean.mjs',
-      'https://modelscope.cn/datasets/HQZMSu/lean4-assets/resolve/master/wasm-lean4/4.36.0-z95e59062/lean-bin.gz.bin',
+      'https://modelscope.cn/datasets/HQZMSu/lean4-assets/resolve/master/wasm-lean4/4.36.0-z95e59062/lean.wasm.gz.bin',
       'https://modelscope.cn/datasets/HQZMSu/lean4-assets/resolve/master/wasm-lean4/4.36.0-z95e59062/lean-std.index.json',
       'https://modelscope.cn/datasets/HQZMSu/lean4-assets/resolve/master/wasm-lean4/4.36.0-z95e59062/lean-std.deps.json',
     ]);
@@ -185,7 +185,7 @@ describe('verifyLiveManifestUrls', () => {
     });
     const fetchMock = vi.fn<FetchLike>(async (input) => {
       const url = String(input);
-      if (url.endsWith('/lean-bin.gz.bin')) {
+      if (url.endsWith('/lean.wasm.gz.bin')) {
         return mockResponse(404);
       }
       const matched = targets.find((t) => t.url === url);
