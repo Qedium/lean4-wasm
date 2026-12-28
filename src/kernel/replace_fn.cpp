@@ -8,25 +8,163 @@ Author: Leonardo de Moura
 #include <vector>
 #include <memory>
 #include <utility>
-#include <unordered_map>
 #include "kernel/replace_fn.h"
 #include "util/alloc.h"
 
 namespace lean {
+namespace {
+
+inline std::size_t mix_hash(std::size_t h) noexcept {
+    if constexpr (sizeof(std::size_t) >= 8) {
+        h ^= h >> 30;
+        h *= static_cast<std::size_t>(0xbf58476d1ce4e5b9ULL);
+        h ^= h >> 27;
+        h *= static_cast<std::size_t>(0x94d049bb133111ebULL);
+        h ^= h >> 31;
+    } else {
+        h ^= h >> 16;
+        h *= static_cast<std::size_t>(0x7feb352dU);
+        h ^= h >> 15;
+        h *= static_cast<std::size_t>(0x846ca68bU);
+        h ^= h >> 16;
+    }
+    return h;
+}
+
+template<bool WithOffset>
+struct flat_cache_slot {
+    lean_object * key = nullptr;
+    object_ref val;
+    unsigned offset = 0;
+
+    bool matches(lean_object * k, unsigned off) const noexcept {
+        return key == k && offset == off;
+    }
+    void set_key(lean_object * k, unsigned off) noexcept {
+        offset = off;
+        key = k;
+    }
+    static std::size_t compute_hash(lean_object * k, unsigned off) noexcept {
+        return mix_hash(hash(reinterpret_cast<std::size_t>(k) >> 3, off));
+    }
+};
+
+template<>
+struct flat_cache_slot<false> {
+    lean_object * key = nullptr;
+    object_ref val;
+
+    bool matches(lean_object * k, unsigned) const noexcept {
+        return key == k;
+    }
+    void set_key(lean_object * k, unsigned) noexcept {
+        key = k;
+    }
+    static std::size_t compute_hash(lean_object * k, unsigned) noexcept {
+        return mix_hash(reinterpret_cast<std::size_t>(k) >> 3);
+    }
+};
+
+template<bool WithOffset>
+class flat_expr_cache {
+    using slot = flat_cache_slot<WithOffset>;
+    static constexpr std::size_t k_initial_capacity = 16;
+
+    std::vector<slot, lean::allocator<slot>> m_slots;
+    std::size_t m_size = 0;
+
+    bool needs_grow() const noexcept {
+        // Max load factor <= 0.7 (11/16 = 0.6875, 22/32 = 0.6875, ...).
+        return m_size >= (m_slots.size() * 7) / 10;
+    }
+
+    void rehash(std::size_t new_cap) {
+        std::vector<slot, lean::allocator<slot>> new_slots(new_cap);
+        const std::size_t mask = new_cap - 1;
+        for (slot & s : m_slots) {
+            if (s.key == nullptr)
+                continue;
+            unsigned off = 0;
+            if constexpr (WithOffset)
+                off = s.offset;
+            std::size_t idx = slot::compute_hash(s.key, off) & mask;
+            while (new_slots[idx].key != nullptr)
+                idx = (idx + 1) & mask;
+            new_slots[idx].val = std::move(s.val);
+            new_slots[idx].set_key(s.key, off);
+            s.key = nullptr;
+        }
+        m_slots.swap(new_slots);
+    }
+
+public:
+    flat_expr_cache() noexcept = default;
+
+    object_ref const * find(lean_object * key, unsigned offset = 0) const noexcept {
+        if (m_slots.empty())
+            return nullptr;
+        const std::size_t mask = m_slots.size() - 1;
+        std::size_t idx = slot::compute_hash(key, offset) & mask;
+        for (;;) {
+            slot const & s = m_slots[idx];
+            if (s.key == nullptr)
+                return nullptr;
+            if (s.matches(key, offset))
+                return &s.val;
+            idx = (idx + 1) & mask;
+        }
+    }
+
+    bool insert(lean_object * key, object_ref const & val, unsigned offset = 0) {
+        lean_assert(key != nullptr);
+        if (m_slots.empty()) {
+            rehash(k_initial_capacity);
+        } else {
+            const std::size_t mask = m_slots.size() - 1;
+            std::size_t idx = slot::compute_hash(key, offset) & mask;
+            for (;;) {
+                slot & s = m_slots[idx];
+                if (s.key == nullptr)
+                    break;
+                if (s.matches(key, offset))
+                    return false; // First-insert wins (matches unordered_map::insert).
+                idx = (idx + 1) & mask;
+            }
+            if (needs_grow()) {
+                rehash(m_slots.size() * 2);
+            } else {
+                slot & s = m_slots[idx];
+                s.val = val;
+                s.set_key(key, offset);
+                ++m_size;
+                return true;
+            }
+        }
+        const std::size_t mask = m_slots.size() - 1;
+        std::size_t idx = slot::compute_hash(key, offset) & mask;
+        while (m_slots[idx].key != nullptr)
+            idx = (idx + 1) & mask;
+        m_slots[idx].val = val;
+        m_slots[idx].set_key(key, offset);
+        ++m_size;
+        return true;
+    }
+
+    std::size_t size() const noexcept { return m_size; }
+    std::size_t capacity() const noexcept { return m_slots.size(); }
+    bool empty() const noexcept { return m_size == 0; }
+};
+
+} // namespace
 
 class replace_rec_fn {
-    struct key_hasher {
-        std::size_t operator()(std::pair<lean_object *, unsigned> const & p) const {
-            return hash((size_t)p.first >> 3, p.second);
-        }
-    };
-    lean::unordered_map<std::pair<lean_object *, unsigned>, expr, key_hasher> m_cache;
+    flat_expr_cache<true>                                 m_cache;
     std::function<optional<expr>(expr const &, unsigned)> m_f;
     bool                                                  m_use_cache;
 
     expr save_result(lean_object * e_raw, unsigned offset, expr r, bool shared) {
         if (shared)
-            m_cache.insert(mk_pair(mk_pair(e_raw, offset), r));
+            m_cache.insert(e_raw, r, offset);
         return r;
     }
 
@@ -88,9 +226,8 @@ class replace_rec_fn {
 
             if (tls_stack[fi].state() == 0) {
                 if (shared) {
-                    auto it = m_cache.find(mk_pair(e_raw, offset));
-                    if (it != m_cache.end()) {
-                        result = it->second;
+                    if (object_ref const * cached = m_cache.find(e_raw, offset)) {
+                        result = TO_REF(expr, cached->raw());
                         tls_stack.pop_back();
                         continue;
                     }
@@ -207,12 +344,12 @@ expr replace(expr const & e, std::function<optional<expr>(expr const &, unsigned
 }
 
 class replace_fn {
-    lean::unordered_map<lean_object *, expr> m_cache;
+    flat_expr_cache<false> m_cache;
     lean_object * m_f;
 
     expr save_result(lean_object * e_raw, expr r, bool shared) {
         if (shared)
-            m_cache.insert(mk_pair(e_raw, r));
+            m_cache.insert(e_raw, r);
         return r;
     }
 
@@ -268,9 +405,8 @@ class replace_fn {
 
             if (tls_stack[fi].state() == 0) {
                 if (shared) {
-                    auto it = m_cache.find(e_raw);
-                    if (it != m_cache.end()) {
-                        result = it->second;
+                    if (object_ref const * cached = m_cache.find(e_raw)) {
+                        result = TO_REF(expr, cached->raw());
                         tls_stack.pop_back();
                         continue;
                     }
