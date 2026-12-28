@@ -564,6 +564,9 @@ extern "C" LEAN_EXPORT object * lean_compacted_region_read(b_obj_arg ofname, b_o
 
         if (!buffer) {
             buffer = static_cast<char *>(malloc(size));
+            if (!buffer) {
+                return io_result_mk_error((sstream() << "failed to allocate " << size << " bytes while reading file '" << olean_fn << "'").str());
+            }
             lseek(fd.get(), 0, SEEK_SET);
             ssize_t r = readn(fd.get(), buffer, size);
             if (r < 0 || r != static_cast<ssize_t>(size)) {
