@@ -52,7 +52,7 @@ runs:
         path: |
           wasm-foundry/work/gmp-install
           wasm-foundry/work/gmp-6.3.0.tar.xz
-        key: wasm64-gmp-v1
+        key: wasm64-gmp-v2-${{ hashFiles('wasm-foundry/scripts/build-wasm64-gmp.sh') }}
     - name: 'Build GMP (USE_GMP=ON)'
       shell: bash
       working-directory: wasm-foundry
