@@ -227,7 +227,8 @@ class replace_rec_fn {
             if (tls_stack[fi].state() == 0) {
                 if (shared) {
                     if (object_ref const * cached = m_cache.find(e_raw, offset)) {
-                        result = TO_REF(expr, cached->raw());
+                        lean_object * cached_raw = cached->raw();
+                        result = TO_REF(expr, cached_raw);
                         tls_stack.pop_back();
                         continue;
                     }
@@ -406,7 +407,8 @@ class replace_fn {
             if (tls_stack[fi].state() == 0) {
                 if (shared) {
                     if (object_ref const * cached = m_cache.find(e_raw)) {
-                        result = TO_REF(expr, cached->raw());
+                        lean_object * cached_raw = cached->raw();
+                        result = TO_REF(expr, cached_raw);
                         tls_stack.pop_back();
                         continue;
                     }
