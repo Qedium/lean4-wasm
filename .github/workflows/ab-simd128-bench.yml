@@ -1,8 +1,9 @@
-name: Experiment · Wasm64 SIMD128 A/B Benchmark
+name: Experiment · Wasm64 LLVM Matrix & Machine-Code A/B
 
 on:
   push:
     branches: ['exp/ab-simd128-bench']
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -18,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [scalar, simd128]
+        variant: [base, simd-fine, thinlto, o2-compact]
     defaults:
       run:
         working-directory: wasm-foundry
@@ -37,16 +38,32 @@ jobs:
           cache-key: wasm64-emsdk-6.0.0-v1
           version: '6.0.0'
 
-      - name: 'Configure variant (${{ matrix.variant }})'
-        if: matrix.variant == 'scalar'
+      - name: 'Configure LLVM variant (${{ matrix.variant }})'
         run: |
-          sed -i 's/ -msimd128//g' scripts/lib/wasm64-linker-profile.sh scripts/build-wasm64-gmp.sh scripts/patch-wasm64.sh
-          sed -i "s/ '-msimd128'//g" scripts/patch-wasm64.sh
-          grep -n "WASM64_ARCH_FLAGS\|CFLAGS=" scripts/lib/wasm64-linker-profile.sh scripts/build-wasm64-gmp.sh
+          set -euo pipefail
+          case "${{ matrix.variant }}" in
+            base)
+              echo "Using main baseline (-O3 -mtail-call -msimd128, GMP -O2)"
+              ;;
+            simd-fine)
+              sed -i 's/CFLAGS="-O2 -sMEMORY64=1 -msimd128"/CFLAGS="-O3 -sMEMORY64=1 -msimd128 -fno-slp-vectorize"/' scripts/build-wasm64-gmp.sh
+              ;;
+            thinlto)
+              sed -i 's/WASM64_ARCH_FLAGS=(-sMEMORY64=1 -mtail-call -msimd128)/WASM64_ARCH_FLAGS=(-sMEMORY64=1 -mtail-call -msimd128 -flto=thin)/' scripts/lib/wasm64-linker-profile.sh
+              sed -i 's/CFLAGS="-O2 -sMEMORY64=1 -msimd128"/CFLAGS="-O2 -sMEMORY64=1 -msimd128 -flto=thin"/' scripts/build-wasm64-gmp.sh
+              ;;
+            o2-compact)
+              sed -i 's/WASM64_OPT_LEVEL="-O3"/WASM64_OPT_LEVEL="-O2"/' scripts/lib/wasm64-linker-profile.sh
+              ;;
+            *)
+              echo "Unknown variant: ${{ matrix.variant }}" >&2
+              exit 1
+              ;;
+          esac
+          grep -n "WASM64_ARCH_FLAGS\|WASM64_OPT_LEVEL\|CFLAGS=" scripts/lib/wasm64-linker-profile.sh scripts/build-wasm64-gmp.sh
 
       - name: 'Build GMP fresh (${{ matrix.variant }})'
         run: |
-          # Force clean GMP build for both variants (bypassing static wasm64-gmp-v1 cache)
           rm -rf work/gmp-install
           source emsdk/emsdk_env.sh
           bash scripts/build-wasm64-gmp.sh "$GITHUB_WORKSPACE/wasm-foundry/work/gmp-install"
@@ -93,7 +110,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ab-dist-${{ matrix.variant }}
-          retention-days: 1
+          retention-days: 3
           path: |
             wasm-foundry/work/dist/lean-lsp.wasm
             wasm-foundry/work/dist/lean-lsp.mjs
@@ -104,8 +121,9 @@ jobs:
             wasm-foundry/work/dist/build-meta.txt
 
   ab-bench:
-    name: Controlled Same-VM A/B Benchmark & Disasm
+    name: Controlled Same-VM Matrix Benchmark & x86-64 Machine-Code Export
     needs: build
+    if: always() && (needs.build.result == 'success' || needs.build.result == 'failure')
     runs-on: ubuntu-latest
     timeout-minutes: 90
     defaults:
@@ -122,17 +140,19 @@ jobs:
 
       - uses: ./.github/actions/setup-emsdk
         with:
-          apt-packages: time
+          apt-packages: time zstd
           cache-key: wasm64-emsdk-6.0.0-v1
           version: '6.0.0'
 
-      - name: 'Prepare wasm-llvm (for run-lean.mjs)'
+      - name: 'Prepare wasm-llvm (for bootstrap fallback)'
         run: |
           set -euo pipefail
           git init -q wasm-llvm
           git -C wasm-llvm remote add origin https://github.com/seo-rii/wasm-llvm.git
           git -C wasm-llvm fetch -q --depth 1 origin "$WASM_LLVM_REV"
           git -C wasm-llvm checkout -q FETCH_HEAD
+          bash scripts/patch-wasm64.sh "$GITHUB_WORKSPACE/wasm-foundry"
+          node "$GITHUB_WORKSPACE/wasm-foundry/scripts/pin-lean.ts" "$GITHUB_WORKSPACE/wasm-foundry"
 
       - name: 'Restore Lean bootstrap oleans (read-only)'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -140,41 +160,47 @@ jobs:
           path: wasm-foundry/work/lean-*-linux
           key: wasm64-boot-v1-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts') }}
 
-      - name: 'Download scalar dist'
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
-        with:
-          name: ab-dist-scalar
-          path: wasm-foundry/work/ab/scalar
-
-      - name: 'Download simd128 dist'
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
-        with:
-          name: ab-dist-simd128
-          path: wasm-foundry/work/ab/simd128
-
-      - name: 'Run Wasm binary & 0xfd instruction analysis'
+      - name: 'Ensure Lean bootstrap exists (fallback fetch on cache miss)'
         run: |
-          source emsdk/emsdk_env.sh
-          mkdir -p work/ab/report
-          python3 scripts/ab-simd128-wasm-inspect.py \
-            --scalar work/ab/scalar/lean-lsp.wasm \
-            --simd work/ab/simd128/lean-lsp.wasm \
-            --wasm-dis "$EMSDK/upstream/bin/wasm-dis" \
-            --out-dir work/ab/report
+          if ! ls -d work/lean-*-linux >/dev/null 2>&1; then
+            echo "Bootstrap cache missed; fetching bootstrap via llvm-build.sh fetch..."
+            bash scripts/ci/llvm-build.sh fetch
+          fi
+          node scripts/ci/boot-dir.ts
 
-      - name: 'Run 5-round interleaved A/B runtime benchmarks & V8 TurboFan disasm'
+      - name: 'Download all built variant artifacts'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          pattern: ab-dist-*
+          path: wasm-foundry/work/ab
+
+      - name: 'Normalize artifact directory names'
+        run: |
+          set -euo pipefail
+          for d in work/ab/ab-dist-*; do
+            [ -d "$d" ] || continue
+            v="${d#work/ab/ab-dist-}"
+            mv "$d" "work/ab/$v"
+          done
+          ls -la work/ab/
+
+      - name: 'Run 5-round interleaved matrix benchmark & V8 TurboFan x86-64 export'
         run: |
           BOOT="$(node scripts/ci/boot-dir.ts)"
-          node scripts/ab-simd128-bench.mjs \
-            --scalar-dir work/ab/scalar \
-            --simd-dir work/ab/simd128 \
+          mkdir -p work/ab/report
+          node scripts/ab-llvm-matrix-bench.mjs \
+            --ab-root work/ab \
             --lib-dir "$BOOT/lib/lean" \
             --report-dir work/ab/report \
             --rounds 5
 
-      - name: 'Upload A/B benchmark report'
+      - name: 'Upload LLVM matrix benchmark & x86-64 machine-code report'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: ab-simd128-report
-          retention-days: 1
-          path: wasm-foundry/work/ab/report/
+          name: ab-llvm-matrix-report
+          retention-days: 3
+          path: |
+            wasm-foundry/work/ab/report/ab-llvm-matrix-report.json
+            wasm-foundry/work/ab/report/SUMMARY.md
+            wasm-foundry/work/ab/report/*-x64-index.json
+            wasm-foundry/work/ab/report/*-turbofan-x64.txt.gz
