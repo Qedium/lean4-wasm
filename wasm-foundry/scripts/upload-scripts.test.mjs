@@ -21,6 +21,7 @@ import {
   validateRequestedRoot,
   verifyRemoteAsset,
   withRetry,
+  selectModelScopeAssets,
   verifyModelScopeHeadAsset,
 } from './upload-modelscope.mjs';
 
@@ -140,6 +141,51 @@ describe('upload-assets', () => {
 });
 
 describe('upload-modelscope', () => {
+  it('selectModelScopeAssets 在未传 --extensions 且默认扩展目录不存在时仅选择核心资产', () => {
+    const core = [{ name: 'lean.wasm.gz.bin' }];
+    const ext = [{ name: 'lean-std-00.pack.gz.bin' }];
+    expect(
+      selectModelScopeAssets({
+        coreAssets: core,
+        extAssets: ext,
+        extensionsOnly: false,
+        coreOnly: false,
+        hasExplicitExtDir: false,
+        extDirExists: false,
+      }),
+    ).toEqual(core);
+    expect(
+      selectModelScopeAssets({
+        coreAssets: core,
+        extAssets: ext,
+        extensionsOnly: false,
+        coreOnly: false,
+        hasExplicitExtDir: true,
+        extDirExists: false,
+      }),
+    ).toEqual([...core, ...ext]);
+    expect(
+      selectModelScopeAssets({
+        coreAssets: core,
+        extAssets: ext,
+        extensionsOnly: true,
+        coreOnly: false,
+        hasExplicitExtDir: false,
+        extDirExists: false,
+      }),
+    ).toEqual(ext);
+    expect(
+      selectModelScopeAssets({
+        coreAssets: core,
+        extAssets: ext,
+        extensionsOnly: false,
+        coreOnly: true,
+        hasExplicitExtDir: true,
+        extDirExists: true,
+      }),
+    ).toEqual(core);
+  });
+
   it('parseCliArgs 使用 indexOf 避免值内含等号时被截断', () => {
     const args = parseCliArgs([
       '--root=wasm-lean4/v=1=prod',

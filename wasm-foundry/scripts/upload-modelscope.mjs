@@ -216,6 +216,7 @@ const keep = args.has('keep');
 
 const assetDir = join(root, 'public', 'wasm-lean4');
 // 扩展包按需发布，不进入构建期下载目录；用 --extensions 指向解压后的扩展产物目录。
+const hasExplicitExtensionDir = Boolean(args.get('extensions') ?? process.env.LEAN_EXTENSION_DIR);
 const extensionDir =
   args.get('extensions') ?? process.env.LEAN_EXTENSION_DIR ?? join(root, 'work', 'extensions');
 const extensionAssets = (manifest.extensions ?? []).flatMap((extension) => [
@@ -223,7 +224,27 @@ const extensionAssets = (manifest.extensions ?? []).flatMap((extension) => [
   ...(extension.depIndexAsset ? [extension.depIndexAsset] : []),
 ]);
 const allAssets = [...manifest.assets, ...extensionAssets];
-const selectedAssets = args.has('extensions-only') ? extensionAssets : allAssets;
+export const selectModelScopeAssets = ({
+  coreAssets,
+  extAssets,
+  extensionsOnly,
+  coreOnly,
+  hasExplicitExtDir,
+  extDirExists,
+}) => {
+  if (extensionsOnly) return extAssets;
+  if (coreOnly) return coreAssets;
+  if (!hasExplicitExtDir && !extDirExists) return coreAssets;
+  return [...coreAssets, ...extAssets];
+};
+const selectedAssets = selectModelScopeAssets({
+  coreAssets: manifest.assets,
+  extAssets: extensionAssets,
+  extensionsOnly: args.has('extensions-only'),
+  coreOnly: args.has('core-only'),
+  hasExplicitExtDir: hasExplicitExtensionDir,
+  extDirExists: existsSync(extensionDir),
+});
 const extensionNames = new Set(extensionAssets.map((asset) => asset.name));
 const localFileOf = (asset) => {
   const safeName = assertSafeAssetBasename(asset.name);
