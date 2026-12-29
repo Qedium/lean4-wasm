@@ -153,11 +153,11 @@ void check_memory(char const * component_name) {
 }
 
 #if defined(__EMSCRIPTEN__) && defined(__wasm64__) && defined(__cpp_exceptions)
-// Under official Emscripten 6.0.0 with -sMALLOC=mimalloc, libmimalloc is built with
-// -DMI_NO_OVERRIDE_CXX (so it does not export _Znwm/_Znam/etc.), delegating C++ operator new
-// to libc++abi's weak definitions. Providing strong replaceable definitions here guarantees
-// that OOM throws std::bad_alloc (and std::nothrow returns nullptr) instead of aborting the
-// Worker when -fwasm-exceptions is enabled, without modifying Emscripten or wasm32.
+// Under official Emscripten 6.0.0 with -sMALLOC=mimalloc, libmimalloc-mt.a(alloc.o) already
+// strongly defines the four std::nothrow_t overloads of operator new/new[], while leaving the
+// four throwing overloads to libc++abi's weak definitions. Overriding only the four throwing
+// overloads here guarantees OOM throws std::bad_alloc instead of aborting the Worker when
+// -fwasm-exceptions is enabled, without duplicate symbols or modifying Emscripten/wasm32.
 namespace {
 void * wasm64_malloc_with_new_handler(std::size_t size) {
     if (size == 0) {
@@ -213,22 +213,6 @@ void * operator new[](std::size_t size) {
     return ::operator new(size);
 }
 
-void * operator new(std::size_t size, std::nothrow_t const &) noexcept {
-    try {
-        return ::operator new(size);
-    } catch (...) {
-        return nullptr;
-    }
-}
-
-void * operator new[](std::size_t size, std::nothrow_t const &) noexcept {
-    try {
-        return ::operator new[](size);
-    } catch (...) {
-        return nullptr;
-    }
-}
-
 #if defined(__cpp_aligned_new)
 void * operator new(std::size_t size, std::align_val_t alignment) {
     void * p = wasm64_aligned_alloc_with_new_handler(size, static_cast<std::size_t>(alignment));
@@ -240,22 +224,6 @@ void * operator new(std::size_t size, std::align_val_t alignment) {
 
 void * operator new[](std::size_t size, std::align_val_t alignment) {
     return ::operator new(size, alignment);
-}
-
-void * operator new(std::size_t size, std::align_val_t alignment, std::nothrow_t const &) noexcept {
-    try {
-        return ::operator new(size, alignment);
-    } catch (...) {
-        return nullptr;
-    }
-}
-
-void * operator new[](std::size_t size, std::align_val_t alignment, std::nothrow_t const &) noexcept {
-    try {
-        return ::operator new[](size, alignment);
-    } catch (...) {
-        return nullptr;
-    }
 }
 #endif
 #endif
