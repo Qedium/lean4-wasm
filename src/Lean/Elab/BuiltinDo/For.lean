@@ -13,6 +13,7 @@ meta import Std.WP.Gadget.ForIn
 import Init.Control.Do
 import Init.While
 import Lean.Meta.ProdN
+import Init.Omega
 
 public section
 
@@ -152,10 +153,20 @@ private def mkStatePat (loopMutVars : Array MutVar) (returnsEarly : Bool) : DoEl
   if returnsEarly then binders := binders.push hole
   for mv in loopMutVars do binders := binders.push ⟨mv.ident.raw⟩
   if returnsEarly && loopMutVars.isEmpty then binders := binders.push hole
-  match binders with
-    | #[]  => `(_)
-    | #[b] => pure b
-    | _    => `(⟨$binders,*⟩)
+  if binders.isEmpty then
+    `(_)
+  else
+    go binders 0 binders.size
+where
+  go (binders : Array Term) (lo hi : Nat) : DoElabM Term := do
+    if hi - lo ≤ 1 then
+      return binders[lo]!
+    else
+      let mid := lo + (hi - lo) / 2
+      let l ← go binders lo mid
+      let r ← go binders mid hi
+      `(⟨$l, $r⟩)
+  termination_by hi - lo
 
 /-- The already-elaborated pieces of a `forIn` application that an annotation's gadget is
 built from. -/
