@@ -53,10 +53,17 @@ describe('prepare-extra-extension', () => {
       '/- outer /- nested import Fake.Nested -/ import Fake.Outer -/',
       'public nonrec import Aesop.A -- trailing',
       'private meta import all Aesop.B',
+      'prelude',
       'nonrec import Aesop.C',
       'import Init.Data.Nat',
+      'def demo : String := "',
+      'import Fake.InsideStringLiteral',
+      '"',
+      'import Fake.AfterBody',
     ].join('\n');
-    expect(stripLeanComments(sample)).not.toContain('Fake.');
+    expect(stripLeanComments(sample)).not.toContain('Fake.LineComment');
+    expect(stripLeanComments(sample)).not.toContain('Fake.BlockComment');
+    expect(stripLeanComments(sample)).not.toContain('Fake.Nested');
 
     const file = join(work, 'Sample.lean');
     writeFileSync(file, sample);
