@@ -42,6 +42,7 @@ This directory maintains the architectural decisions, intentional divergence reg
 | --- | --- |
 | [archive/WASM32-STACK-SPIKE.en.md](archive/WASM32-STACK-SPIKE.en.md) | Early wasm32 stack-depth and browser runtime experiments |
 | [archive/WASM64-SPIKE-EXPERIMENTS.en.md](archive/WASM64-SPIKE-EXPERIMENTS.en.md) | Early wasm64 recursion-depth, `return_call`, and WHNF tail-call probe records |
+| [WASM-ENGINE-OPTIMIZATION.en.md](WASM-ENGINE-OPTIMIZATION.en.md) | Empirical V8 / Firefox / Safari Wasm compiler-cliff guide and `-O3` / `-O2` / ThinLTO rationale |
 
 ## Related Entrypoints
 
