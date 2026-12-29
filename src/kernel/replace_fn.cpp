@@ -178,7 +178,7 @@ class replace_rec_fn {
     std::function<optional<expr>(expr const &, unsigned)> m_f;
     bool                                                  m_use_cache;
 
-    LEAN_NOINLINE expr save_result(lean_object * e_raw, unsigned offset, expr r, bool shared) {
+    expr save_result(lean_object * e_raw, unsigned offset, expr r, bool shared) {
         if (shared)
             m_cache.insert(e_raw, r, offset);
         return r;
@@ -218,7 +218,7 @@ class replace_rec_fn {
         stack.reserve(32);
     }
 
-    LEAN_NOINLINE static void push_frame(std::vector<frame> & stack, lean_object * e_raw, unsigned offset, bool shared) {
+    static void push_frame(std::vector<frame> & stack, lean_object * e_raw, unsigned offset, bool shared) {
         stack.emplace_back(e_raw, offset, shared);
     }
 
@@ -372,7 +372,7 @@ class replace_fn {
     flat_expr_cache<false> m_cache;
     lean_object * m_f;
 
-    LEAN_NOINLINE expr save_result(lean_object * e_raw, expr r, bool shared) {
+    expr save_result(lean_object * e_raw, expr r, bool shared) {
         if (shared)
             m_cache.insert(e_raw, r);
         return r;
@@ -410,7 +410,7 @@ class replace_fn {
         stack.reserve(32);
     }
 
-    LEAN_NOINLINE static void push_frame(std::vector<frame> & stack, lean_object * e_raw, bool shared) {
+    static void push_frame(std::vector<frame> & stack, lean_object * e_raw, bool shared) {
         stack.emplace_back(e_raw, shared);
     }
 
