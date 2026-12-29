@@ -413,12 +413,18 @@ export const createCrossDiffStaticServer = ({
     }
   });
 
+export interface ChromeCrossDiffDeps {
+  readonly launchBrowser?: typeof chromium.launch;
+  readonly createServer?: typeof createCrossDiffStaticServer;
+}
+
 export const runChromeCrossDiff = async (
   distDir: string,
   libDirs: readonly string[],
   cases: readonly CrossDiffCase[],
   helperLib: string | undefined,
   options: Pick<CrossDiffOptions, 'gluePath' | 'manifestPath' | 'timeoutMs'>,
+  deps?: ChromeCrossDiffDeps,
 ): Promise<Map<string, CrossSideResult>> => {
   const baseManifest = JSON.parse(
     readFileSync(resolveDistManifestPath(distDir, options.manifestPath), 'utf8'),
@@ -445,24 +451,35 @@ export const runChromeCrossDiff = async (
     })),
   );
 
-  const server = createCrossDiffStaticServer({
+  const server = (deps?.createServer ?? createCrossDiffStaticServer)({
     distDir,
     libDirs,
     manifest: mergedManifest,
     serializedCases,
   });
 
-  await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
-  const address = server.address();
-  if (address === null || typeof address === 'string') throw new Error('无法获取本地服务端口');
-  const origin = `http://127.0.0.1:${address.port}`;
-
-  const browser = await chromium.launch({
-    channel: 'chrome',
-    headless: true,
-    args: ['--no-sandbox', '--disable-dev-shm-usage'],
-  });
+  let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+  let serverListening = false;
+  let closeError: unknown;
+  let result: Map<string, CrossSideResult>;
   try {
+    await new Promise<void>((resolveListen, rejectListen) => {
+      server.once('error', rejectListen);
+      server.listen(0, '127.0.0.1', () => {
+        server.off('error', rejectListen);
+        serverListening = true;
+        resolveListen();
+      });
+    });
+    const address = server.address();
+    if (address === null || typeof address === 'string') throw new Error('无法获取本地服务端口');
+    const origin = `http://127.0.0.1:${address.port}`;
+
+    browser = await (deps?.launchBrowser ?? chromium.launch)({
+      channel: 'chrome',
+      headless: true,
+      args: ['--no-sandbox', '--disable-dev-shm-usage'],
+    });
     const page = await browser.newPage();
     page.on('console', (message) =>
       console.log(`[cross-diff:${message.type()}] ${message.text()}`),
@@ -498,11 +515,24 @@ export const runChromeCrossDiff = async (
         ),
       );
     }
-    return map;
+    result = map;
   } finally {
-    await browser.close();
-    await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+    if (browser) {
+      try {
+        await browser.close();
+      } catch (error) {
+        closeError = error;
+      }
+    }
+    if (serverListening) {
+      server.closeAllConnections?.();
+      await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+    }
   }
+  if (closeError !== undefined) {
+    throw closeError;
+  }
+  return result;
 };
 
 export interface SuiteDeps {
