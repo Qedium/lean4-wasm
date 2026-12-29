@@ -82,7 +82,7 @@ describe('computeVerificationPlan', () => {
       'wasm-foundry/scripts/ci/ci-router.ts',
       'wasm-foundry/scripts/ci/ci-router.test.ts',
       'wasm-foundry/scripts/sync-runtime-manifest.ts',
-      'wasm-foundry/scripts/upload-assets.mjs',
+      'wasm-foundry/scripts/upload-assets.ts',
       'wasm-foundry/scripts/ci/wasm32-build-std.sh',
       'wasm-foundry/scripts/ci/wasm64-publish-r2.sh',
     ]);

@@ -8,7 +8,7 @@
 
 ## ADR-01: Use a flat directory layout for ModelScope mirrors {#adr-01}
 
-- **Decision**: For the ModelScope dataset mirror ([scripts/upload-modelscope.mjs](../scripts/upload-modelscope.mjs) and the main repository's [asset-sources.mjs](https://github.com/Qedium/lean-init-ide/blob/main/src/asset-sources.mjs)), use a flat `<prefix>/<asset.name>` layout for both base assets and extension packages, instead of R2's subdirectory tree.
+- **Decision**: For the ModelScope dataset mirror ([scripts/upload-modelscope.ts](../scripts/upload-modelscope.ts) and the main repository's [asset-sources.mjs](https://github.com/Qedium/lean-init-ide/blob/main/src/asset-sources.mjs)), use a flat `<prefix>/<asset.name>` layout for both base assets and extension packages, instead of R2's subdirectory tree.
 - **Reason**: ModelScope dataset repositories are mainly pulled via a single path; the frontend `addMirror` builds direct links from `${prefix}/${asset.name}`. Mixing in `extensions/<id>/` subdirectories causes upload/download path mismatches and 404s.
 - **Rejected alternative**: Do not have the upload script write files verbatim by `asset.key` into ModelScope subdirectories with multiple `extensions/<id>/` levels while the frontend still assembles flat URLs.
 

@@ -14,7 +14,7 @@
 
 | 子系统 | 核心路径与职责 |
 | --- | --- |
-| **wasm32 生产构建与扩展发布** | [runtime-wasm32.yml](../.github/workflows/runtime-wasm32.yml)、`scripts/patch-wasm32.sh`、`scripts/package-runtime-*.mjs`、`scripts/upload-assets.mjs`、`scripts/upload-modelscope.mjs`、`scripts/assets/runner-worker.js` |
+| **wasm32 生产构建与扩展发布** | [runtime-wasm32.yml](../.github/workflows/runtime-wasm32.yml)、`scripts/patch-wasm32.sh`、`scripts/package-runtime-*.mjs`、`scripts/upload-assets.ts`、`scripts/upload-modelscope.ts`、`scripts/assets/runner-worker.js` |
 | **wasm64 构建链与 5 层一致性门禁** | [spike-wasm64.yml](../.github/workflows/spike-wasm64.yml)、[native-consistency-gate.yml](../.github/workflows/native-consistency-gate.yml)、`scripts/pin-lean.ts`、`scripts/wasm64-patch-equivalence.ts`、`scripts/ci/check-abi-diff.ts`、`scripts/ci/verify-dual-checkers.ts`、`scripts/ci/plan-verification.ts`、`scripts/package-wasm64-*.ts`、`npm/` |
 | **C/C++ 门禁与递归深度探针** | [cpp-gate.yml](../.github/workflows/cpp-gate.yml)、`scripts/check-cpp.sh`、`scripts/depth-probe/` |
 | **Mathlib 教学战术包与按需加载** | `scripts/ci/mathlib-core-tactics.ts`、`scripts/ci/measure-mathlib-tactics.ts`、`scripts/mathlib-on-demand.ts`、`scripts/assets/mathlib-loader.mjs`、[mathlib-ondemand-plan.yml](../.github/workflows/mathlib-ondemand-plan.yml) |

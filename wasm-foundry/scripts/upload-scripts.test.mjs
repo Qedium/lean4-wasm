@@ -1,31 +1,43 @@
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import {
   handleRemoteProbeError,
+  headS3,
   isUploadedS3ObjectVerified,
   parseCurlProbeHeaders,
   parseOption,
   parseProbeTotal,
+  probeRemote,
   resolveAssetSourcePath,
   resolveUploadBucket,
-} from './upload-assets.mjs';
+  runUploadCli,
+} from './upload-assets.ts';
 import {
   assertSafeAssetBasename,
   buildModelScopeCloneArgs,
   buildRangeProbes,
+  bytesEqual,
+  describeAsset,
   hasRemoteBranchHead,
   parseCliArgs,
+  readLocalSlice,
+  removeTree,
   resolveModelScopeTargetRepo,
+  runWithConcurrency,
   validateRequestedRoot,
+  verifyRemote,
   verifyRemoteAsset,
   withRetry,
   selectModelScopeAssets,
   verifyModelScopeHeadAsset,
-} from './upload-modelscope.mjs';
+} from './upload-modelscope.ts';
 
-const uploadModelScopeScript = fileURLToPath(new URL('./upload-modelscope.mjs', import.meta.url));
+const uploadModelScopeScript = fileURLToPath(new URL('./upload-modelscope.ts', import.meta.url));
 
 describe('upload-assets', () => {
   it('parseOption 同时兼容 --flag=value（保留值内等号）与 --flag value', () => {
@@ -124,12 +136,12 @@ describe('upload-assets', () => {
         { name: 'runner-worker.js', local: 'scripts/assets/runner-worker.js' },
         dirs,
       ),
-    ).toBe('/tmp/foundry-root/scripts/assets/runner-worker.js');
+    ).toBe(resolve('/tmp/foundry-root/scripts/assets/runner-worker.js'));
     expect(resolveAssetSourcePath({ name: 'lean.wasm.gz.bin' }, dirs)).toBe(
-      '/tmp/foundry-root/out/lean.wasm.gz.bin',
+      resolve('/tmp/foundry-root/out/lean.wasm.gz.bin'),
     );
     expect(resolveAssetSourcePath({ name: 'lean-std-00.pack.gz.bin', extension: true }, dirs)).toBe(
-      '/tmp/foundry-root/ext/lean-std-00.pack.gz.bin',
+      resolve('/tmp/foundry-root/ext/lean-std-00.pack.gz.bin'),
     );
 
     for (const bad of ['../secret', '/etc/passwd', 'a/../b', 'sub\\..\\b', '', '.']) {
@@ -572,5 +584,435 @@ describe('isUploadedS3ObjectVerified', () => {
       hasTargetBranch: false,
     });
     expect(withoutBranch).not.toContain('--branch');
+  });
+
+  it('describeAsset / bytesEqual / readLocalSlice / removeTree / runWithConcurrency 覆盖本地与并发原语', async () => {
+    expect(describeAsset({ name: 'lean.wasm.gz.bin', uncompressedBytes: 1024 })).toContain('1,024');
+    expect(describeAsset({ name: 'lean.mjs' })).toBe('Emscripten glue');
+    expect(describeAsset({ name: 'lean-init.index.json' })).toBe('Init olean 分片索引');
+    expect(describeAsset({ name: 'lean-init-00.pack.gz.bin' })).toBe('Init olean pack');
+    expect(describeAsset({ name: 'producer-receipt.json' })).toBe('构建回执');
+    expect(describeAsset({ name: 'runner-worker.js' })).toBe('Worker 入口');
+    expect(describeAsset({ name: 'other.bin' })).toBe('');
+
+    expect(bytesEqual(new Uint8Array([1, 2]), new Uint8Array([1, 2]))).toBe(true);
+    expect(bytesEqual(new Uint8Array([1, 2]), new Uint8Array([1, 3]))).toBe(false);
+    expect(bytesEqual(new Uint8Array([1]), new Uint8Array([1, 2]))).toBe(false);
+
+    const dir = mkdtempSync(join(tmpdir(), 'ms-helpers-'));
+    const file = join(dir, 'sample.bin');
+    writeFileSync(file, Buffer.from('0123456789abcdef'));
+    expect(Buffer.from(readLocalSlice(file, 2, 4)).toString()).toBe('2345');
+    expect(() => readLocalSlice(file, 14, 8)).toThrow(/提前结束/);
+    removeTree(dir);
+
+    const results = await runWithConcurrency([10, 20, 30, 40], 2, async (v, i) => v + i);
+    expect(results).toEqual([10, 21, 32, 43]);
+  });
+
+  it('verifyRemote 支持并发校验、主站缺 CORS 非严格模式降级告警以及严格模式快速失败', async () => {
+    const payload = Buffer.from('lean-asset-body-bytes');
+    const sha = createHash('sha256').update(payload).digest('hex');
+    const asset = { name: 'lean.mjs', bytes: payload.length, sha256: sha, ranged: false };
+    const sleepImpl = vi.fn(async () => {});
+
+    // 200 + CORS 正常通过
+    await verifyRemote({
+      assets: [asset],
+      attempts: 2,
+      sleepImpl,
+      urlResolver: (name) => `https://cdn-lfs.modelscope.cn/${name}`,
+      fetchImpl: vi.fn(
+        async () =>
+          new Response(payload, {
+            status: 200,
+            headers: { 'access-control-allow-origin': '*' },
+          }),
+      ),
+    });
+
+    // 主站缺 CORS 在非严格模式下连续 3 次后降级放行（不抛错）
+    const originNoCorsFetch = vi.fn(async () => {
+      const resp = new Response(payload, { status: 200 });
+      Object.defineProperty(resp, 'url', { value: 'https://modelscope.cn/datasets/a/b/lean.mjs' });
+      return resp;
+    });
+    await verifyRemote({
+      assets: [asset],
+      attempts: 5,
+      strict: false,
+      sleepImpl,
+      urlResolver: (name) => `https://modelscope.cn/datasets/a/b/${name}`,
+      fetchImpl: originNoCorsFetch,
+    });
+    expect(originNoCorsFetch).toHaveBeenCalledTimes(3);
+
+    // 严格模式下主站缺 CORS 快速失败
+    await expect(
+      verifyRemote({
+        assets: [asset],
+        attempts: 5,
+        strict: true,
+        sleepImpl,
+        urlResolver: (name) => `https://modelscope.cn/datasets/a/b/${name}`,
+        fetchImpl: vi.fn(async () => new Response(payload, { status: 200 })),
+      }),
+    ).rejects.toThrow(/1 个资产远端校验未通过/);
+
+    // 503 重试耗尽后抛出 AggregateError
+    await expect(
+      verifyRemote({
+        assets: [asset],
+        attempts: 2,
+        strict: false,
+        sleepImpl,
+        urlResolver: (name) => `https://cdn-lfs.modelscope.cn/${name}`,
+        fetchImpl: vi.fn(async () => new Response('err', { status: 503 })),
+      }),
+    ).rejects.toThrow(/1 个资产远端校验未通过/);
+  });
+});
+
+describe('upload-assets in-process flows', () => {
+  const makeFixture = () => {
+    const dir = mkdtempSync(join(tmpdir(), 'upload-assets-flow-'));
+    const payload = Buffer.from('lean-wasm-runtime-payload');
+    const sha256 = createHash('sha256').update(payload).digest('hex');
+    const md5 = createHash('md5').update(payload).digest('hex');
+    writeFileSync(join(dir, 'lean.mjs'), payload);
+    const asset = {
+      name: 'lean.mjs',
+      key: 'wasm-lean4/4.36.0-abc/lean.mjs',
+      bytes: payload.length,
+      sha256,
+      contentType: 'text/javascript',
+    };
+    const manifestData = {
+      leanVersion: '4.36.0',
+      cacheKey: 'abc',
+      bucket: 'lean-bucket',
+      primary: { label: 'R2', baseUrl: '/cdn/' },
+      assets: [asset],
+    };
+    return { dir, payload, sha256, md5, asset, manifestData };
+  };
+
+  it('headS3 解析正常元数据、404 与异常错误', () => {
+    const ok = headS3(
+      { key: 'wasm-lean4/4.36.0-abc/lean.mjs' },
+      {
+        bucketName: 'b',
+        awsImpl: () =>
+          JSON.stringify({
+            ETag: '"abcd1234-1"',
+            ContentLength: 42,
+            Metadata: { sha256: 'deadbeef' },
+          }),
+      },
+    );
+    expect(ok).toEqual({ etag: 'abcd1234', total: 42, sha256: 'deadbeef' });
+
+    const missing = headS3(
+      { key: 'wasm-lean4/4.36.0-abc/missing.mjs' },
+      {
+        bucketName: 'b',
+        awsImpl: () => {
+          throw new Error('An error occurred (404) when calling HeadObject: Not Found');
+        },
+      },
+    );
+    expect(missing).toEqual({ etag: '', total: 0, notFound: true });
+
+    const err = headS3(
+      { key: 'wasm-lean4/4.36.0-abc/err.mjs' },
+      {
+        bucketName: 'b',
+        awsImpl: () => {
+          throw new Error('AccessDenied');
+        },
+      },
+    );
+    expect(err.error).toContain('AccessDenied');
+  });
+
+  it('probeRemote 支持 fetch 206、fetch 失败回退 curl、404 notFound 与非 404 抛出', async () => {
+    const { asset, manifestData, md5, dir } = makeFixture();
+    try {
+      const sleepImpl = vi.fn(async () => {});
+      const ok = await probeRemote(asset, 1, {
+        manifestData,
+        origin: 'https://example.test',
+        sleepImpl,
+        fetchImpl: vi.fn(
+          async () =>
+            new Response('', {
+              status: 206,
+              headers: {
+                etag: `"${md5}-1"`,
+                'content-range': `bytes 0-0/${asset.bytes}`,
+              },
+            }),
+        ),
+      });
+      expect(ok).toEqual({ etag: md5, total: asset.bytes });
+
+      const viaCurl = await probeRemote(asset, 1, {
+        manifestData,
+        origin: 'https://example.test',
+        sleepImpl,
+        fetchImpl: vi.fn(async () => {
+          throw new Error('proxy required');
+        }),
+        runImpl: vi.fn(
+          () => `HTTP/2 206\r\netag: "${md5}"\r\ncontent-range: bytes 0-0/${asset.bytes}\r\n`,
+        ),
+      });
+      expect(viaCurl).toEqual({ etag: md5, total: asset.bytes });
+
+      const notFound = await probeRemote(asset, 2, {
+        manifestData,
+        origin: 'https://example.test',
+        sleepImpl,
+        fetchImpl: vi.fn(async () => new Response('', { status: 404 })),
+        runImpl: vi.fn(() => 'HTTP/2 404\r\n'),
+      });
+      expect(notFound).toEqual({ etag: '', total: 0, notFound: true });
+      expect(sleepImpl).toHaveBeenCalledTimes(1);
+
+      await expect(
+        probeRemote(asset, 1, {
+          manifestData,
+          origin: 'https://example.test',
+          sleepImpl,
+          fetchImpl: vi.fn(async () => new Response('', { status: 503 })),
+          runImpl: vi.fn(() => 'HTTP/2 503\r\n'),
+        }),
+      ).rejects.toThrow(/HTTP 503/);
+    } finally {
+      removeTree(dir);
+    }
+  });
+
+  it('runUploadCli 覆盖 verify-only、S3 上传/并发竞争/冲突与 R2/local 上传路径', async () => {
+    const { dir, asset, manifestData, sha256, md5 } = makeFixture();
+    const logger = { log: vi.fn(), error: vi.fn() };
+    const exitImpl = vi.fn();
+    const baseOpts = {
+      manifestData,
+      rootDir: dir,
+      outDirPath: dir,
+      extensionDirPath: dir,
+      onlyFilters: [],
+      extensionsOnly: false,
+      releasePrefixValue: 'wasm-lean4/4.36.0-abc',
+      bucketName: 'lean-bucket',
+      logger,
+      exitImpl,
+    };
+
+    try {
+      // 1. --only 未匹配抛错
+      await expect(
+        runUploadCli({ ...baseOpts, onlyFilters: ['non-existent.bin'] }),
+      ).rejects.toThrow(/no manifest asset matches/);
+
+      // 2. verify-only: 一致 / 404 / 探测异常
+      const verifyOk = await runUploadCli({
+        ...baseOpts,
+        s3Mode: true,
+        verifyOnlyMode: true,
+        headS3Impl: () => ({ etag: md5, total: asset.bytes, sha256 }),
+      });
+      expect(verifyOk).toMatchObject({ skipped: 1, failures: 0 });
+
+      const verify404 = await runUploadCli({
+        ...baseOpts,
+        s3Mode: true,
+        verifyOnlyMode: true,
+        headS3Impl: () => ({ etag: '', total: 0, notFound: true }),
+      });
+      expect(verify404.failures).toBe(1);
+
+      const verifyMismatch = await runUploadCli({
+        ...baseOpts,
+        s3Mode: false,
+        verifyOnlyMode: true,
+        probeRemoteImpl: async () => ({ etag: 'wrong', total: asset.bytes }),
+      });
+      expect(verifyMismatch.failures).toBe(1);
+
+      // 3. S3 dry-run + 真实上传 + 核验通过 + 核验失败 + 并发 If-None-Match 竞争
+      const s3Dry = await runUploadCli({
+        ...baseOpts,
+        s3Mode: true,
+        dryRunMode: true,
+        headS3Impl: () => ({ etag: '', total: 0, notFound: true }),
+        awsArgsImpl: (a) => [...a],
+      });
+      expect(s3Dry).toMatchObject({ uploaded: 0, failures: 0 });
+
+      let headCalls = 0;
+      const s3Ok = await runUploadCli({
+        ...baseOpts,
+        s3Mode: true,
+        headS3Impl: () => {
+          headCalls += 1;
+          return headCalls === 1
+            ? { etag: '', total: 0, notFound: true }
+            : { etag: md5, total: asset.bytes, sha256 };
+        },
+        awsImpl: vi.fn(() => ''),
+      });
+      expect(s3Ok).toMatchObject({ uploaded: 1, verified: 1, failures: 0 });
+
+      const s3RaceSkip = await runUploadCli({
+        ...baseOpts,
+        s3Mode: true,
+        headS3Impl: vi
+          .fn()
+          .mockReturnValueOnce({ etag: '', total: 0, notFound: true })
+          .mockReturnValueOnce({ etag: md5, total: asset.bytes, sha256 }),
+        awsImpl: vi.fn(() => {
+          throw new Error('An error occurred (PreconditionFailed) 412');
+        }),
+      });
+      expect(s3RaceSkip).toMatchObject({ skipped: 1, failures: 0 });
+
+      const s3Conflict = await runUploadCli({
+        ...baseOpts,
+        s3Mode: true,
+        headS3Impl: () => ({ etag: 'other', total: asset.bytes + 1 }),
+      });
+      expect(s3Conflict.failures).toBe(1);
+
+      // 4. R2 wrangler: dry-run / 正常上传 + probe 校验通过 / 校验失败 / 并发竞争 skip / local 模式
+      const r2Dry = await runUploadCli({
+        ...baseOpts,
+        s3Mode: false,
+        dryRunMode: true,
+        probeRemoteImpl: async () => ({ etag: '', total: 0, notFound: true }),
+      });
+      expect(r2Dry.failures).toBe(0);
+
+      const r2Ok = await runUploadCli({
+        ...baseOpts,
+        s3Mode: false,
+        probeRemoteImpl: vi
+          .fn()
+          .mockResolvedValueOnce({ etag: '', total: 0, notFound: true })
+          .mockResolvedValueOnce({ etag: md5, total: asset.bytes }),
+        wranglerImpl: vi.fn(),
+      });
+      expect(r2Ok).toMatchObject({ uploaded: 1, verified: 1, failures: 0 });
+
+      const r2RaceSkip = await runUploadCli({
+        ...baseOpts,
+        s3Mode: false,
+        probeRemoteImpl: vi
+          .fn()
+          .mockResolvedValueOnce({ etag: '', total: 0, notFound: true })
+          .mockResolvedValueOnce({ etag: md5, total: asset.bytes }),
+        wranglerImpl: vi.fn(() => {
+          throw new Error('wrangler conflict');
+        }),
+      });
+      expect(r2RaceSkip).toMatchObject({ skipped: 1, failures: 0 });
+
+      const r2Local = await runUploadCli({
+        ...baseOpts,
+        s3Mode: false,
+        localMode: true,
+        wranglerImpl: vi.fn(),
+      });
+      expect(r2Local).toMatchObject({ uploaded: 1, failures: 0 });
+
+      // 5. skip unchanged (with forceUploadMode) + S3 post-verify failure + S3 race mismatch
+      const s3Skip = await runUploadCli({
+        ...baseOpts,
+        s3Mode: true,
+        forceUploadMode: true,
+        headS3Impl: () => ({ etag: md5, total: asset.bytes, sha256 }),
+      });
+      expect(s3Skip).toMatchObject({ skipped: 1, failures: 0 });
+
+      const s3VerifyFail = await runUploadCli({
+        ...baseOpts,
+        s3Mode: true,
+        headS3Impl: vi
+          .fn()
+          .mockReturnValueOnce({ etag: '', total: 0, notFound: true })
+          .mockReturnValueOnce({ etag: 'bad', total: asset.bytes }),
+        awsImpl: vi.fn(() => ''),
+      });
+      expect(s3VerifyFail.failures).toBe(1);
+
+      const s3RaceMismatch = await runUploadCli({
+        ...baseOpts,
+        s3Mode: true,
+        headS3Impl: vi
+          .fn()
+          .mockReturnValueOnce({ etag: '', total: 0, notFound: true })
+          .mockReturnValueOnce({ etag: 'different', total: asset.bytes + 2 }),
+        awsImpl: vi.fn(() => {
+          throw new Error('PreconditionFailed 412');
+        }),
+      });
+      expect(s3RaceMismatch.failures).toBe(1);
+
+      // 6. R2 probe error + post-upload probe failure + post-upload probe throw
+      const r2ProbeErr = await runUploadCli({
+        ...baseOpts,
+        s3Mode: false,
+        probeRemoteImpl: async () => {
+          throw new Error('gateway down');
+        },
+      });
+      expect(r2ProbeErr.failures).toBe(1);
+
+      const r2AfterFail = await runUploadCli({
+        ...baseOpts,
+        s3Mode: false,
+        probeRemoteImpl: vi
+          .fn()
+          .mockResolvedValueOnce({ etag: '', total: 0, notFound: true })
+          .mockResolvedValueOnce({ etag: 'bad', total: asset.bytes }),
+        wranglerImpl: vi.fn(),
+      });
+      expect(r2AfterFail.failures).toBe(1);
+
+      const r2AfterThrow = await runUploadCli({
+        ...baseOpts,
+        s3Mode: false,
+        probeRemoteImpl: vi
+          .fn()
+          .mockResolvedValueOnce({ etag: '', total: 0, notFound: true })
+          .mockRejectedValueOnce(new Error('edge 502')),
+        wranglerImpl: vi.fn(),
+      });
+      expect(r2AfterThrow.failures).toBe(1);
+
+      // 7. 本地文件缺失与校验失败
+      await expect(
+        runUploadCli({
+          ...baseOpts,
+          manifestData: {
+            ...manifestData,
+            assets: [{ ...asset, name: 'missing.mjs', key: 'wasm-lean4/4.36.0-abc/missing.mjs' }],
+          },
+        }),
+      ).rejects.toThrow(/missing/);
+
+      await expect(
+        runUploadCli({
+          ...baseOpts,
+          manifestData: {
+            ...manifestData,
+            assets: [{ ...asset, sha256: '0'.repeat(64) }],
+          },
+        }),
+      ).rejects.toThrow(/failed local verification/);
+    } finally {
+      removeTree(dir);
+    }
   });
 });
