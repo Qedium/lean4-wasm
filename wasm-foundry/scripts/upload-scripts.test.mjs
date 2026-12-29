@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { resolve } from 'node:path';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -16,10 +18,16 @@ import {
   assertSafeAssetBasename,
   buildModelScopeCloneArgs,
   buildRangeProbes,
+  bytesEqual,
+  describeAsset,
   hasRemoteBranchHead,
   parseCliArgs,
+  readLocalSlice,
+  removeTree,
   resolveModelScopeTargetRepo,
+  runWithConcurrency,
   validateRequestedRoot,
+  verifyRemote,
   verifyRemoteAsset,
   withRetry,
   selectModelScopeAssets,
@@ -573,5 +581,91 @@ describe('isUploadedS3ObjectVerified', () => {
       hasTargetBranch: false,
     });
     expect(withoutBranch).not.toContain('--branch');
+  });
+
+  it('describeAsset / bytesEqual / readLocalSlice / removeTree / runWithConcurrency 覆盖本地与并发原语', async () => {
+    expect(describeAsset({ name: 'lean.wasm.gz.bin', uncompressedBytes: 1024 })).toContain('1,024');
+    expect(describeAsset({ name: 'lean.mjs' })).toBe('Emscripten glue');
+    expect(describeAsset({ name: 'lean-init.index.json' })).toBe('Init olean 分片索引');
+    expect(describeAsset({ name: 'lean-init-00.pack.gz.bin' })).toBe('Init olean pack');
+    expect(describeAsset({ name: 'producer-receipt.json' })).toBe('构建回执');
+    expect(describeAsset({ name: 'runner-worker.js' })).toBe('Worker 入口');
+    expect(describeAsset({ name: 'other.bin' })).toBe('');
+
+    expect(bytesEqual(new Uint8Array([1, 2]), new Uint8Array([1, 2]))).toBe(true);
+    expect(bytesEqual(new Uint8Array([1, 2]), new Uint8Array([1, 3]))).toBe(false);
+    expect(bytesEqual(new Uint8Array([1]), new Uint8Array([1, 2]))).toBe(false);
+
+    const dir = mkdtempSync(join(tmpdir(), 'ms-helpers-'));
+    const file = join(dir, 'sample.bin');
+    writeFileSync(file, Buffer.from('0123456789abcdef'));
+    expect(Buffer.from(readLocalSlice(file, 2, 4)).toString()).toBe('2345');
+    expect(() => readLocalSlice(file, 14, 8)).toThrow(/提前结束/);
+    removeTree(dir);
+
+    const results = await runWithConcurrency([10, 20, 30, 40], 2, async (v, i) => v + i);
+    expect(results).toEqual([10, 21, 32, 43]);
+  });
+
+  it('verifyRemote 支持并发校验、主站缺 CORS 非严格模式降级告警以及严格模式快速失败', async () => {
+    const payload = Buffer.from('lean-asset-body-bytes');
+    const sha = createHash('sha256').update(payload).digest('hex');
+    const asset = { name: 'lean.mjs', bytes: payload.length, sha256: sha, ranged: false };
+    const sleepImpl = vi.fn(async () => {});
+
+    // 200 + CORS 正常通过
+    await verifyRemote({
+      assets: [asset],
+      attempts: 2,
+      sleepImpl,
+      urlResolver: (name) => `https://cdn-lfs.modelscope.cn/${name}`,
+      fetchImpl: vi.fn(
+        async () =>
+          new Response(payload, {
+            status: 200,
+            headers: { 'access-control-allow-origin': '*' },
+          }),
+      ),
+    });
+
+    // 主站缺 CORS 在非严格模式下连续 3 次后降级放行（不抛错）
+    const originNoCorsFetch = vi.fn(async () => {
+      const resp = new Response(payload, { status: 200 });
+      Object.defineProperty(resp, 'url', { value: 'https://modelscope.cn/datasets/a/b/lean.mjs' });
+      return resp;
+    });
+    await verifyRemote({
+      assets: [asset],
+      attempts: 5,
+      strict: false,
+      sleepImpl,
+      urlResolver: (name) => `https://modelscope.cn/datasets/a/b/${name}`,
+      fetchImpl: originNoCorsFetch,
+    });
+    expect(originNoCorsFetch).toHaveBeenCalledTimes(3);
+
+    // 严格模式下主站缺 CORS 快速失败
+    await expect(
+      verifyRemote({
+        assets: [asset],
+        attempts: 5,
+        strict: true,
+        sleepImpl,
+        urlResolver: (name) => `https://modelscope.cn/datasets/a/b/${name}`,
+        fetchImpl: vi.fn(async () => new Response(payload, { status: 200 })),
+      }),
+    ).rejects.toThrow(/1 个资产远端校验未通过/);
+
+    // 503 重试耗尽后抛出 AggregateError
+    await expect(
+      verifyRemote({
+        assets: [asset],
+        attempts: 2,
+        strict: false,
+        sleepImpl,
+        urlResolver: (name) => `https://cdn-lfs.modelscope.cn/${name}`,
+        fetchImpl: vi.fn(async () => new Response('err', { status: 503 })),
+      }),
+    ).rejects.toThrow(/1 个资产远端校验未通过/);
   });
 });

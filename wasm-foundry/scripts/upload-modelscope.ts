@@ -374,7 +374,7 @@ export const withRetry = <T>(
   );
 
 // Windows 上 git 对象文件是只读的，rmSync 会报 EPERM；先清掉只读位再删。
-const removeTree = (dir: string): void => {
+export const removeTree = (dir: string): void => {
   try {
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     return;
@@ -444,7 +444,7 @@ const taggedError = (code: string, message: string, extra: { host?: string } = {
 
 const RANGE_PROBE_BYTES = 16;
 
-const bytesEqual = (actual: Uint8Array, expected: Uint8Array): boolean => {
+export const bytesEqual = (actual: Uint8Array, expected: Uint8Array): boolean => {
   if (actual.byteLength !== expected.byteLength) return false;
   for (let i = 0; i < actual.byteLength; i += 1) {
     if (actual[i] !== expected[i]) return false;
@@ -452,7 +452,7 @@ const bytesEqual = (actual: Uint8Array, expected: Uint8Array): boolean => {
   return true;
 };
 
-const readLocalSlice = (filePath: string, start: number, length: number): Uint8Array => {
+export const readLocalSlice = (filePath: string, start: number, length: number): Uint8Array => {
   const fd = openSync(filePath, 'r');
   try {
     const buffer = Buffer.allocUnsafe(length);
@@ -605,7 +605,7 @@ export const verifyRemoteAsset = async (
 };
 
 /** 有上限并发地跑 worker，保持日志按资产维度的可读性。 */
-const runWithConcurrency = async <T, R>(
+export const runWithConcurrency = async <T, R>(
   items: readonly T[],
   limit: number,
   worker: (item: T, index: number) => Promise<R>,
@@ -626,19 +626,43 @@ const runWithConcurrency = async <T, R>(
   return results;
 };
 
-const verifyRemote = async (): Promise<void> => {
+export interface VerifyRemoteOptions {
+  readonly assets?: readonly ModelScopeAssetEntry[];
+  readonly fetchImpl?: typeof fetch;
+  readonly sleepImpl?: (ms: number) => Promise<void>;
+  readonly attempts?: number;
+  readonly concurrency?: number;
+  readonly strict?: boolean;
+  readonly localFileResolver?: (asset: Pick<ModelScopeAssetEntry, 'name'>) => string;
+  readonly urlResolver?: (name: string) => string;
+}
+
+export const verifyRemote = async (options: VerifyRemoteOptions = {}): Promise<void> => {
+  const assets = options.assets ?? selectedAssets;
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const sleepImpl =
+    options.sleepImpl ??
+    ((ms: number) =>
+      new Promise<void>((resolve) => {
+        setTimeout(resolve, ms);
+      }));
+  const maxAttempts = options.attempts ?? VERIFY_ATTEMPTS;
+  const concurrency = options.concurrency ?? VERIFY_CONCURRENCY;
+  const isStrictCors = options.strict ?? strictCors;
+  const resolveLocalFile = options.localFileResolver ?? localFileOf;
+  const resolveUrl = options.urlResolver ?? remoteUrl;
   // push 后 ModelScope 的 LFS/CDN 有几秒到几分钟的传播窗口；这里按资产并发校验，
   // 并对「就绪但缺 CORS」单独做快速失败，避免串行空转几十分钟（Issue #82）。
   // 新上传的 LFS 对象在 ModelScope 异步迁入 OSS CDN（cdn-lfs-*.modelscope.cn）前，
   // 主站 modelscope.cn 会直接 200 返回正确字节与 SHA-256 但不带 CORS；非 --strict-cors
   // 模式下对此场景降级告警，避免阻断发布，前端按资产探活期间会自动回退 R2。
   const pendingCdnCors: string[] = [];
-  const failures = await runWithConcurrency(selectedAssets, VERIFY_CONCURRENCY, async (asset) => {
+  const failures = await runWithConcurrency(assets, concurrency, async (asset) => {
     let lastError: TaggedError | undefined;
     let corsStreak = 0;
     let expectedSlices: Pick<VerifyRemoteAssetOptions, 'expectedHead' | 'expectedTail'> = {};
     if (asset.ranged === true) {
-      const localFile = localFileOf(asset);
+      const localFile = resolveLocalFile(asset);
       if (existsSync(localFile)) {
         const [headProbe, tailProbe] = buildRangeProbes(asset.bytes);
         if (headProbe && tailProbe) {
@@ -649,9 +673,13 @@ const verifyRemote = async (): Promise<void> => {
         }
       }
     }
-    for (let attempt = 1; attempt <= VERIFY_ATTEMPTS; attempt += 1) {
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       try {
-        await verifyRemoteAsset(asset, expectedSlices);
+        await verifyRemoteAsset(asset, {
+          ...expectedSlices,
+          fetchImpl,
+          url: resolveUrl(asset.name),
+        });
         lastError = undefined;
         break;
       } catch (error) {
@@ -661,7 +689,7 @@ const verifyRemote = async (): Promise<void> => {
         if (err.code === CORS_MISSING) {
           corsStreak += 1;
           if (corsStreak >= FAILFAST_CORS_ATTEMPTS) {
-            if (!strictCors && isModelScopeOriginHost(err.host ?? '')) {
+            if (!isStrictCors && isModelScopeOriginHost(err.host ?? '')) {
               console.warn(
                 `modelscope: ${asset.name} 字节与哈希已校验通过，但主站（${err.host}）尚未 302 切到 OSS CDN（缺 CORS），降级告警不阻断发布`,
               );
@@ -675,21 +703,19 @@ const verifyRemote = async (): Promise<void> => {
         } else {
           corsStreak = 0;
         }
-        if (attempt < VERIFY_ATTEMPTS) {
+        if (attempt < maxAttempts) {
           const delay = retryDelayMs(attempt, 1000, 30000);
           console.log(
-            `modelscope: ${asset.name} 尚未就绪（${attempt}/${VERIFY_ATTEMPTS}）：${err.message}，${delay}ms 后重试`,
+            `modelscope: ${asset.name} 尚未就绪（${attempt}/${maxAttempts}）：${err.message}，${delay}ms 后重试`,
           );
-          await new Promise<void>((resolve) => {
-            setTimeout(resolve, delay);
-          });
+          await sleepImpl(delay);
         }
       }
     }
     if (lastError) {
       if (
         lastError.code === CORS_MISSING &&
-        !strictCors &&
+        !isStrictCors &&
         isModelScopeOriginHost(lastError.host ?? '')
       ) {
         pendingCdnCors.push(asset.name);
@@ -713,7 +739,7 @@ const verifyRemote = async (): Promise<void> => {
   }
 };
 
-const describeAsset = (asset: ModelScopeAssetEntry): string => {
+export const describeAsset = (asset: ModelScopeAssetEntry): string => {
   if (asset.name === 'lean.wasm.gz.bin') {
     const size = asset.uncompressedBytes?.toLocaleString('en-US') ?? '?';
     return `zstd 压缩的 Lean wasm（解压后 ${size} 字节）`;
