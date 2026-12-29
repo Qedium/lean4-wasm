@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -10,7 +11,7 @@ import {
   parseProbeTotal,
   resolveAssetSourcePath,
   resolveUploadBucket,
-} from './upload-assets.mjs';
+} from './upload-assets.ts';
 import {
   assertSafeAssetBasename,
   buildModelScopeCloneArgs,
@@ -23,9 +24,9 @@ import {
   withRetry,
   selectModelScopeAssets,
   verifyModelScopeHeadAsset,
-} from './upload-modelscope.mjs';
+} from './upload-modelscope.ts';
 
-const uploadModelScopeScript = fileURLToPath(new URL('./upload-modelscope.mjs', import.meta.url));
+const uploadModelScopeScript = fileURLToPath(new URL('./upload-modelscope.ts', import.meta.url));
 
 describe('upload-assets', () => {
   it('parseOption 同时兼容 --flag=value（保留值内等号）与 --flag value', () => {
@@ -124,12 +125,12 @@ describe('upload-assets', () => {
         { name: 'runner-worker.js', local: 'scripts/assets/runner-worker.js' },
         dirs,
       ),
-    ).toBe('/tmp/foundry-root/scripts/assets/runner-worker.js');
+    ).toBe(resolve('/tmp/foundry-root/scripts/assets/runner-worker.js'));
     expect(resolveAssetSourcePath({ name: 'lean.wasm.gz.bin' }, dirs)).toBe(
-      '/tmp/foundry-root/out/lean.wasm.gz.bin',
+      resolve('/tmp/foundry-root/out/lean.wasm.gz.bin'),
     );
     expect(resolveAssetSourcePath({ name: 'lean-std-00.pack.gz.bin', extension: true }, dirs)).toBe(
-      '/tmp/foundry-root/ext/lean-std-00.pack.gz.bin',
+      resolve('/tmp/foundry-root/ext/lean-std-00.pack.gz.bin'),
     );
 
     for (const bad of ['../secret', '/etc/passwd', 'a/../b', 'sub\\..\\b', '', '.']) {

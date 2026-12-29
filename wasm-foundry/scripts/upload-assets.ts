@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { spawnSync, type SpawnSyncOptions } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -16,6 +16,7 @@ import {
   resolveImmutableAssetKey,
   resolveR2BucketForRoute,
   resolveReleaseRoute,
+  type ReleaseRoute,
 } from './lib/release-paths.ts';
 import { resolveUploadConfig } from './lib/upload-config.ts';
 
@@ -27,7 +28,7 @@ import { resolveUploadConfig } from './lib/upload-config.ts';
  *
  *   R2_ENDPOINT=https://<account>.r2.cloudflarestorage.com \
  *   AWS_PROFILE=lean-r2 \
- *     node scripts/upload-assets.mjs --s3
+ *     node scripts/upload-assets.ts --s3
  *
  * The AWS profile supplies AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY; the token
  * should be scoped to this bucket with Object Read & Write only.
@@ -44,9 +45,57 @@ import { resolveUploadConfig } from './lib/upload-config.ts';
  *   npm run upload:assets -- --only lean.mjs   # immutable objects are never overwritten
  *   npm run upload:assets -- --s3         # bucket-scoped R2 S3 credentials
  */
+interface UploadAssetEntry {
+  readonly name: string;
+  key: string;
+  readonly bytes: number;
+  readonly sha256: string;
+  readonly contentType: string;
+  readonly local?: string;
+  readonly source?: string;
+  readonly encoding?: string;
+  readonly extension?: boolean;
+  readonly extensionId?: string;
+}
+
+interface UploadExtensionEntry {
+  readonly id: string;
+  readonly assets: readonly UploadAssetEntry[];
+  readonly depIndexAsset?: UploadAssetEntry;
+}
+
+interface UploadManifestData {
+  readonly leanVersion?: string;
+  readonly cacheKey?: string;
+  readonly bucket?: string;
+  readonly primary: { readonly label?: string; readonly baseUrl?: string };
+  readonly mirror?: {
+    readonly label?: string;
+    readonly baseUrl?: string;
+    readonly prefix?: string;
+  };
+  readonly fallback?: { readonly label?: string; readonly baseUrl?: string };
+  readonly assets: readonly UploadAssetEntry[];
+  readonly extensions?: readonly UploadExtensionEntry[];
+}
+
+interface RemoteProbeResult {
+  readonly etag: string;
+  readonly total: number;
+  readonly sha256?: string;
+  readonly notFound?: boolean;
+  readonly error?: string;
+}
+
+interface ProbeHeaders {
+  readonly etag: string;
+  readonly contentRange: string;
+  readonly contentLength: string;
+}
+
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-const resolveContained = (baseDir, rawPath, label) => {
+const resolveContained = (baseDir: string, rawPath: string | undefined, label: string): string => {
   if (typeof rawPath !== 'string' || rawPath.trim() === '') {
     throw new Error(`${label} 不能为空`);
   }
@@ -66,7 +115,14 @@ const resolveContained = (baseDir, rawPath, label) => {
   return resolvedTarget;
 };
 
-export const resolveAssetSourcePath = (asset, { root: rootDir, outDir, extensionDir }) => {
+export const resolveAssetSourcePath = (
+  asset: { readonly name?: string; readonly local?: string; readonly extension?: boolean },
+  {
+    root: rootDir,
+    outDir,
+    extensionDir,
+  }: { readonly root: string; readonly outDir: string; readonly extensionDir: string },
+): string => {
   if (asset?.local !== undefined) {
     return resolveContained(rootDir, asset.local, 'asset.local');
   }
@@ -77,22 +133,26 @@ export const resolveAssetSourcePath = (asset, { root: rootDir, outDir, extension
 loadAssetsEnv();
 
 const outDir = path.join(root, 'public', 'wasm-lean4');
-const manifest = JSON.parse(readFileSync(path.join(root, 'config', 'lean4-runtime.json'), 'utf8'));
+const manifest = JSON.parse(
+  readFileSync(path.join(root, 'config', 'lean4-runtime.json'), 'utf8'),
+) as UploadManifestData;
 
 const args = process.argv.slice(2);
-const has = (name) => args.includes(name);
-export const parseOption = (argv, name) => {
+const has = (name: string): boolean => args.includes(name);
+export const parseOption = (argv: readonly string[], name: string): string | undefined => {
   const prefix = `${name}=`;
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
+    if (arg === undefined) continue;
     if (arg.startsWith(prefix)) return arg.slice(prefix.length);
     if (arg === name) return argv[index + 1];
   }
   return undefined;
 };
-const option = (name) => parseOption(args, name);
-const only = args.reduce((list, arg, index) => {
-  if (arg === '--only' && args[index + 1]) list.push(args[index + 1]);
+const option = (name: string): string | undefined => parseOption(args, name);
+const only = args.reduce<string[]>((list, arg, index) => {
+  const next = args[index + 1];
+  if (arg === '--only' && next) list.push(next);
   else if (arg.startsWith('--only=')) {
     const value = arg.slice('--only='.length);
     if (value) list.push(value);
@@ -106,7 +166,7 @@ const verifyOnly = has('--verify-only');
 const forceUpload = has('--force-upload');
 const isMain = isMainModule(import.meta.url, process.argv[1]);
 const releaseRef = process.env.GITHUB_REF ?? '';
-const releaseRoute = isMain ? resolveReleaseRoute(releaseRef) : null;
+const releaseRoute: ReleaseRoute | null = isMain ? resolveReleaseRoute(releaseRef) : null;
 const releasePrefix = isMain
   ? immutableReleasePrefix({
       leanVersion: String(manifest.leanVersion ?? ''),
@@ -134,25 +194,30 @@ const {
   env: process.env,
   manifest,
 });
+
 export const resolveUploadBucket = ({
   releaseRoute: route,
   configuredBucket: prodBucket,
   env = process.env,
-}) =>
+}: {
+  readonly releaseRoute: { readonly channel?: string } | null;
+  readonly configuredBucket?: string;
+  readonly env?: Readonly<Record<string, string | undefined>>;
+}): string | undefined =>
   route?.channel === 'staging'
-    ? resolveR2BucketForRoute(route, {
+    ? resolveR2BucketForRoute(route as ReleaseRoute, {
         prodBucket,
         stagingBucket: env.R2_BUCKET_STAGING?.trim() || env.R2_STAGING_BUCKET?.trim() || undefined,
       })
     : prodBucket;
 
-const bucket = resolveUploadBucket({ releaseRoute, configuredBucket, env: process.env });
+const bucket = resolveUploadBucket({ releaseRoute, configuredBucket, env: process.env }) ?? '';
 // 主源是站点同源 /cdn/ 网关；探测时补一个可达的站点域名。
 const probeOrigin = process.env.LEAN_ASSET_ORIGIN?.trim() || 'https://criticalthinking.de5.net';
 
-const md5 = (data) => createHash('md5').update(data).digest('hex');
+const md5 = (data: Uint8Array): string => createHash('md5').update(data).digest('hex');
 
-const run = (command, argv, options = {}) => {
+const run = (command: string, argv: readonly string[], options: SpawnSyncOptions = {}): string => {
   const result = spawnSync(command, argv, {
     cwd: root,
     encoding: 'utf8',
@@ -168,22 +233,23 @@ const run = (command, argv, options = {}) => {
   return String(result.stdout ?? '');
 };
 
-const wrangler = (argv) => {
+const wrangler = (argv: readonly string[]): void => {
   const command = process.platform === 'win32' ? 'npx.cmd' : 'npx';
   run(command, ['-y', 'wrangler', ...argv], { stdio: 'inherit', encoding: undefined });
 };
 
-const awsArgs = (argv) =>
+const awsArgs = (argv: readonly string[]): string[] =>
   buildAwsArgs(argv, {
     profile,
     endpoint,
     region: process.env.AWS_REGION ?? 'auto',
   });
 
-const aws = (argv, options = {}) => run('aws', awsArgs(argv), options);
+const aws = (argv: readonly string[], options: SpawnSyncOptions = {}): string =>
+  run('aws', awsArgs(argv), options);
 
-/** HEAD an object through the S3 API; returns null when it does not exist. */
-const headS3 = (asset) => {
+/** HEAD an object through the S3 API; returns notFound when it does not exist. */
+const headS3 = (asset: Pick<UploadAssetEntry, 'key'>): RemoteProbeResult => {
   try {
     const output = aws([
       's3api',
@@ -195,7 +261,11 @@ const headS3 = (asset) => {
       '--output',
       'json',
     ]);
-    const meta = JSON.parse(output);
+    const meta = JSON.parse(output) as {
+      ETag?: unknown;
+      ContentLength?: unknown;
+      Metadata?: { sha256?: unknown };
+    };
     return {
       etag: String(meta.ETag ?? '')
         .replace(/^"|"$/g, '')
@@ -204,13 +274,13 @@ const headS3 = (asset) => {
       sha256: String(meta.Metadata?.sha256 ?? ''),
     };
   } catch (error) {
-    const message = String(error?.message ?? error);
+    const message = error instanceof Error ? error.message : String(error);
     if (/404|NoSuchKey|Not Found/i.test(message)) return { etag: '', total: 0, notFound: true };
     return { etag: '', total: 0, error: message };
   }
 };
 
-export const parseProbeTotal = (headers) => {
+export const parseProbeTotal = (headers?: Partial<ProbeHeaders>): number => {
   const contentRange = String(headers?.contentRange ?? '').trim();
   if (contentRange) {
     const slash = contentRange.lastIndexOf('/');
@@ -228,7 +298,7 @@ export const parseProbeTotal = (headers) => {
   );
 };
 
-export const parseCurlProbeHeaders = (output) => {
+export const parseCurlProbeHeaders = (output: unknown): ProbeHeaders => {
   const blocks = String(output ?? '')
     .trim()
     .split(/\r?\n\r?\n/)
@@ -236,19 +306,19 @@ export const parseCurlProbeHeaders = (output) => {
   const lastBlock = blocks[blocks.length - 1] ?? '';
   const lines = lastBlock.split(/\r?\n/);
   const statusMatch = /^HTTP\/\S+\s+(\d{3})/.exec(lines[0]?.trim() ?? '');
-  if (!statusMatch) {
+  if (!statusMatch?.[1]) {
     throw new Error('curl probe returned no HTTP status line');
   }
   const status = Number(statusMatch[1]);
   if (status !== 200 && status !== 206) {
     throw new Error(`HTTP ${status}`);
   }
-  const findHeader = (prefix) =>
+  const findHeader = (prefix: string): string =>
     lines
       .find((line) => line.toLowerCase().startsWith(prefix))
       ?.slice(prefix.length)
       .trim() ?? '';
-  const headers = {
+  const headers: ProbeHeaders = {
     etag: findHeader('etag:'),
     contentRange: findHeader('content-range:'),
     contentLength: findHeader('content-length:'),
@@ -260,20 +330,20 @@ export const parseCurlProbeHeaders = (output) => {
 };
 
 /** Read object metadata through the deployed same-origin /cdn/ gateway. */
-const probeRemote = async (asset, attempts = 1) => {
+const probeRemote = async (asset: UploadAssetEntry, attempts = 1): Promise<RemoteProbeResult> => {
   const [primary] = assetSources(manifest, asset);
   if (!primary) throw new Error(`no primary source for ${asset.name}`);
   const absolute = primary.url.startsWith('/')
     ? new URL(primary.url, probeOrigin).href
     : primary.url;
 
-  const probeOnce = async () => {
+  const probeOnce = async (): Promise<ProbeHeaders> => {
     // 每次探测换一个查询参数：避免 Cloudflare 边缘缓存住上传前的 404 或旧 ETag。
     const url = new URL(absolute);
     url.searchParams.set('_', String(Date.now()));
     const target = url.href;
 
-    const readHeaders = async () => {
+    const readHeaders = async (): Promise<ProbeHeaders> => {
       const response = await fetch(target, { headers: { Range: 'bytes=0-0' } });
       if (!response.ok && response.status !== 206) throw new Error(`HTTP ${response.status}`);
       return {
@@ -301,7 +371,7 @@ const probeRemote = async (asset, attempts = 1) => {
     }
   };
 
-  let lastError;
+  let lastError: unknown;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     try {
       const headers = await probeOnce();
@@ -311,24 +381,38 @@ const probeRemote = async (asset, attempts = 1) => {
     } catch (error) {
       lastError = error;
       if (attempt < attempts - 1) {
-        await new Promise((resolve) => setTimeout(resolve, 1500));
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, 1500);
+        });
       }
     }
   }
   // 404 = 对象确实缺失；其它错误说明网关还没上线或网络不通，不该据此重传。
-  if (/HTTP 404/.test(String(lastError?.message ?? lastError))) {
+  const message = lastError instanceof Error ? lastError.message : String(lastError);
+  if (/HTTP 404/.test(message)) {
     return { etag: '', total: 0, notFound: true };
   }
   throw lastError;
 };
 
-export const isUploadedS3ObjectVerified = (asset, after, localMd5) => {
+export const isUploadedS3ObjectVerified = (
+  asset: Pick<UploadAssetEntry, 'bytes' | 'sha256'>,
+  after: Partial<RemoteProbeResult> | null | undefined,
+  localMd5: string,
+): boolean => {
   if (!after || after.notFound || after.error || after.total !== asset.bytes) return false;
   if (after.sha256) return after.sha256 === asset.sha256;
   return Boolean(localMd5) && after.etag === localMd5;
 };
 
-export const handleRemoteProbeError = (asset, remote, { s3: isS3, logger = console } = {}) => {
+export const handleRemoteProbeError = (
+  asset: Pick<UploadAssetEntry, 'key'>,
+  remote: Partial<RemoteProbeResult> | null | undefined,
+  {
+    s3: isS3 = false,
+    logger = console,
+  }: { readonly s3?: boolean; readonly logger?: Pick<Console, 'error'> } = {},
+): boolean => {
   if (!remote?.error) return false;
   // S3 探测失败通常意味着凭据 / bucket / endpoint 配置错误，直接中止；
   // 网关模式下非 404 探测错误同样计入 failures，杜绝“0 uploaded 但退出码 0”的假成功。
@@ -339,7 +423,7 @@ export const handleRemoteProbeError = (asset, remote, { s3: isS3, logger = conso
   return true;
 };
 
-const runCli = async () => {
+const runCli = async (): Promise<void> => {
   const assets = orderAssetsPointerLast(
     [
       ...manifest.assets,
@@ -387,14 +471,15 @@ const runCli = async () => {
     const relative = path.relative(root, sourcePath);
     const bodyPath = relative.startsWith('..') ? sourcePath : relative.split(path.sep).join('/');
 
-    let remote = null;
+    let remote: RemoteProbeResult | null = null;
     if (s3) {
       remote = headS3(asset);
     } else if (!local) {
       try {
         remote = await probeRemote(asset);
       } catch (error) {
-        remote = { etag: '', total: 0, error: error.message ?? String(error) };
+        const message = error instanceof Error ? error.message : String(error);
+        remote = { etag: '', total: 0, error: message };
       }
     }
     const remoteState = remote
@@ -488,15 +573,13 @@ const runCli = async () => {
           failures += 1;
           continue;
         }
-        const racedState = raced
-          ? {
-              exists: !raced.notFound,
-              notFound: raced.notFound === true,
-              bytes: raced.total,
-              sha256: raced.sha256,
-              etag: raced.etag,
-            }
-          : null;
+        const racedState = {
+          exists: !raced.notFound,
+          notFound: raced.notFound === true,
+          bytes: raced.total,
+          sha256: raced.sha256,
+          etag: raced.etag,
+        };
         if (
           classifyExistingObject(racedState, {
             bytes: asset.bytes,
@@ -584,9 +667,8 @@ const runCli = async () => {
         }
       } catch (error) {
         failures += 1;
-        console.error(
-          `fail   ${asset.key} 上传完成，网关尚不可用于校验：${error.message ?? error}`,
-        );
+        const message = error instanceof Error ? error.message : String(error);
+        console.error(`fail   ${asset.key} 上传完成，网关尚不可用于校验：${message}`);
       }
     }
   }

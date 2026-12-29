@@ -4,7 +4,7 @@
  *
  * 用法：
  *   MODELSCOPE_TOKEN=xxx MODELSCOPE_REPO=user/lean4-assets \
- *     node scripts/upload-modelscope.mjs
+ *     node scripts/upload-modelscope.ts
  *
  *   --repo=<ns/name>      覆盖 MODELSCOPE_REPO
  *   --type=dataset|model  仓库类型，默认 dataset
@@ -18,7 +18,7 @@
  *
  * 仓库需先在 modelscope.cn 创建为公开仓库；token 在「个人中心 → 访问令牌」生成。
  */
-import { execFileSync } from 'node:child_process';
+import { execFileSync, type ExecFileSyncOptionsWithBufferEncoding } from 'node:child_process';
 import {
   chmodSync,
   closeSync,
@@ -32,6 +32,7 @@ import {
   readdirSync,
   rmSync,
   writeFileSync,
+  type Dirent,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -56,19 +57,64 @@ import {
   resolveModelScopeRepoForRoute,
   selectPrunableReleaseDirs,
   resolveReleaseRoute,
+  type ReleaseRoute,
 } from './lib/release-paths.ts';
+
+interface ModelScopeAssetEntry {
+  readonly name: string;
+  readonly bytes: number;
+  readonly sha256: string;
+  readonly ranged?: boolean;
+  readonly uncompressedBytes?: number;
+}
+
+interface ModelScopeExtensionEntry {
+  readonly assets: readonly ModelScopeAssetEntry[];
+  readonly depIndexAsset?: ModelScopeAssetEntry;
+}
+
+interface ModelScopeManifestData {
+  readonly leanVersion?: string;
+  readonly runtime?: string;
+  readonly cacheKey?: string;
+  readonly assets: readonly ModelScopeAssetEntry[];
+  readonly extensions?: readonly ModelScopeExtensionEntry[];
+}
+
+interface TaggedError extends Error {
+  code: string;
+  host?: string;
+}
+
+interface RangeProbe {
+  readonly label: 'head' | 'tail';
+  readonly start: number;
+  readonly end: number;
+  readonly length: number;
+}
+
+interface VerifyRemoteAssetOptions {
+  readonly url?: string;
+  readonly fetchImpl?: typeof fetch;
+  readonly expectedHead?: Uint8Array;
+  readonly expectedTail?: Uint8Array;
+  readonly origin?: string;
+}
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 // 本地凭证文件放在仓库外，避免把 token 写进 git；已存在的环境变量优先。
 loadAssetsEnv();
 
-const manifest = JSON.parse(readFileSync(join(root, 'config/lean4-runtime.json'), 'utf8'));
+const manifest = JSON.parse(
+  readFileSync(join(root, 'config/lean4-runtime.json'), 'utf8'),
+) as ModelScopeManifestData;
 const leanVersion =
   manifest.leanVersion ??
   manifest.runtime?.match(/\b(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b/)?.[1] ??
   'unknown';
-export const hasRemoteBranchHead = (remoteHeads, branch) => {
+
+export const hasRemoteBranchHead = (remoteHeads: unknown, branch: string): boolean => {
   if (typeof remoteHeads !== 'string' || !remoteHeads.trim() || !branch) return false;
   const targetRef = `refs/heads/${branch}`;
   for (const rawLine of remoteHeads.split(/\r?\n/)) {
@@ -86,7 +132,13 @@ export const buildModelScopeCloneArgs = ({
   work,
   repoBranch,
   hasTargetBranch,
-}) => [
+}: {
+  readonly credentialHelper: string;
+  readonly repoUrl: string;
+  readonly work: string;
+  readonly repoBranch?: string;
+  readonly hasTargetBranch: boolean;
+}): string[] => [
   '-c',
   'credential.helper=',
   '-c',
@@ -103,12 +155,12 @@ export const parseCliArgs = parseFlagMap;
 
 const PROD_MODELSCOPE_REPO_LOWER = 'hqzmsu/lean4-assets';
 
-const normalizeModelScopeRepo = (value) =>
+const normalizeModelScopeRepo = (value: unknown): string =>
   String(value ?? '')
     .trim()
     .replace(/\/+$/, '');
 
-export const assertSafeAssetBasename = (name) => {
+export const assertSafeAssetBasename = (name: unknown): string => {
   if (
     typeof name !== 'string' ||
     name.length === 0 ||
@@ -127,7 +179,12 @@ export const resolveModelScopeTargetRepo = ({
   cliRepo,
   configuredRepo,
   stagingRepoEnv,
-}) => {
+}: {
+  readonly releaseRoute: Pick<ReleaseRoute, 'channel'> | null;
+  readonly cliRepo?: string;
+  readonly configuredRepo?: string;
+  readonly stagingRepoEnv?: string;
+}): string => {
   const normalizedCliRepo = cliRepo !== undefined ? normalizeModelScopeRepo(cliRepo) : '';
   const normalizedConfigured = normalizeModelScopeRepo(configuredRepo);
   const normalizedStagingEnv = normalizeModelScopeRepo(stagingRepoEnv);
@@ -150,13 +207,13 @@ export const resolveModelScopeTargetRepo = ({
     if (normalizedConfigured && normalizedConfigured.toLowerCase() !== PROD_MODELSCOPE_REPO_LOWER) {
       return normalizedConfigured;
     }
-    return resolveModelScopeRepoForRoute(releaseRoute);
+    return resolveModelScopeRepoForRoute(releaseRoute as ReleaseRoute);
   }
 
   return normalizedCliRepo || normalizedConfigured;
 };
 
-export const validateRequestedRoot = (requestedRoot) => {
+export const validateRequestedRoot = (requestedRoot: string | undefined): string | undefined => {
   if (requestedRoot === undefined) return undefined;
   return normalizeReleasePath(requestedRoot, {
     label: '--root',
@@ -167,7 +224,9 @@ export const validateRequestedRoot = (requestedRoot) => {
 const args = parseCliArgs(process.argv.slice(2));
 
 const isMain = isMainModule(import.meta.url, process.argv[1]);
-const releaseRoute = isMain ? resolveReleaseRoute(process.env.GITHUB_REF ?? '') : null;
+const releaseRoute: ReleaseRoute | null = isMain
+  ? resolveReleaseRoute(process.env.GITHUB_REF ?? '')
+  : null;
 const releasePrefix = isMain
   ? immutableReleasePrefix({
       leanVersion,
@@ -218,24 +277,33 @@ const assetDir = join(root, 'public', 'wasm-lean4');
 const hasExplicitExtensionDir = Boolean(args.get('extensions') ?? process.env.LEAN_EXTENSION_DIR);
 const extensionDir =
   args.get('extensions') ?? process.env.LEAN_EXTENSION_DIR ?? join(root, 'work', 'extensions');
-const extensionAssets = (manifest.extensions ?? []).flatMap((extension) => [
+const extensionAssets: ModelScopeAssetEntry[] = (manifest.extensions ?? []).flatMap((extension) => [
   ...extension.assets,
   ...(extension.depIndexAsset ? [extension.depIndexAsset] : []),
 ]);
-const allAssets = [...manifest.assets, ...extensionAssets];
-export const selectModelScopeAssets = ({
+const allAssets: ModelScopeAssetEntry[] = [...manifest.assets, ...extensionAssets];
+
+export const selectModelScopeAssets = <T>({
   coreAssets,
   extAssets,
   extensionsOnly,
   coreOnly,
   hasExplicitExtDir,
   extDirExists,
-}) => {
-  if (extensionsOnly) return extAssets;
-  if (coreOnly) return coreAssets;
-  if (!hasExplicitExtDir && !extDirExists) return coreAssets;
+}: {
+  readonly coreAssets: readonly T[];
+  readonly extAssets: readonly T[];
+  readonly extensionsOnly: boolean;
+  readonly coreOnly: boolean;
+  readonly hasExplicitExtDir: boolean;
+  readonly extDirExists: boolean;
+}): T[] => {
+  if (extensionsOnly) return [...extAssets];
+  if (coreOnly) return [...coreAssets];
+  if (!hasExplicitExtDir && !extDirExists) return [...coreAssets];
   return [...coreAssets, ...extAssets];
 };
+
 const selectedAssets = selectModelScopeAssets({
   coreAssets: manifest.assets,
   extAssets: extensionAssets,
@@ -245,22 +313,22 @@ const selectedAssets = selectModelScopeAssets({
   extDirExists: existsSync(extensionDir),
 });
 const extensionNames = new Set(extensionAssets.map((asset) => asset.name));
-const localFileOf = (asset) => {
+const localFileOf = (asset: Pick<ModelScopeAssetEntry, 'name'>): string => {
   const safeName = assertSafeAssetBasename(asset.name);
   return join(extensionNames.has(safeName) ? extensionDir : assetDir, safeName);
 };
 const repoPrefix = repoType === 'model' ? 'models' : 'datasets';
 
-const remoteUrl = (name) =>
+const remoteUrl = (name: string): string =>
   `https://modelscope.cn/${repoPrefix}/${repo}/resolve/${repoBranch}/${rootDir}/${name}`;
 const repoUrl = `https://www.modelscope.cn/${repoPrefix}/${repo}.git`;
 
 // token 只通过环境变量交给 git 的临时 credential helper，不拼进 URL，
 // 避免写进 .git/config 或出现在进程参数里。
 const credentialHelper = buildModelScopeCredentialHelper();
-const gitEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
+const gitEnv: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
 
-const configureCredentials = (cwd) => {
+const configureCredentials = (cwd: string): void => {
   execFileSync('git', ['config', 'credential.helper', ''], { cwd, stdio: 'pipe', env: gitEnv });
   execFileSync('git', ['config', '--add', 'credential.helper', credentialHelper], {
     cwd,
@@ -269,16 +337,30 @@ const configureCredentials = (cwd) => {
   });
 };
 
-const fail = (message) => {
+const fail = (message: string): never => {
   console.error(`modelscope: ${message}`);
   process.exit(1);
 };
 
-const retryDelayMs = (attempt, baseMs = 1000, maxMs = 30000) =>
+const retryDelayMs = (attempt: number, baseMs = 1000, maxMs = 30000): number =>
   Math.min(maxMs, baseMs * 2 ** (attempt - 1));
 
 /** 同步命令的指数退避重试；用于 git 上传链路，复用 defaultShouldRetry 避免 400/401/403 盲重试。 */
-export const withRetry = (label, fn, { attempts = 5, baseMs = 1000, maxMs = 30000, sleep } = {}) =>
+export const withRetry = <T>(
+  label: string,
+  fn: () => T,
+  {
+    attempts = 5,
+    baseMs = 1000,
+    maxMs = 30000,
+    sleep,
+  }: {
+    readonly attempts?: number;
+    readonly baseMs?: number;
+    readonly maxMs?: number;
+    readonly sleep?: (ms: number) => void;
+  } = {},
+): T =>
   withExponentialBackoff(
     label,
     fn,
@@ -292,15 +374,16 @@ export const withRetry = (label, fn, { attempts = 5, baseMs = 1000, maxMs = 3000
   );
 
 // Windows 上 git 对象文件是只读的，rmSync 会报 EPERM；先清掉只读位再删。
-const removeTree = (dir) => {
+const removeTree = (dir: string): void => {
   try {
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     return;
   } catch {
-    const stack = [dir];
+    const stack: string[] = [dir];
     while (stack.length > 0) {
       const current = stack.pop();
-      let entries;
+      if (current === undefined) continue;
+      let entries: Dirent[];
       try {
         entries = readdirSync(current, { withFileTypes: true });
       } catch {
@@ -328,17 +411,19 @@ const removeTree = (dir) => {
   }
 };
 
-const assertRepo = () => {
+const assertRepo = (): void => {
   if (!repo) fail('缺少仓库地址，传 --repo=<namespace/name> 或设置 MODELSCOPE_REPO');
 };
 
-const verifyLocal = () => {
+const verifyLocal = (): void => {
   for (const asset of selectedAssets) {
     const file = localFileOf(asset);
     if (!existsSync(file)) fail(`本地缺少 ${asset.name}，先执行 npm run fetch:assets`);
-    const bytes = readFileSync(file).length;
-    if (bytes !== asset.bytes) fail(`${asset.name} 字节数 ${bytes}，清单要求 ${asset.bytes}`);
-    const digest = sha256Hex(readFileSync(file));
+    const content = readFileSync(file);
+    if (content.length !== asset.bytes) {
+      fail(`${asset.name} 字节数 ${content.length}，清单要求 ${asset.bytes}`);
+    }
+    const digest = sha256Hex(content);
     if (digest !== asset.sha256) fail(`${asset.name} sha256 与清单不一致`);
   }
   console.log(`modelscope: 本地 ${selectedAssets.length} 个资产校验通过`);
@@ -354,12 +439,12 @@ const FAILFAST_CORS_ATTEMPTS = 3;
 const VERIFY_ATTEMPTS = 30;
 const VERIFY_CONCURRENCY = 4;
 
-const taggedError = (code, message, extra = {}) =>
-  Object.assign(new Error(message), { code, ...extra });
+const taggedError = (code: string, message: string, extra: { host?: string } = {}): TaggedError =>
+  Object.assign(new Error(message), { code, ...extra }) as TaggedError;
 
 const RANGE_PROBE_BYTES = 16;
 
-const bytesEqual = (actual, expected) => {
+const bytesEqual = (actual: Uint8Array, expected: Uint8Array): boolean => {
   if (actual.byteLength !== expected.byteLength) return false;
   for (let i = 0; i < actual.byteLength; i += 1) {
     if (actual[i] !== expected[i]) return false;
@@ -367,7 +452,7 @@ const bytesEqual = (actual, expected) => {
   return true;
 };
 
-const readLocalSlice = (filePath, start, length) => {
+const readLocalSlice = (filePath: string, start: number, length: number): Uint8Array => {
   const fd = openSync(filePath, 'r');
   try {
     const buffer = Buffer.allocUnsafe(length);
@@ -388,7 +473,10 @@ const readLocalSlice = (filePath, start, length) => {
 };
 
 /** 生成 ranged 资产的首尾探测窗口（默认各 16 字节，文件不足时取全长）。 */
-export const buildRangeProbes = (totalBytes, chunkSize = RANGE_PROBE_BYTES) => {
+export const buildRangeProbes = (
+  totalBytes: number,
+  chunkSize = RANGE_PROBE_BYTES,
+): RangeProbe[] => {
   if (!Number.isSafeInteger(totalBytes) || totalBytes <= 0) {
     throw taggedError(NOT_READY, `ranged 资产字节数非法：${String(totalBytes)}`);
   }
@@ -400,25 +488,33 @@ export const buildRangeProbes = (totalBytes, chunkSize = RANGE_PROBE_BYTES) => {
 };
 
 export const verifyRemoteAsset = async (
-  asset,
+  asset: {
+    readonly name: string;
+    readonly bytes: number;
+    readonly sha256?: string;
+    readonly ranged?: boolean;
+  },
   {
     url = remoteUrl(asset.name),
     fetchImpl = fetch,
     expectedHead,
     expectedTail,
     origin = 'https://criticalthinking.de5.net',
-  } = {},
-) => {
+  }: VerifyRemoteAssetOptions = {},
+): Promise<void> => {
   const ranged = asset.ranged === true;
 
   // 大文件走 LFS CDN 并支持 Range：同时探测首尾 16 字节（状态 206、Content-Range、长度与可选本地字节比对）；
   // 小文件是普通对象，直接 200 全量返回并校验 SHA-256。
   if (ranged) {
     const probes = buildRangeProbes(asset.bytes);
-    const expectedSlices = { head: expectedHead, tail: expectedTail };
-    let corsFailure;
+    const expectedSlices: Record<'head' | 'tail', Uint8Array | undefined> = {
+      head: expectedHead,
+      tail: expectedTail,
+    };
+    let corsFailure: TaggedError | undefined;
     for (const probe of probes) {
-      let response;
+      let response: Response;
       try {
         response = await fetchImpl(url, {
           headers: {
@@ -429,7 +525,8 @@ export const verifyRemoteAsset = async (
           signal: AbortSignal.timeout(30000),
         });
       } catch (error) {
-        throw taggedError(NOT_READY, `${asset.name} (${probe.label}) 请求失败：${error.message}`);
+        const message = error instanceof Error ? error.message : String(error);
+        throw taggedError(NOT_READY, `${asset.name} (${probe.label}) 请求失败：${message}`);
       }
       if (response.status !== 206) {
         throw taggedError(
@@ -469,7 +566,7 @@ export const verifyRemoteAsset = async (
     return;
   }
 
-  let response;
+  let response: Response;
   try {
     response = await fetchImpl(url, {
       headers: { Origin: origin },
@@ -477,7 +574,8 @@ export const verifyRemoteAsset = async (
       signal: AbortSignal.timeout(30000),
     });
   } catch (error) {
-    throw taggedError(NOT_READY, `${asset.name} 请求失败：${error.message}`);
+    const message = error instanceof Error ? error.message : String(error);
+    throw taggedError(NOT_READY, `${asset.name} 请求失败：${message}`);
   }
   if (response.status !== 200) {
     throw taggedError(NOT_READY, `${asset.name} 远端期望 200，实际 ${response.status}`);
@@ -507,40 +605,48 @@ export const verifyRemoteAsset = async (
 };
 
 /** 有上限并发地跑 worker，保持日志按资产维度的可读性。 */
-const runWithConcurrency = async (items, limit, worker) => {
-  const results = new Array(items.length);
+const runWithConcurrency = async <T, R>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<R>,
+): Promise<R[]> => {
+  const results = new Array<R>(items.length);
   let cursor = 0;
   const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
     for (;;) {
       const index = cursor;
       cursor += 1;
       if (index >= items.length) return;
-      results[index] = await worker(items[index], index);
+      const item = items[index];
+      if (item === undefined) return;
+      results[index] = await worker(item, index);
     }
   });
   await Promise.all(runners);
   return results;
 };
 
-const verifyRemote = async () => {
+const verifyRemote = async (): Promise<void> => {
   // push 后 ModelScope 的 LFS/CDN 有几秒到几分钟的传播窗口；这里按资产并发校验，
   // 并对「就绪但缺 CORS」单独做快速失败，避免串行空转几十分钟（Issue #82）。
   // 新上传的 LFS 对象在 ModelScope 异步迁入 OSS CDN（cdn-lfs-*.modelscope.cn）前，
   // 主站 modelscope.cn 会直接 200 返回正确字节与 SHA-256 但不带 CORS；非 --strict-cors
   // 模式下对此场景降级告警，避免阻断发布，前端按资产探活期间会自动回退 R2。
-  const pendingCdnCors = [];
+  const pendingCdnCors: string[] = [];
   const failures = await runWithConcurrency(selectedAssets, VERIFY_CONCURRENCY, async (asset) => {
-    let lastError;
+    let lastError: TaggedError | undefined;
     let corsStreak = 0;
-    let expectedSlices = {};
+    let expectedSlices: Pick<VerifyRemoteAssetOptions, 'expectedHead' | 'expectedTail'> = {};
     if (asset.ranged === true) {
       const localFile = localFileOf(asset);
       if (existsSync(localFile)) {
         const [headProbe, tailProbe] = buildRangeProbes(asset.bytes);
-        expectedSlices = {
-          expectedHead: readLocalSlice(localFile, headProbe.start, headProbe.length),
-          expectedTail: readLocalSlice(localFile, tailProbe.start, tailProbe.length),
-        };
+        if (headProbe && tailProbe) {
+          expectedSlices = {
+            expectedHead: readLocalSlice(localFile, headProbe.start, headProbe.length),
+            expectedTail: readLocalSlice(localFile, tailProbe.start, tailProbe.length),
+          };
+        }
       }
     }
     for (let attempt = 1; attempt <= VERIFY_ATTEMPTS; attempt += 1) {
@@ -549,13 +655,15 @@ const verifyRemote = async () => {
         lastError = undefined;
         break;
       } catch (error) {
-        lastError = error;
-        if (error.code === CORS_MISSING) {
+        const err =
+          error instanceof Error ? (error as TaggedError) : taggedError(NOT_READY, String(error));
+        lastError = err;
+        if (err.code === CORS_MISSING) {
           corsStreak += 1;
           if (corsStreak >= FAILFAST_CORS_ATTEMPTS) {
-            if (!strictCors && isModelScopeOriginHost(error.host ?? '')) {
+            if (!strictCors && isModelScopeOriginHost(err.host ?? '')) {
               console.warn(
-                `modelscope: ${asset.name} 字节与哈希已校验通过，但主站（${error.host}）尚未 302 切到 OSS CDN（缺 CORS），降级告警不阻断发布`,
+                `modelscope: ${asset.name} 字节与哈希已校验通过，但主站（${err.host}）尚未 302 切到 OSS CDN（缺 CORS），降级告警不阻断发布`,
               );
             } else {
               console.warn(
@@ -570,9 +678,11 @@ const verifyRemote = async () => {
         if (attempt < VERIFY_ATTEMPTS) {
           const delay = retryDelayMs(attempt, 1000, 30000);
           console.log(
-            `modelscope: ${asset.name} 尚未就绪（${attempt}/${VERIFY_ATTEMPTS}）：${error.message}，${delay}ms 后重试`,
+            `modelscope: ${asset.name} 尚未就绪（${attempt}/${VERIFY_ATTEMPTS}）：${err.message}，${delay}ms 后重试`,
           );
-          await new Promise((resolve) => setTimeout(resolve, delay));
+          await new Promise<void>((resolve) => {
+            setTimeout(resolve, delay);
+          });
         }
       }
     }
@@ -597,13 +707,13 @@ const verifyRemote = async () => {
       `modelscope: 共 ${pendingCdnCors.length} 个资产字节与哈希已通过，正等待魔搭后台迁入 OSS CDN（传 --strict-cors 可强制阻断）`,
     );
   }
-  const failed = failures.filter((error) => error !== undefined);
+  const failed = failures.filter((error): error is TaggedError => error !== undefined);
   if (failed.length > 0) {
     throw new AggregateError(failed, `${failed.length} 个资产远端校验未通过`);
   }
 };
 
-const describeAsset = (asset) => {
+const describeAsset = (asset: ModelScopeAssetEntry): string => {
   if (asset.name === 'lean.wasm.gz.bin') {
     const size = asset.uncompressedBytes?.toLocaleString('en-US') ?? '?';
     return `zstd 压缩的 Lean wasm（解压后 ${size} 字节）`;
@@ -618,7 +728,7 @@ const describeAsset = (asset) => {
   return '';
 };
 
-const writeMetadata = async (work) => {
+const writeMetadata = async (work: string): Promise<void> => {
   if (!metadata) return;
   const assetRows = manifest.assets
     .map(
@@ -717,7 +827,7 @@ https://modelscope.cn/${repoPrefix}/${repo}/resolve/${repoBranch}/${rootDir}/<na
   writeFileSync(join(work, rootDir, 'SHA256SUMS'), sums);
 };
 
-const upload = async () => {
+const upload = async (): Promise<void> => {
   if (!token) fail('上传需要 MODELSCOPE_TOKEN');
   const work = mkdtempSync(join(tmpdir(), 'modelscope-upload-'));
   try {
@@ -778,7 +888,7 @@ const upload = async () => {
     }
     // push 与 git-lfs 子进程共用仓库内的 helper 配置；helper 只读环境变量，不含密钥。
     configureCredentials(work);
-    if (remoteHeads && releaseRoute.channel === 'staging' && !hasTargetBranch) {
+    if (remoteHeads && releaseRoute?.channel === 'staging' && !hasTargetBranch) {
       execFileSync('git', ['checkout', '-B', repoBranch], {
         cwd: work,
         stdio: 'pipe',
@@ -932,7 +1042,17 @@ export const verifyModelScopeHeadAsset = ({
   workDir,
   env,
   execCmdBuffer = (command, args, options) => execFileSync(command, args, options),
-}) => {
+}: {
+  readonly rootDir: string;
+  readonly asset: Pick<ModelScopeAssetEntry, 'name' | 'bytes' | 'sha256'>;
+  readonly workDir: string;
+  readonly env?: NodeJS.ProcessEnv;
+  readonly execCmdBuffer?: (
+    command: string,
+    args: readonly string[],
+    options: ExecFileSyncOptionsWithBufferEncoding,
+  ) => Buffer | Uint8Array | string;
+}): void => {
   if (!Number.isSafeInteger(asset?.bytes) || asset.bytes < 0) {
     throw new Error(`${asset?.name ?? '(unknown)'} 预期字节数非法: ${String(asset?.bytes)}`);
   }
@@ -963,7 +1083,7 @@ export const verifyModelScopeHeadAsset = ({
   }
 };
 
-const main = async () => {
+const main = async (): Promise<void> => {
   assertRepo();
   verifyLocal();
   if (dryRun) {
@@ -978,7 +1098,7 @@ const main = async () => {
 };
 
 if (isMain) {
-  main().catch((error) => {
+  main().catch((error: unknown) => {
     console.error(`modelscope: ${error instanceof Error ? error.message : String(error)}`);
     process.exit(2);
   });

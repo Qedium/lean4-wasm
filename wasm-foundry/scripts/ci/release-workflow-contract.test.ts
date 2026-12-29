@@ -93,8 +93,8 @@ describe('生产发布 workflow 分支与环境硬门禁契约', () => {
 });
 
 describe('发布脚本不可变路径与防覆盖契约', () => {
-  it('upload-assets.mjs 使用不可变前缀、条件写入与存在性冲突拒绝', () => {
-    const content = read('wasm-foundry/scripts/upload-assets.mjs');
+  it('upload-assets.ts 使用不可变前缀、条件写入与存在性冲突拒绝', () => {
+    const content = read('wasm-foundry/scripts/upload-assets.ts');
     expect(content).toContain('resolveReleaseRoute');
     expect(content).toContain('immutableReleasePrefix');
     expect(content).toContain('resolveImmutableAssetKey');
@@ -106,8 +106,8 @@ describe('发布脚本不可变路径与防覆盖契约', () => {
     expect(content).toContain("...(local ? ['--force'] : [])");
   });
 
-  it('upload-modelscope.mjs 校验不可变文件、指针最后写入并限制 prune 回滚窗口', () => {
-    const content = read('wasm-foundry/scripts/upload-modelscope.mjs');
+  it('upload-modelscope.ts 校验不可变文件、指针最后写入并限制 prune 回滚窗口', () => {
+    const content = read('wasm-foundry/scripts/upload-modelscope.ts');
     expect(content).toContain('resolveReleaseRoute');
     expect(content).toContain('immutableReleasePrefix');
     expect(content).toContain('orderAssetsPointerLast');

@@ -14,7 +14,7 @@ This repository uses a **two-layer decoupled layout** that keeps upstream Lean s
 
 | Subsystem | Key Paths & Responsibilities |
 | --- | --- |
-| **wasm32 production build & extension publishing** | [runtime-wasm32.yml](../.github/workflows/runtime-wasm32.yml), `scripts/patch-wasm32.sh`, `scripts/package-runtime-*.mjs`, `scripts/upload-assets.mjs`, `scripts/upload-modelscope.mjs`, `scripts/assets/runner-worker.js` |
+| **wasm32 production build & extension publishing** | [runtime-wasm32.yml](../.github/workflows/runtime-wasm32.yml), `scripts/patch-wasm32.sh`, `scripts/package-runtime-*.mjs`, `scripts/upload-assets.ts`, `scripts/upload-modelscope.ts`, `scripts/assets/runner-worker.js` |
 | **wasm64 build chain & 5-layer consistency gate** | [spike-wasm64.yml](../.github/workflows/spike-wasm64.yml), [native-consistency-gate.yml](../.github/workflows/native-consistency-gate.yml), `scripts/pin-lean.ts`, `scripts/wasm64-patch-equivalence.ts`, `scripts/ci/check-abi-diff.ts`, `scripts/ci/verify-dual-checkers.ts`, `scripts/ci/plan-verification.ts`, `scripts/package-wasm64-*.ts`, `npm/` |
 | **C/C++ gate & recursion-depth probes** | [cpp-gate.yml](../.github/workflows/cpp-gate.yml), `scripts/check-cpp.sh`, `scripts/depth-probe/` |
 | **Mathlib teaching tactic pack & on-demand loader** | `scripts/ci/mathlib-core-tactics.ts`, `scripts/ci/measure-mathlib-tactics.ts`, `scripts/mathlib-on-demand.ts`, `scripts/assets/mathlib-loader.mjs`, [mathlib-ondemand-plan.yml](../.github/workflows/mathlib-ondemand-plan.yml) |

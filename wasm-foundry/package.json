@@ -29,8 +29,8 @@
     "measure:mathlib": "node scripts/ci/measure-mathlib-tactics.ts",
     "pack:core-tactics": "node scripts/ci/mathlib-core-tactics.ts",
     "fetch:assets": "node scripts/fetch-assets.ts",
-    "upload:assets": "node scripts/upload-assets.mjs",
-    "upload:modelscope": "node scripts/upload-modelscope.mjs"
+    "upload:assets": "node scripts/upload-assets.ts",
+    "upload:modelscope": "node scripts/upload-modelscope.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
