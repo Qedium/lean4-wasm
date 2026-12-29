@@ -63,7 +63,7 @@ on:
   # 必跑汇总总门禁需要所有 PR 都上报状态；内部通过 lint/plan 分层跳过无关 PR。
   pull_request:
   schedule:
-    - cron: '0 18 * * *'
+    - cron: '0 18 * * 0'
   workflow_dispatch:
     inputs:
       mode:
@@ -244,7 +244,7 @@ jobs:
           path: |
             wasm-foundry/work/build-wasm
             wasm-foundry/work/emcache
-          key: wasm64-runtime-v19-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'wasm-foundry/scripts/link-wasm64-*.sh', 'src/CMakeLists.txt', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/library/**', 'src/runtime/**', 'src/util/shell.cpp') }}
+          key: wasm64-runtime-v19-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'src/CMakeLists.txt', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/library/**', 'src/runtime/**', 'src/util/shell.cpp') }}
       - name: '安装 ccache（Emscripten 增量编译缓存）'
         if: steps.runtime_cache.outputs.cache-hit != 'true'
         run: command -v ccache >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y ccache)
@@ -254,7 +254,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: /home/runner/.cache/ccache-wasm64
-          key: wasm64-emcc-ccache-v1-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'wasm-foundry/scripts/link-wasm64-*.sh', 'src/CMakeLists.txt', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/library/**', 'src/runtime/**', 'src/util/shell.cpp') }}
+          key: wasm64-emcc-ccache-v1-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'src/CMakeLists.txt', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/library/**', 'src/runtime/**', 'src/util/shell.cpp') }}
           restore-keys: |
             wasm64-emcc-ccache-v1-
       - name: runtime
@@ -277,7 +277,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: /home/runner/.cache/ccache-wasm64
-          key: wasm64-emcc-ccache-v1-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'wasm-foundry/scripts/link-wasm64-*.sh', 'src/CMakeLists.txt', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/library/**', 'src/runtime/**', 'src/util/shell.cpp') }}
+          key: wasm64-emcc-ccache-v1-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'src/CMakeLists.txt', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/library/**', 'src/runtime/**', 'src/util/shell.cpp') }}
       - name: '缓存 cgen（机器生成的 C 源码）'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
@@ -325,7 +325,7 @@ jobs:
           path: |
             wasm-foundry/work/build-wasm
             wasm-foundry/work/emcache
-          key: wasm64-runtime-v19-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'wasm-foundry/scripts/link-wasm64-*.sh', 'src/CMakeLists.txt', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/library/**', 'src/runtime/**', 'src/util/shell.cpp') }}
+          key: wasm64-runtime-v19-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'src/CMakeLists.txt', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/library/**', 'src/runtime/**', 'src/util/shell.cpp') }}
       - name: '恢复 cgen'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
@@ -336,7 +336,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: wasm-foundry/work/obj
-          key: wasm64-obj-v14-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'wasm-foundry/scripts/link-wasm64-*.sh', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/runtime/**', 'src/Lean/Meta/WHNF.lean', 'src/Lean/Meta/Tactic/Simp/Main.lean') }}
+          key: wasm64-obj-v14-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/runtime/**', 'src/Lean/Meta/WHNF.lean', 'src/Lean/Meta/Tactic/Simp/Main.lean') }}
       - name: '安装 ccache（Emscripten objects 增量编译缓存）'
         if: steps.obj_cache.outputs.cache-hit != 'true'
         run: command -v ccache >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y ccache)
@@ -346,7 +346,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: /home/runner/.cache/ccache-wasm64
-          key: wasm64-emcc-obj-ccache-v1-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'wasm-foundry/scripts/link-wasm64-*.sh', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/runtime/**', 'src/Lean/Meta/WHNF.lean', 'src/Lean/Meta/Tactic/Simp/Main.lean') }}
+          key: wasm64-emcc-obj-ccache-v1-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/runtime/**', 'src/Lean/Meta/WHNF.lean', 'src/Lean/Meta/Tactic/Simp/Main.lean') }}
           restore-keys: |
             wasm64-emcc-obj-ccache-v1-
             wasm64-emcc-ccache-v1-
@@ -372,7 +372,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: /home/runner/.cache/ccache-wasm64
-          key: wasm64-emcc-obj-ccache-v1-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'wasm-foundry/scripts/link-wasm64-*.sh', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/runtime/**', 'src/Lean/Meta/WHNF.lean', 'src/Lean/Meta/Tactic/Simp/Main.lean') }}
+          key: wasm64-emcc-obj-ccache-v1-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/runtime/**', 'src/Lean/Meta/WHNF.lean', 'src/Lean/Meta/Tactic/Simp/Main.lean') }}
       - name: link
         id: link
         run: |
@@ -385,7 +385,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: wasm-foundry/work/obj
-          key: wasm64-obj-v14-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'wasm-foundry/scripts/link-wasm64-*.sh', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/runtime/**', 'src/Lean/Meta/WHNF.lean', 'src/Lean/Meta/Tactic/Simp/Main.lean') }}
+          key: wasm64-obj-v14-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/runtime/**', 'src/Lean/Meta/WHNF.lean', 'src/Lean/Meta/Tactic/Simp/Main.lean') }}
       - name: '校验 return_call、whnfCoreStep、simpLoopStep'
         run: bash scripts/ci/wasm64-check-disasm.sh
       - name: '链接 LSP 变体（PROXY_TO_PTHREAD）'
@@ -527,7 +527,7 @@ jobs:
           path: |
             wasm-foundry/work/build-wasm
             wasm-foundry/work/emcache
-          key: wasm64-runtime-v19-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'wasm-foundry/scripts/link-wasm64-*.sh', 'src/CMakeLists.txt', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/library/**', 'src/runtime/**', 'src/util/shell.cpp') }}
+          key: wasm64-runtime-v19-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'src/CMakeLists.txt', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/library/**', 'src/runtime/**', 'src/util/shell.cpp') }}
       - name: '恢复 cgen（仅旧 Mathlib 实验需要）'
         if: env.INCLUDE_LEGACY_MATHLIB == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -538,7 +538,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: wasm-foundry/work/obj
-          key: wasm64-obj-v14-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'wasm-foundry/scripts/link-wasm64-*.sh', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/runtime/**', 'src/Lean/Meta/WHNF.lean', 'src/Lean/Meta/Tactic/Simp/Main.lean') }}
+          key: wasm64-obj-v14-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/patch-wasm64.sh', 'src/include/lean/**', 'src/initialize/**', 'src/kernel/**', 'src/runtime/**', 'src/Lean/Meta/WHNF.lean', 'src/Lean/Meta/Tactic/Simp/Main.lean') }}
       - name: '准备官方 64 位 oleans'
         run: |
           BOOT="$(node scripts/ci/boot-dir.ts)"
@@ -607,7 +607,15 @@ jobs:
           REL="$(printf '%s' "$TARGET" | tr '.' '/')"
           test -f "work/mathlib-lib/$REL.olean" || { echo "缺少 $TARGET"; exit 1; }
           ls -l "work/mathlib-lib/$REL".*
+      - name: '缓存 wasm64 扩展库（Std/Lean 核心）'
+        id: ext_cache
+        if: env.INCLUDE_LEGACY_MATHLIB != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: wasm-foundry/work/wasm64-ext
+          key: wasm64-ext-std-v1-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/pack-lean-lib.ts', 'wasm-foundry/scripts/package-wasm64-extensions.ts', 'wasm-foundry/scripts/ci/collect-lake-libs.ts', 'wasm-foundry/scripts/ci/gen-olean-manifest.ts', 'wasm-foundry/scripts/ci/unpack-packed-lib.ts', 'wasm-foundry/scripts/ci/wasm64-deep-pack-ext.sh', 'wasm-foundry/scripts/lib/release-paths.ts') }}
       - name: '打包 wasm64 扩展库（Std/Lean 核心；启用旧实验时追加 Mathlib 子集）'
+        if: env.INCLUDE_LEGACY_MATHLIB == 'true' || steps.ext_cache.outputs.cache-hit != 'true'
         run: bash scripts/ci/wasm64-deep-pack-ext.sh
       - name: 'LSP 诊断链路（Mathlib 旧实验）'
         if: env.INCLUDE_LEGACY_MATHLIB == 'true'

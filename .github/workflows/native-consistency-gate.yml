@@ -31,7 +31,7 @@ on:
   # 必跑汇总总门禁需要所有 PR 都上报状态；内部通过 plan 分层跳过无关 PR。
   pull_request:
   schedule:
-    - cron: '30 19 * * *'
+    - cron: '30 19 * * 0'
   workflow_dispatch:
     inputs:
       run_full_elab:
