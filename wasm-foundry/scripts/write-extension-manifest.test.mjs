@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { validateManifest } from './verify-manifest.mjs';
+import { writeExtensionManifest } from './write-extension-manifest.ts';
 
 const foundryRoot = resolve(import.meta.dirname, '..');
 const script = resolve(foundryRoot, 'scripts/write-extension-manifest.ts');
@@ -51,10 +52,9 @@ describe('write-extension-manifest', () => {
     const stdDir = makeExtDir('std', 'lean-std');
     const batDir = makeExtDir('batteries', 'lean-batteries');
 
-    execFileSync(
-      process.execPath,
-      [script, `--manifest=${manifestFile}`, `--std=${stdDir}`, `--batteries=${batDir}`],
-      { cwd: foundryRoot, stdio: 'pipe', env: cleanEnv() },
+    writeExtensionManifest(
+      [`--manifest=${manifestFile}`, `--std=${stdDir}`, `--batteries=${batDir}`],
+      cleanEnv(),
     );
 
     const manifest = JSON.parse(readFileSync(manifestFile, 'utf8'));
@@ -77,10 +77,8 @@ describe('write-extension-manifest', () => {
     const aesopDir = makeExtDir('aesop', 'lean-aesop', { withOnDemand: true });
     const plausibleDir = makeExtDir('plausible', 'lean-plausible', { withOnDemand: true });
 
-    execFileSync(
-      process.execPath,
+    writeExtensionManifest(
       [
-        script,
         `--manifest=${manifestFile}`,
         `--std=${stdDir}`,
         `--batteries=${batDir}`,
@@ -89,7 +87,7 @@ describe('write-extension-manifest', () => {
         `--aesop=${aesopDir}`,
         `--plausible=${plausibleDir}`,
       ],
-      { cwd: foundryRoot, stdio: 'pipe', env: cleanEnv() },
+      cleanEnv(),
     );
 
     const manifest = JSON.parse(readFileSync(manifestFile, 'utf8'));
@@ -117,7 +115,6 @@ describe('write-extension-manifest', () => {
       expect(ext.mode).toBe('on-demand');
       expect(ext.depIndexAsset?.name).toBe(depName);
       expect(ext.depIndexAsset?.contentType).toBe('application/json');
-      // depIndexAsset 不能重复出现在 assets 中
       expect(ext.assets.some((asset) => asset.name === depName)).toBe(false);
     }
 
@@ -148,19 +145,12 @@ describe('write-extension-manifest', () => {
     };
 
     const runExpectFail = (stdDir, batDir, expectedText) => {
-      let error;
-      try {
-        execFileSync(
-          process.execPath,
-          [script, `--manifest=${manifestFile}`, `--std=${stdDir}`, `--batteries=${batDir}`],
-          { cwd: foundryRoot, stdio: 'pipe', env: cleanEnv() },
-        );
-      } catch (caught) {
-        error = caught;
-      }
-      expect(error).toBeTruthy();
-      expect(error.status).not.toBe(0);
-      expect(String(error.stderr ?? error.message ?? '')).toContain(expectedText);
+      expect(() =>
+        writeExtensionManifest(
+          [`--manifest=${manifestFile}`, `--std=${stdDir}`, `--batteries=${batDir}`],
+          cleanEnv(),
+        ),
+      ).toThrow(expectedText);
     };
 
     const validStdBytes = Buffer.from('valid-std-chunk');
@@ -176,10 +166,9 @@ describe('write-extension-manifest', () => {
       sha256: sha256(validBatBytes),
     });
 
-    execFileSync(
-      process.execPath,
-      [script, `--manifest=${manifestFile}`, `--std=${validStd}`, `--batteries=${validBat}`],
-      { cwd: foundryRoot, stdio: 'pipe', env: cleanEnv() },
+    writeExtensionManifest(
+      [`--manifest=${manifestFile}`, `--std=${validStd}`, `--batteries=${validBat}`],
+      cleanEnv(),
     );
     expect(JSON.parse(readFileSync(manifestFile, 'utf8')).extensions).toHaveLength(2);
 
@@ -204,7 +193,6 @@ describe('write-extension-manifest', () => {
     });
     runExpectFail(badShaStd, validBat, 'SHA-256 不匹配');
 
-    // 多个 *.index.json 应拒绝
     writeFileSync(
       join(validStd, 'extra.index.json'),
       JSON.stringify({ schemaVersion: 1, chunks: [] }),
@@ -220,155 +208,113 @@ describe('write-extension-manifest', () => {
     );
     const batDir = makeExtDir('batteries', 'lean-batteries');
 
-    let error;
-    try {
-      execFileSync(
-        process.execPath,
-        [script, `--manifest=${manifestFile}`, `--std=${stdDir}`, `--batteries=${batDir}`],
-        { cwd: foundryRoot, stdio: 'pipe', env: cleanEnv() },
-      );
-    } catch (caught) {
-      error = caught;
-    }
-    expect(error).toBeTruthy();
-    expect(error.status).not.toBe(0);
-    expect(String(error.stderr ?? error.message ?? '')).toContain('多个 *-ondemand-index.json');
+    expect(() =>
+      writeExtensionManifest(
+        [`--manifest=${manifestFile}`, `--std=${stdDir}`, `--batteries=${batDir}`],
+        cleanEnv(),
+      ),
+    ).toThrow(/多个 \*-ondemand-index\.json/);
   });
 
   it('支持通过 --ref 与 GITHUB_REF 路由 main / exp/* staging，并拒绝非受信 ref', () => {
     const stdDir = makeExtDir('std', 'lean-std');
     const batDir = makeExtDir('batteries', 'lean-batteries');
-    const cleanEnv = { ...process.env };
-    delete cleanEnv.GITHUB_REF;
+    const env = cleanEnv();
 
-    // main -> production
-    execFileSync(
-      process.execPath,
+    writeExtensionManifest(
       [
-        script,
         `--manifest=${manifestFile}`,
         `--std=${stdDir}`,
         `--batteries=${batDir}`,
         '--ref=refs/heads/main',
       ],
-      { cwd: foundryRoot, stdio: 'pipe', env: cleanEnv },
+      env,
     );
     const prod = JSON.parse(readFileSync(manifestFile, 'utf8'));
     expect(prod.mirror.prefix).toMatch(/^wasm-lean4\//);
 
-    // exp/* via --ref -> staging
-    execFileSync(
-      process.execPath,
+    writeExtensionManifest(
       [
-        script,
         `--manifest=${manifestFile}`,
         `--std=${stdDir}`,
         `--batteries=${batDir}`,
         '--ref=refs/heads/exp/ext-102',
       ],
-      { cwd: foundryRoot, stdio: 'pipe', env: cleanEnv },
+      env,
     );
     const staged = JSON.parse(readFileSync(manifestFile, 'utf8'));
     expect(staged.mirror.prefix).toMatch(/^wasm-lean4-staging\/exp-ext-102\//);
     expect(staged.extensions[0].assets[0].key).toMatch(/^wasm-lean4-staging\/exp-ext-102\//);
 
-    // exp/* via GITHUB_REF fallback -> staging
-    execFileSync(
-      process.execPath,
-      [script, `--manifest=${manifestFile}`, `--std=${stdDir}`, `--batteries=${batDir}`],
-      {
-        cwd: foundryRoot,
-        stdio: 'pipe',
-        env: { ...cleanEnv, GITHUB_REF: 'refs/heads/exp/env-ext-102' },
-      },
+    writeExtensionManifest(
+      [`--manifest=${manifestFile}`, `--std=${stdDir}`, `--batteries=${batDir}`],
+      { ...env, GITHUB_REF: 'refs/heads/exp/env-ext-102' },
     );
     const envStaged = JSON.parse(readFileSync(manifestFile, 'utf8'));
     expect(envStaged.mirror.prefix).toMatch(/^wasm-lean4-staging\/exp-env-ext-102\//);
 
-    // untrusted ref -> fail-closed
-    let error;
-    try {
-      execFileSync(
-        process.execPath,
+    expect(() =>
+      writeExtensionManifest(
         [
-          script,
           `--manifest=${manifestFile}`,
           `--std=${stdDir}`,
           `--batteries=${batDir}`,
           '--ref=refs/heads/feature/untrusted',
         ],
-        { cwd: foundryRoot, stdio: 'pipe', env: cleanEnv },
-      );
-    } catch (caught) {
-      error = caught;
-    }
-    expect(error).toBeTruthy();
-    expect(error.status).not.toBe(0);
-    expect(String(error.stderr ?? error.message ?? '')).toContain('refs/heads/main');
+        env,
+      ),
+    ).toThrow(/refs\/heads\/main/);
   });
 
   it('已有 staging manifest 且省略或传空白 --ref / GITHUB_REF 时 fail-closed 拒绝静默升 production', () => {
     const stdDir = makeExtDir('std', 'lean-std');
     const batDir = makeExtDir('batteries', 'lean-batteries');
-    const noRefEnv = { ...process.env };
-    delete noRefEnv.GITHUB_REF;
+    const noRefEnv = cleanEnv();
 
-    // 先写入一份 staging manifest
-    execFileSync(
-      process.execPath,
+    writeExtensionManifest(
       [
-        script,
         `--manifest=${manifestFile}`,
         `--std=${stdDir}`,
         `--batteries=${batDir}`,
         '--ref=refs/heads/exp/ext-103',
       ],
-      { cwd: foundryRoot, stdio: 'pipe', env: noRefEnv },
+      noRefEnv,
     );
     const beforeRaw = readFileSync(manifestFile, 'utf8');
 
     for (const extraArgs of [[], ['--ref='], ['--ref=   ']]) {
-      let error;
-      try {
-        execFileSync(
-          process.execPath,
-          [
-            script,
-            `--manifest=${manifestFile}`,
-            `--std=${stdDir}`,
-            `--batteries=${batDir}`,
-            ...extraArgs,
-          ],
-          { cwd: foundryRoot, stdio: 'pipe', env: noRefEnv },
-        );
-      } catch (caught) {
-        error = caught;
-      }
-      expect(error).toBeTruthy();
-      expect(error.status).not.toBe(0);
-      expect(String(error.stderr ?? error.message ?? '')).toContain('wasm-lean4-staging');
+      expect(() =>
+        writeExtensionManifest(
+          [`--manifest=${manifestFile}`, `--std=${stdDir}`, `--batteries=${batDir}`, ...extraArgs],
+          noRefEnv,
+        ),
+      ).toThrow(/wasm-lean4-staging/);
       expect(readFileSync(manifestFile, 'utf8')).toBe(beforeRaw);
     }
 
-    // 即使仅原 extensions 段含 staging 路径，也必须在覆写 extensions 前拦截
     const extOnlyStaging = JSON.parse(beforeRaw);
     extOnlyStaging.mirror.prefix = 'wasm-lean4/4.36.0-z00000000';
     for (const asset of extOnlyStaging.assets) {
       asset.key = asset.key.replace(/^wasm-lean4-staging\/[^/]+\//, 'wasm-lean4/');
     }
     writeFileSync(manifestFile, `${JSON.stringify(extOnlyStaging, null, 2)}\n`);
-    let extError;
-    try {
-      execFileSync(
-        process.execPath,
-        [script, `--manifest=${manifestFile}`, `--std=${stdDir}`, `--batteries=${batDir}`],
-        { cwd: foundryRoot, stdio: 'pipe', env: noRefEnv },
-      );
-    } catch (caught) {
-      extError = caught;
-    }
-    expect(extError).toBeTruthy();
-    expect(extError.status).not.toBe(0);
-    expect(String(extError.stderr ?? extError.message ?? '')).toContain('wasm-lean4-staging');
+    expect(() =>
+      writeExtensionManifest(
+        [`--manifest=${manifestFile}`, `--std=${stdDir}`, `--batteries=${batDir}`],
+        noRefEnv,
+      ),
+    ).toThrow(/wasm-lean4-staging/);
+  });
+
+  it('CLI 直接通过 node 执行正常写入 extensions', () => {
+    const stdDir = makeExtDir('std', 'lean-std');
+    const batDir = makeExtDir('batteries', 'lean-batteries');
+    execFileSync(
+      process.execPath,
+      [script, `--manifest=${manifestFile}`, `--std=${stdDir}`, `--batteries=${batDir}`],
+      { cwd: foundryRoot, stdio: 'pipe', env: cleanEnv() },
+    );
+    const manifest = JSON.parse(readFileSync(manifestFile, 'utf8'));
+    expect(manifest.extensions.map((ext) => ext.id)).toEqual(['std', 'batteries']);
   });
 });
