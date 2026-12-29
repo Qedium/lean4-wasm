@@ -38,7 +38,9 @@ emcc "${WASM64_ARCH_FLAGS[@]}" "$WASM64_OPT_LEVEL" -pthread -fwasm-exceptions @"
   -o "$DIST/lean.mjs"
 
 # emcc -O3 已按精确目标特性（Memory64、tail-call、SIMD128、wasm-exceptions）自动运行 wasm-opt -O3，
-# 禁止再额外追加 `wasm-opt -O3 --all-features`。
+# 并经 wasm64-linker-profile.sh 注入 --one-caller-inline-max-function-size=20，防止单调用者
+# LEAN_NOINLINE 大帧/冷路径函数在剥离 name section 的 release 产物里被重新吞回调用者
+# （不关闭 LLVM 与小函数内联）。禁止再额外追加 `wasm-opt -O3 --all-features`。
 
 ls -l "$DIST/lean.mjs" "$DIST/lean.wasm"
 # 发行用 zstd（整个仓库的资产都是 zstd）；比 gzip 小，解压也快。

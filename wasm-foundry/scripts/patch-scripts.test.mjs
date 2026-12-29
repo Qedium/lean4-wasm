@@ -134,6 +134,7 @@ describe('patch-wasm32.sh & patch-wasm64.sh', () => {
     expect(lspFlags).toContain('-sDEFAULT_PTHREAD_STACK_SIZE=33554432');
     expect(lspFlags).toContain('-sPTHREAD_POOL_SIZE=16');
     expect(lspFlags).toContain('-sMALLOC=mimalloc');
+    expect(lspFlags).toContain('-sBINARYEN_EXTRA_PASSES=--one-caller-inline-max-function-size=20');
     expect(lspFlags).toContain('-sPROXY_TO_PTHREAD=1');
 
     const releaseFlags = dumpFlags('WASM64_PROXY_TO_PTHREAD=0');
@@ -144,13 +145,19 @@ describe('patch-wasm32.sh & patch-wasm64.sh', () => {
     expect(releaseFlags).toContain('-sDEFAULT_PTHREAD_STACK_SIZE=67108864');
     expect(releaseFlags).toContain('-sPTHREAD_POOL_SIZE=8');
     expect(releaseFlags).toContain('-sMALLOC=mimalloc');
+    expect(releaseFlags).toContain(
+      '-sBINARYEN_EXTRA_PASSES=--one-caller-inline-max-function-size=20',
+    );
     expect(releaseFlags).not.toContain('-sPROXY_TO_PTHREAD=1');
 
-    const baseFlags = dumpFlags('WASM64_INITIAL_MEMORY=2147483648; WASM64_MALLOC=""');
+    const baseFlags = dumpFlags(
+      'WASM64_INITIAL_MEMORY=2147483648; WASM64_MALLOC=""; WASM64_ONE_CALLER_INLINE_MAX_SIZE=""',
+    );
     expect(baseFlags).toContain('-msimd128');
     expect(baseFlags).toContain('-sINITIAL_MEMORY=2147483648');
     expect(baseFlags).toContain('-sMAXIMUM_MEMORY=17179869184');
     expect(baseFlags.some((flag) => flag.startsWith('-sMALLOC='))).toBe(false);
+    expect(baseFlags.some((flag) => flag.startsWith('-sBINARYEN_EXTRA_PASSES='))).toBe(false);
     expect(baseFlags).not.toContain('-sPROXY_TO_PTHREAD=1');
   });
 
