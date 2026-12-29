@@ -1,4 +1,4 @@
-import { composeUrl } from './lib/manifest-sources.mjs';
+import { composeUrl } from './lib/manifest-sources.ts';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';

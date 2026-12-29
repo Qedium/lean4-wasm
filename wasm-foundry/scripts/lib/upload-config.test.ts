@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { firstNonEmpty, resolveUploadConfig } from './upload-config.mjs';
+import { firstNonEmpty, resolveUploadConfig } from './upload-config.ts';
 
 const base = {
   s3: true,
