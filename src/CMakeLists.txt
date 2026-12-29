@@ -173,7 +173,7 @@ if(CMAKE_SYSTEM_NAME MATCHES "Emscripten")
   # From https://emscripten.org/docs/compiling/WebAssembly.html#backends:
   # > The simple and safe thing is to pass all -s flags at both compile and link time.
   if(LEAN_WASM64)
-    set(EMSCRIPTEN_SETTINGS "-sMEMORY64=1 -s ALLOW_MEMORY_GROWTH=1 -fwasm-exceptions -pthread")
+    set(EMSCRIPTEN_SETTINGS "-sMEMORY64=1 -s ALLOW_MEMORY_GROWTH=1 -fwasm-exceptions -sWASM_LEGACY_EXCEPTIONS=0 -mextended-const -pthread")
   else()
     set(EMSCRIPTEN_SETTINGS "-s ALLOW_MEMORY_GROWTH=1 -fwasm-exceptions -pthread")
   endif()

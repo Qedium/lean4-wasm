@@ -14,10 +14,11 @@
 #       PTHREAD_POOL_SIZE=16 (hard cap under adapt-glue.ts Patch 5), MALLOC=mimalloc,
 #       PROXY_TO_PTHREAD=1
 
-# Shared target/ABI & optimization flags (compile + link must both carry -mtail-call and -msimd128).
-# Every browser supporting Memory64 (Chrome 133+, Firefox 134+, Safari 18.2+) also supports Wasm SIMD128.
+# Shared target/ABI & optimization flags (compile + link must both carry these).
+# wasm64 targets modern browsers (Chrome 137+, Firefox 131+, Safari 18.4+) for standard EH
+# (try_table + exnref) and extended-const, while wasm32 retains legacy compatibility.
 # shellcheck disable=SC2034
-WASM64_ARCH_FLAGS=(-sMEMORY64=1 -mtail-call -msimd128)
+WASM64_ARCH_FLAGS=(-sMEMORY64=1 -mtail-call -msimd128 -mextended-const -sWASM_LEGACY_EXCEPTIONS=0)
 # shellcheck disable=SC2034
 WASM64_OPT_LEVEL="-O3"
 # shellcheck disable=SC2034

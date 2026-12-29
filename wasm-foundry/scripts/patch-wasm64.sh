@@ -3,9 +3,9 @@
 # 并支持通过 WASM_LLVM_LEAN_SRC_DIR 直接构建软 Fork 仓根内的原生 Lean 源码。
 # 用法: bash scripts/patch-wasm64.sh <foundryRoot>
 #
-# -mtail-call 打开 WebAssembly 尾调用（return_call）；-msimd128 打开 Wasm SIMD128。
-# 所有支持 Memory64 的浏览器（Chrome 133+、Firefox 134+、Safari 18.2+）均已支持 SIMD128，
-# 不会额外损失兼容性；尾递归函数不再占栈（V8 因为 return_call 直接复用当前帧）。
+# -mtail-call 打开 WebAssembly 尾调用（return_call）；-msimd128 打开 Wasm SIMD128；
+# -mextended-const + -sWASM_LEGACY_EXCEPTIONS=0 打开常量表达式扩展与标准 EH（try_table + exnref），
+# 面向现代浏览器（Chrome 137+、Firefox 131+、Safari 18.4+），旧浏览器兼容性由 wasm32 承担。
 #
 # GMP 用 emcc 编成静态库放到 <foundryRoot>/work/gmp-install，
 # Lean 的 CMake 通过 GMP_INSTALL_PREFIX 找 include/gmp.h 与 lib/libgmp.a。
@@ -137,10 +137,10 @@ text = text.replace('"$BUILD/lib/lean/libleanrt.a"', f'"$BUILD/lib/lean/libleanr
 path.write_text(text)
 PY
 
-for marker in "$WASM64_OPT_LEVEL" 'WASM_LLVM_LEAN_SRC_DIR' 'LEAN_WASM64=ON' 'LEAN_GITHASH_OVERRIDE' 'MEMORY64' '-msimd128' 'GMP_INSTALL_PREFIX'; do
+for marker in "$WASM64_OPT_LEVEL" 'WASM_LLVM_LEAN_SRC_DIR' 'LEAN_WASM64=ON' 'LEAN_GITHASH_OVERRIDE' 'MEMORY64' '-msimd128' '-mextended-const' '-sWASM_LEGACY_EXCEPTIONS=0' 'GMP_INSTALL_PREFIX'; do
   grep -q -- "$marker" "$SCRIPT" || {
     echo "build.sh 缺少必需注入标记: $marker" >&2
     exit 1
   }
 done
-grep -n -- 'MEMORY64\|-msimd128\|GMP\|-O3\|LEAN_WASM64\|WASM_LLVM_LEAN_SRC_DIR\|LEAN_GITHASH_OVERRIDE' "$SCRIPT"
+grep -n -- 'MEMORY64\|-msimd128\|-mextended-const\|WASM_LEGACY_EXCEPTIONS\|GMP\|-O3\|LEAN_WASM64\|WASM_LLVM_LEAN_SRC_DIR\|LEAN_GITHASH_OVERRIDE' "$SCRIPT"
