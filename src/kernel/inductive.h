@@ -82,10 +82,10 @@ inline expr to_cnstr_when_structure(environment const & env, name const & induct
 /* Outlined so `major_args` does not reserve stack space across the recursive `whnf(major)` call. */
 LEAN_NOINLINE inline optional<expr> inductive_reduce_rec_apply_rule(
     expr const & rec_fn, constant_info const & rec_info, recursor_val const & rec_val,
-    unsigned major_idx, buffer<expr, 8> const & rec_args, expr const & major) {
+    unsigned major_idx, buffer<expr> const & rec_args, expr const & major) {
     optional<recursor_rule> rule = get_rec_rule_for(rec_val, major);
     if (!rule) return none_expr();
-    buffer<expr, 8> major_args;
+    buffer<expr> major_args;
     get_app_args(major, major_args);
     if (rule->get_nfields() > major_args.size()) return none_expr();
     if (length(const_levels(rec_fn)) != length(rec_info.get_lparams())) return none_expr();
@@ -114,7 +114,7 @@ inline optional<expr> inductive_reduce_rec(environment const & env, expr const &
     if (!is_constant(rec_fn)) return none_expr();
     optional<constant_info> rec_info = env.find(const_name(rec_fn));
     if (!rec_info || !rec_info->is_recursor()) return none_expr();
-    buffer<expr, 8> rec_args;
+    buffer<expr> rec_args;
     get_app_args(e, rec_args);
     recursor_val const & rec_val = rec_info->to_recursor_val();
     unsigned major_idx           = rec_val.get_major_idx();
