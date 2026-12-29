@@ -259,7 +259,17 @@ const scanBodyStats = (
       br.pos += count;
     } else if (op === 0xd0) {
       br.u8();
-    } else if (op === 0xd2 || op === 0x08 || op === 0x07) {
+    } else if (
+      op === 0xd2 ||
+      op === 0x08 ||
+      op === 0x09 ||
+      op === 0x07 ||
+      op === 0x18 ||
+      op === 0x14 ||
+      op === 0x15 ||
+      op === 0x25 ||
+      op === 0x26
+    ) {
       br.u32();
     } else if (op === 0xfc) {
       const sub = br.u32();
