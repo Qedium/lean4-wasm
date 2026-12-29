@@ -442,4 +442,268 @@ describe('post-link-hoist-sp', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('hoists global.get $sp epilogue with if/else return and fp+offset load/store', async () => {
+    const wasm = buildModule({
+      types: [funcType([I32], [I32]), funcType([], [])],
+      functions: [0, 0],
+      spType: 'i32',
+      spInit: 1024,
+      exports: [
+        ['entry', 0, 1],
+        ['sp', 3, 0],
+      ],
+      bodies: [
+        // func 0: (x) => x + 1
+        funcBody([], [0x20, 0x00, 0x41, 0x01, 0x6a]),
+        // func 1: allocates 16B frame, stores at fp+4, loads from fp+4, then branches with early return
+        funcBody(
+          [[1, I32]],
+          [
+            // prologue: fp = sp - 16; sp = fp
+            0x23, 0x00, 0x41, 0x10, 0x6b, 0x22, 0x01, 0x24, 0x00,
+            // *(fp + 4) = x + 3
+            0x20, 0x01, 0x41, 0x04, 0x6a, 0x20, 0x00, 0x41, 0x03, 0x6a, 0x36, 0x02, 0x00,
+            // if (x) { return callee(*(fp + 4)); } else { return callee(10); }
+            0x20, 0x00, 0x04, 0x7f, 0x20, 0x01, 0x41, 0x04, 0x6a, 0x28, 0x02, 0x00, 0x10, 0x00,
+            // epilogue via global.get $sp + 16 -> global.set $sp; return
+            0x23, 0x00, 0x41, 0x10, 0x6a, 0x24, 0x00, 0x0f, 0x05, 0x41, 0x0a, 0x10, 0x00, 0x20,
+            0x01, 0x41, 0x10, 0x6a, 0x24, 0x00, 0x0f, 0x0b,
+          ],
+        ),
+      ],
+    });
+
+    expect(WebAssembly.validate(toBufferSource(wasm))).toBe(true);
+    const res = hoistShadowStackSp(wasm);
+    expect(res.stats.hoistedTailCalls).toBe(2);
+    expect(WebAssembly.validate(toBufferSource(res.bytes))).toBe(true);
+
+    const mod = await WebAssembly.instantiate(toBufferSource(res.bytes));
+    const entry = mod.instance.exports.entry as (x: number) => number;
+    const sp = mod.instance.exports.sp as WebAssembly.Global;
+    expect(entry(5)).toBe(9);
+    expect(entry(0)).toBe(11);
+    expect(sp.value).toBe(1024);
+  });
+
+  it('conservatively skips tail calls inside try_table / legacy try and handles reassigned or stored fp', () => {
+    const wasm = buildModule({
+      types: [funcType([I32], [I32])],
+      functions: [0, 0, 0, 0, 0],
+      spType: 'i32',
+      spInit: 1024,
+      exports: [],
+      bodies: [
+        // func 0: leaf
+        funcBody([], [0x20, 0x00]),
+        // func 1: tail call inside try_table (0x1f 0x7f 0x00 ... 0x0b)
+        funcBody(
+          [[1, I32]],
+          [
+            0x23, 0x00, 0x41, 0x10, 0x6b, 0x22, 0x01, 0x24, 0x00, 0x1f, 0x7f, 0x00, 0x20, 0x00,
+            0x10, 0x00, 0x20, 0x01, 0x41, 0x10, 0x6a, 0x24, 0x00, 0x0f, 0x0b,
+          ],
+        ),
+        // func 2: tail call inside legacy try/catch_all
+        funcBody(
+          [[1, I32]],
+          [
+            0x23, 0x00, 0x41, 0x10, 0x6b, 0x22, 0x01, 0x24, 0x00, 0x06, 0x7f, 0x20, 0x00, 0x10,
+            0x00, 0x20, 0x01, 0x41, 0x10, 0x6a, 0x24, 0x00, 0x0f, 0x19, 0x41, 0x00, 0x0b,
+          ],
+        ),
+        // func 3: fp reassigned after prologue (local.set $fp)
+        funcBody(
+          [[1, I32]],
+          [
+            0x23, 0x00, 0x41, 0x10, 0x6b, 0x22, 0x01, 0x24, 0x00, 0x41, 0x00, 0x21, 0x01, 0x20,
+            0x00, 0x10, 0x00, 0x20, 0x01, 0x41, 0x10, 0x6a, 0x24, 0x00,
+          ],
+        ),
+        // func 4: fp stored as VALUE into memory (escapes!)
+        funcBody(
+          [[1, I32]],
+          [
+            0x23, 0x00, 0x41, 0x10, 0x6b, 0x22, 0x01, 0x24, 0x00, 0x41, 0x00, 0x20, 0x01, 0x36,
+            0x02, 0x00, 0x20, 0x00, 0x10, 0x00, 0x20, 0x01, 0x41, 0x10, 0x6a, 0x24, 0x00,
+          ],
+        ),
+      ],
+    });
+
+    const res = hoistShadowStackSp(wasm);
+    expect(res.stats.hoistedTailCalls).toBe(0);
+    expect(Buffer.from(res.bytes).equals(Buffer.from(wasm))).toBe(true);
+  });
+
+  it('decodes SIMD, atomic, bulk-memory, br_table, float, ref, and skips unknown opcodes safely', () => {
+    const wasm = buildModule({
+      types: [funcType([I32], [I32])],
+      functions: [0, 0, 0],
+      spType: 'i32',
+      spInit: 1024,
+      exports: [],
+      bodies: [
+        // func 0: leaf
+        funcBody([], [0x20, 0x00]),
+        // func 1: contains diverse valid opcodes (block, br_table, f32/f64.const, memory.size,
+        // select t, ref.null, ref.is_null, 0xfc trunc/fill/copy, 0xfd v128.const/lane/op,
+        // 0xfe fence/load) plus a hoistable tail call at the end
+        funcBody(
+          [[1, I32]],
+          [
+            0x23, 0x00, 0x41, 0x10, 0x6b, 0x22, 0x01, 0x24, 0x00,
+            // block + br_table
+            0x02, 0x40, 0x41, 0x00, 0x0e, 0x01, 0x00, 0x00, 0x0b,
+            // f32.const, f64.const, drop
+            0x43, 0x00, 0x00, 0x00, 0x00, 0x1a, 0x44, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x1a,
+            // memory.size 0; drop
+            0x3f, 0x00, 0x1a,
+            // select t (1, i32)
+            0x41, 0x01, 0x41, 0x02, 0x41, 0x01, 0x1c, 0x01, 0x7f, 0x1a,
+            // ref.null extern; ref.is_null; drop
+            0xd0, 0x6f, 0xd1, 0x1a,
+            // 0xfc 0x00 (i32.trunc_sat_f32_s), 0xfc 0x0b (memory.fill 0)
+            0x43, 0x00, 0x00, 0x00, 0x00, 0xfc, 0x00, 0x1a, 0x41, 0x00, 0x41, 0x00, 0x41, 0x00,
+            0xfc, 0x0b, 0x00,
+            // 0xfd 0x0c (v128.const 16 bytes), 0xfd 0x1b (i32x4.extract_lane 0), drop
+            0xfd, 0x0c, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xfd, 0x1b, 0x00, 0x1a,
+            // 0xfe 0x03 0x00 (atomic.fence)
+            0xfe, 0x03, 0x00,
+            // tail call + epilogue
+            0x20, 0x00, 0x10, 0x00, 0x20, 0x01, 0x41, 0x10, 0x6a, 0x24, 0x00,
+          ],
+        ),
+        // func 2: unknown opcode 0xff -> skipped gracefully
+        funcBody(
+          [[1, I32]],
+          [
+            0x23, 0x00, 0x41, 0x10, 0x6b, 0x22, 0x01, 0x24, 0x00, 0xff, 0x20, 0x00, 0x10, 0x00,
+            0x20, 0x01, 0x41, 0x10, 0x6a, 0x24, 0x00,
+          ],
+        ),
+      ],
+    });
+
+    const res = hoistShadowStackSp(wasm);
+    expect(res.stats.hoistedTailCalls).toBe(1);
+    expect(res.stats.skippedUnrecognizedOp).toBe(1);
+  });
+
+  it('handles invalid headers, missing SP globals, and explicit spGlobalIndex', () => {
+    expect(() => hoistShadowStackSp(new Uint8Array([0x00, 0x01, 0x02]))).toThrow();
+
+    // Minimal valid empty module (no globals, no code)
+    const emptyMod = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+    const emptyRes = hoistShadowStackSp(emptyMod);
+    expect(emptyRes.stats.hoistedTailCalls).toBe(0);
+    expect(Buffer.from(emptyRes.bytes).equals(Buffer.from(emptyMod))).toBe(true);
+
+    // Explicit --sp-global out of range -> no rewrite
+    const wasm = buildModule({
+      types: [funcType([I32], [I32])],
+      functions: [0],
+      spType: 'i32',
+      spInit: 1024,
+      exports: [],
+      bodies: [funcBody([], [0x20, 0x00])],
+    });
+    const badSp = hoistShadowStackSp(wasm, { spGlobalIndex: 99 });
+    expect(badSp.stats.hoistedTailCalls).toBe(0);
+  });
+
+  it('decodes import section, call_indirect, SIMD/atomic loads, bulk-memory init/copy, and EH ops', () => {
+    // Build a raw module with Type(1), Import(2), Function(3), Global(6), Code(10)
+    const encU32 = (v: number): number[] => {
+      const out: number[] = [];
+      let n = v >>> 0;
+      do {
+        let b = n & 0x7f;
+        n >>>= 7;
+        if (n !== 0) b |= 0x80;
+        out.push(b);
+      } while (n !== 0);
+      return out;
+    };
+    const mkSec = (id: number, payload: number[]): number[] => [
+      id,
+      ...encU32(payload.length),
+      ...payload,
+    ];
+    const mkStr = (s: string): number[] => [s.length, ...Array.from(s, (c) => c.charCodeAt(0))];
+
+    // Type 0: (i32) -> (i32)
+    const typeSec = mkSec(1, [1, 0x60, 1, I32, 1, I32]);
+    // Imports: 1 func (type 0), 1 table (funcref min 1), 1 memory (min 1), 1 global (const i32)
+    const importSec = mkSec(2, [
+      4,
+      ...mkStr('env'),
+      ...mkStr('f'),
+      0x00,
+      0x00,
+      ...mkStr('env'),
+      ...mkStr('t'),
+      0x01,
+      0x70,
+      0x00,
+      0x01,
+      ...mkStr('env'),
+      ...mkStr('m'),
+      0x02,
+      0x00,
+      0x01,
+      ...mkStr('env'),
+      ...mkStr('g'),
+      0x03,
+      I32,
+      0x00,
+    ]);
+    // 1 defined function (func index 1, type 0)
+    const funcSec = mkSec(3, [1, 0]);
+    // 1 defined global (global index 1, mutable i32 = 1024)
+    const globalSec = mkSec(6, [1, I32, 0x01, 0x41, 0x80, 0x08, 0x0b]);
+    // Body for func 1: uses SP global 1, exercises call_indirect, SIMD load/lane/op, atomic load,
+    // bulk-memory copy/init/drop, and hoists tail call to imported func 0
+    const body = funcBody(
+      [[1, I32]],
+      [
+        0x23, 0x01, 0x41, 0x10, 0x6b, 0x22, 0x01, 0x24, 0x01,
+        // call_indirect type 0 table 0; drop
+        0x41, 0x00, 0x41, 0x00, 0x11, 0x00, 0x00, 0x1a,
+        // bulk-memory: memory.init(8), data.drop(9), memory.copy(10), table.init(12)
+        0x41, 0x00, 0x41, 0x00, 0x41, 0x00, 0xfc, 0x08, 0x00, 0x00, 0xfc, 0x09, 0x00, 0x41, 0x00,
+        0x41, 0x00, 0x41, 0x00, 0xfc, 0x0a, 0x00, 0x00, 0x41, 0x00, 0x41, 0x00, 0x41, 0x00, 0xfc,
+        0x0c, 0x00, 0x00,
+        // SIMD: v128.load(0), v128.load8_lane(84), i32x4.add(174), drop
+        0x41, 0x00, 0xfd, 0x00, 0x00, 0x00, 0x41, 0x00, 0xfd, 0x54, 0x00, 0x00, 0x00, 0xfd, 0xae,
+        0x01, 0x1a,
+        // Atomic: i32.atomic.load (0xfe 0x10)
+        0x41, 0x00, 0xfe, 0x10, 0x02, 0x00, 0x1a,
+        // tail call to imported func 0 + epilogue on SP global 1
+        0x20, 0x00, 0x10, 0x00, 0x20, 0x01, 0x41, 0x10, 0x6a, 0x24, 0x01,
+      ],
+    );
+    const codeSec = mkSec(10, [1, ...body]);
+    const wasm = new Uint8Array([
+      0x00,
+      0x61,
+      0x73,
+      0x6d,
+      0x01,
+      0x00,
+      0x00,
+      0x00,
+      ...typeSec,
+      ...importSec,
+      ...funcSec,
+      ...globalSec,
+      ...codeSec,
+    ]);
+
+    const res = hoistShadowStackSp(wasm);
+    expect(res.spGlobalIndex).toBe(1);
+    expect(res.stats.hoistedTailCalls).toBe(1);
+  });
 });
