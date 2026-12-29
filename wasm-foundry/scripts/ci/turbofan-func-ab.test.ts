@@ -135,4 +135,32 @@ RelocInfo (size = 10)
     expect(md).toContain('lean_whnf');
     expect(md).toContain('2 → 0 (-2)');
   });
+
+  it('decodes rethrow (0x09), delegate (0x18), and atomic.fence (0xfe 0x03) without losing sync', () => {
+    const body = [
+      0x06,
+      0x40, // try void
+      0x18,
+      0x00, // delegate 0
+      0x06,
+      0x40, // try void
+      0x07,
+      0x00, // catch tag 0
+      0xfe,
+      0x03,
+      0x00, // atomic.fence
+      0x09,
+      0x00, // rethrow 0
+      0x0b, // end
+      0x10,
+      0x00, // call 0 (must still be decoded cleanly!)
+    ];
+    const stats = parseWasmModuleStats(buildMinimalWasm({ funcName: 'eh_fn', bodyBytes: body }), {
+      demangle: false,
+    });
+    const fn = stats.get(0)!;
+    expect(fn.tryCount).toBe(2);
+    expect(fn.callCount).toBe(1);
+    expect(fn.selfCallCount).toBe(1);
+  });
 });
