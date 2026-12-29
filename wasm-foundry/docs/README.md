@@ -42,6 +42,7 @@
 | --- | --- |
 | [archive/WASM32-STACK-SPIKE.md](archive/WASM32-STACK-SPIKE.md) | wasm32 栈深度与早期浏览器适配实验记录 |
 | [archive/WASM64-SPIKE-EXPERIMENTS.md](archive/WASM64-SPIKE-EXPERIMENTS.md) | wasm64 早期递归深度、`return_call` 与 WHNF 尾调用探针实验记录 |
+| [WASM-ENGINE-OPTIMIZATION.md](WASM-ENGINE-OPTIMIZATION.md) | V8 / Firefox / Safari 三端 Wasm 编译器悬崖实测与 `-O3` / `-O2` / ThinLTO 选型依据 |
 
 ## 相关入口
 
