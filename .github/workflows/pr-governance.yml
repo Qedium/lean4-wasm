@@ -35,7 +35,7 @@ jobs:
             git -C "$GITHUB_WORKSPACE" fetch --no-tags --filter=blob:none --depth=1 origin "$BASE"
           fi
       - name: '执行组织级 PR 治理门禁'
-        uses: Qedium/.github/.github/actions/pr-governance@2df515e3c4bb1ec300f6fc310c2bb93ac04a6380
+        uses: Qedium/.github/.github/actions/pr-governance@8a0861b329ed8d5dd6956e251b338a1851f92b6e
         with:
           check-pr-body: 'true'
           check-actions-runtime: 'true'
