@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { verifyNarrative } from './verify-narrative.mjs';
+import { verifyNarrative } from './verify-narrative.ts';
 
 const tempDirs = [];
 

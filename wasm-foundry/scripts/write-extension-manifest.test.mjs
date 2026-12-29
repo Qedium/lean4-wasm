@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { validateManifest } from './verify-manifest.mjs';
+import { validateManifest } from './verify-manifest.ts';
 import { writeExtensionManifest } from './write-extension-manifest.ts';
 
 const foundryRoot = resolve(import.meta.dirname, '..');

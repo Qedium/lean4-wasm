@@ -769,7 +769,7 @@ jobs:
               cp "work/extensions/$ext"/lean-* work/extensions/upload/
             fi
           done
-          node scripts/verify-manifest.mjs
+          node scripts/verify-manifest.ts
       - name: '无扩展构建时只发布 Init'
         if: env.PUBLISH_SCOPE == 'all' && env.BUILD_EXTENSIONS != 'true'
         run: |
@@ -790,7 +790,7 @@ jobs:
           fs.writeFileSync(p, JSON.stringify(m, null, 2) + "\n");
           console.log(`runtime manifest route=${route.channel} prefix=${prefix} cacheKey=${m.cacheKey}`);
           EOF
-          node scripts/verify-manifest.mjs
+          node scripts/verify-manifest.ts
       - name: '保存候选清单'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

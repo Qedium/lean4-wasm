@@ -8,7 +8,13 @@
 // 6. 校验多语言折叠块 <details><summary>简体中文</summary> 必须置顶。
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
+import { isMainModule } from './lib/entry.ts';
+
+export interface VerifyDocsResult {
+  readonly errors: string[];
+  readonly docCount: number;
+}
 
 const DEFAULT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'coverage', 'work', 'public', '.git']);
@@ -20,31 +26,31 @@ const ZH_FOLD_RE = /<details>\s*<summary>[^<\n]*简体中文[^<\n]*<\/summary>/i
 const FORK_ENTRY_BEGIN = '<!-- Qedium:fork-entry begin';
 const FORK_ENTRY_END = '<!-- Qedium:fork-entry end -->';
 
-const read = (abs) => readFileSync(abs, 'utf8');
-const stripFencedCode = (text) => text.replace(/```[\s\S]*?```/g, ' ');
-const stripCodeAndComments = (text) =>
+const read = (abs: string): string => readFileSync(abs, 'utf8');
+const stripFencedCode = (text: string): string => text.replace(/```[\s\S]*?```/g, ' ');
+const stripCodeAndComments = (text: string): string =>
   stripFencedCode(text)
     .replace(/<!--[\s\S]*?-->/g, ' ')
     .replace(/`[^`\n]+`/g, ' ');
 
-const firstLine = (abs) =>
+const firstLine = (abs: string): string =>
   read(abs)
     .split(/\r?\n/)
     .find((line) => line.trim() !== '') ?? '';
 
-const extractH2Headings = (content) =>
-  [...stripFencedCode(content).matchAll(/^##\s+(.+?)\s*$/gm)].map((match) => match[1].trim());
+const extractH2Headings = (content: string): string[] =>
+  [...stripFencedCode(content).matchAll(/^##\s+(.+?)\s*$/gm)].map((match) =>
+    (match[1] ?? '').trim(),
+  );
 
 /**
  * 校验文档双语配对、相对链接、README 标题对齐、根 README fork-entry 锚点与折叠块置顶规范。
- * @param {string} foundryRoot wasm-foundry 目录绝对路径
- * @returns {{ errors: string[], docCount: number }}
  */
-export const verifyDocs = (foundryRoot = DEFAULT_ROOT) => {
+export const verifyDocs = (foundryRoot: string = DEFAULT_ROOT): VerifyDocsResult => {
   const repoRoot = resolve(foundryRoot, '..');
-  const docs = [];
+  const docs: string[] = [];
 
-  const walk = (dir) => {
+  const walk = (dir: string): void => {
     for (const name of readdirSync(dir).sort()) {
       if (SKIP_DIRS.has(name)) continue;
       const abs = join(dir, name);
@@ -54,10 +60,10 @@ export const verifyDocs = (foundryRoot = DEFAULT_ROOT) => {
   };
   walk(foundryRoot);
 
-  const relFoundry = (abs) => relative(foundryRoot, abs).split('\\').join('/');
-  const relRepo = (abs) => relative(repoRoot, abs).split('\\').join('/');
+  const relFoundry = (abs: string): string => relative(foundryRoot, abs).split('\\').join('/');
+  const relRepo = (abs: string): string => relative(repoRoot, abs).split('\\').join('/');
   const docSet = new Set(docs);
-  const errors = [];
+  const errors: string[] = [];
 
   // 1. 文档非空校验
   for (const abs of docs) {
@@ -66,30 +72,30 @@ export const verifyDocs = (foundryRoot = DEFAULT_ROOT) => {
 
   // 2. 双语配对与首行语言切换校验
   for (const abs of docs) {
-    const path = relFoundry(abs);
-    if (path.endsWith('.en.md') || BILINGUAL_SINGLE_FILE.has(path)) continue;
+    const docPath = relFoundry(abs);
+    if (docPath.endsWith('.en.md') || BILINGUAL_SINGLE_FILE.has(docPath)) continue;
 
     const en = `${abs.slice(0, -'.md'.length)}.en.md`;
     if (!docSet.has(en)) {
-      errors.push(`${path}: 缺少英文版 ${relFoundry(en)}`);
+      errors.push(`${docPath}: 缺少英文版 ${relFoundry(en)}`);
       continue;
     }
 
     const zhSwitch = `<h3>简体中文 | <a href="${basename(en)}">English</a></h3>`;
-    if (firstLine(abs) !== zhSwitch) errors.push(`${path}: 首行语言切换应为 ${zhSwitch}`);
+    if (firstLine(abs) !== zhSwitch) errors.push(`${docPath}: 首行语言切换应为 ${zhSwitch}`);
 
     const enSwitch = `<h3><a href="${basename(abs)}">简体中文</a> | English</h3>`;
     if (firstLine(en) !== enSwitch) errors.push(`${relFoundry(en)}: 首行语言切换应为 ${enSwitch}`);
   }
 
   // 3. 相对路径 Markdown 链接校验（覆盖根 README.md 与 wasm-foundry 下所有 .md）
-  const checkRelativeLinks = (abs, label, enforceLocaleParity) => {
+  const checkRelativeLinks = (abs: string, label: string, enforceLocaleParity: boolean): void => {
     const isEn = abs.endsWith('.en.md');
     const cleaned = stripFencedCode(read(abs)).replace(/`[^`\n]+`/g, ' ');
     for (const match of cleaned.matchAll(LINK_RE)) {
       const raw = match[1];
-      if (/^(?:[a-z][a-z0-9+.-]*:|\/|#)/i.test(raw)) continue;
-      const target = raw.split('#')[0].split('?')[0];
+      if (!raw || /^(?:[a-z][a-z0-9+.-]*:|\/|#)/i.test(raw)) continue;
+      const target = raw.split('#')[0]?.split('?')[0] ?? '';
       if (!target) continue;
 
       const resolved = resolve(dirname(abs), target);
@@ -165,7 +171,7 @@ export const verifyDocs = (foundryRoot = DEFAULT_ROOT) => {
   }
 
   // 6. 多语言折叠块置顶校验
-  const checkTopFold = (abs, label) => {
+  const checkTopFold = (abs: string, label: string): void => {
     const cleaned = stripCodeAndComments(read(abs));
     const match = ZH_FOLD_RE.exec(cleaned);
     if (!match) return;
@@ -189,7 +195,7 @@ export const verifyDocs = (foundryRoot = DEFAULT_ROOT) => {
   return { errors, docCount: docs.length };
 };
 
-const main = () => {
+const main = (): void => {
   const { errors, docCount } = verifyDocs(DEFAULT_ROOT);
   if (errors.length > 0) {
     console.error(`verify-docs: 发现 ${errors.length} 处问题`);
@@ -199,6 +205,6 @@ const main = () => {
   console.log(`verify-docs: ${docCount} 份 Markdown 双语配对、结构与相对链接校验通过`);
 };
 
-if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+if (isMainModule(import.meta.url, process.argv[1])) {
   main();
 }

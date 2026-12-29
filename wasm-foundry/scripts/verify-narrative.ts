@@ -9,7 +9,8 @@
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
+import { isMainModule } from './lib/entry.ts';
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_ROOT = resolve(SCRIPT_DIR, '../..');
@@ -35,20 +36,20 @@ const TEXT_FILE = /\.(?:md|ya?ml|json|mjs|cjs|ts|sh|toml)$/i;
 
 /** 传感器自身与测试固件包含旧组织名，跳过自检。 */
 const SELF_FILES = new Set([
-  'wasm-foundry/scripts/verify-narrative.mjs',
+  'wasm-foundry/scripts/verify-narrative.ts',
   'wasm-foundry/scripts/verify-narrative.test.mjs',
 ]);
 
 const OLD_ORG_NAME = 'lean-online';
 
-const STALE_ISSUE_CLAIMS = [
+const STALE_ISSUE_CLAIMS: readonly RegExp[] = [
   /Issues\s*(?:与|和)\s*Discussions\s*在本仓是关闭的/,
   /Issues and Discussions are disabled/i,
   /disabled on purpose/i,
   /关闭了\s*Issues/,
 ];
 
-const FORBIDDEN_CLOSED_COMMUNITY_REFS = [
+const FORBIDDEN_CLOSED_COMMUNITY_REFS: readonly string[] = [
   'https://github.com/Qedium/lean-init-ide/issues/76',
   'https://github.com/Qedium/lean-init-ide/issues/77',
   'https://github.com/Qedium/lean-init-ide/issues/96',
@@ -58,16 +59,17 @@ const FORBIDDEN_CLOSED_COMMUNITY_REFS = [
   'https://github.com/Qedium/lean-init-ide/discussions/84',
 ];
 
-const REQUIRED_README_DISCUSSIONS = [
+const REQUIRED_README_DISCUSSIONS: readonly string[] = [
   'https://github.com/Qedium/lean-init-ide/discussions',
   'https://github.com/Qedium/lean-init-ide/discussions/74',
   'https://github.com/Qedium/lean-init-ide/discussions/154',
   'https://github.com/Qedium/lean-init-ide/discussions/155',
 ];
 
-const rel = (rootDir, file) => relative(rootDir, file).split('\\').join('/');
+const rel = (rootDir: string, file: string): string =>
+  relative(rootDir, file).split('\\').join('/');
 
-const walk = (dir, predicate, out = []) => {
+const walk = (dir: string, predicate: (name: string) => boolean, out: string[] = []): string[] => {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (entry.isSymbolicLink()) continue;
     const full = resolve(dir, entry.name);
@@ -81,16 +83,16 @@ const walk = (dir, predicate, out = []) => {
   return out;
 };
 
-const read = (file) => readFileSync(file, 'utf8');
+const read = (file: string): string => readFileSync(file, 'utf8');
 
 /** 收集需要扫描的文本文件（相对仓库根）。 */
-export const collectNarrativeFiles = (rootDir) =>
+export const collectNarrativeFiles = (rootDir: string): string[] =>
   walk(rootDir, (name) => TEXT_FILE.test(name))
     .map((file) => rel(rootDir, file))
     .filter((file) => !SELF_FILES.has(file))
     .sort();
 
-const checkOldOrgName = (files, rootDir, errors) => {
+const checkOldOrgName = (files: readonly string[], rootDir: string, errors: string[]): void => {
   for (const file of files) {
     if (read(resolve(rootDir, file)).includes(OLD_ORG_NAME)) {
       errors.push(`${file}: 仍包含旧组织名 \`${OLD_ORG_NAME}\``);
@@ -98,7 +100,11 @@ const checkOldOrgName = (files, rootDir, errors) => {
   }
 };
 
-const checkStaleIssueClaims = (files, rootDir, errors) => {
+const checkStaleIssueClaims = (
+  files: readonly string[],
+  rootDir: string,
+  errors: string[],
+): void => {
   for (const file of files) {
     const content = read(resolve(rootDir, file));
     for (const pattern of STALE_ISSUE_CLAIMS) {
@@ -109,7 +115,7 @@ const checkStaleIssueClaims = (files, rootDir, errors) => {
   }
 };
 
-const checkDocLinks = (rootDir, errors) => {
+const checkDocLinks = (rootDir: string, errors: string[]): void => {
   const docsDir = resolve(rootDir, 'wasm-foundry/docs');
   if (!existsSync(docsDir)) return;
   const docs = walk(docsDir, (name) => name.endsWith('.md'));
@@ -118,8 +124,8 @@ const checkDocLinks = (rootDir, errors) => {
     const content = read(file);
     for (const match of content.matchAll(/\]\(([^)\s]+)\)/g)) {
       const raw = match[1];
-      if (/^(?:[a-z][a-z0-9+.-]*:|\/|#)/i.test(raw)) continue;
-      const target = raw.split('#')[0].split('?')[0];
+      if (!raw || /^(?:[a-z][a-z0-9+.-]*:|\/|#)/i.test(raw)) continue;
+      const target = raw.split('#')[0]?.split('?')[0] ?? '';
       if (!target) continue;
       if (!existsSync(resolve(dirname(file), target)) && !existsSync(resolve(rootDir, target))) {
         errors.push(`${rel(rootDir, file)}: 文档链接不存在 ${raw}`);
@@ -128,7 +134,7 @@ const checkDocLinks = (rootDir, errors) => {
   }
 };
 
-const checkDivergenceRegistry = (rootDir, errors) => {
+const checkDivergenceRegistry = (rootDir: string, errors: string[]): void => {
   const codePath = resolve(rootDir, 'wasm-foundry/scripts/lib/divergences.ts');
   const docPaths = ['DIVERGENCES.md', 'DIVERGENCES.en.md'].map((name) =>
     resolve(rootDir, 'wasm-foundry/docs', name),
@@ -136,7 +142,9 @@ const checkDivergenceRegistry = (rootDir, errors) => {
   if (!existsSync(codePath)) return;
 
   const codeIds = new Set(
-    [...read(codePath).matchAll(/\bid:\s*'(DIV-\d+)'/g)].map((match) => match[1]),
+    [...read(codePath).matchAll(/\bid:\s*'(DIV-\d+)'/g)]
+      .map((match) => match[1])
+      .filter((id): id is string => id !== undefined),
   );
   if (codeIds.size === 0) return;
 
@@ -146,7 +154,9 @@ const checkDivergenceRegistry = (rootDir, errors) => {
       continue;
     }
     const docIds = new Set(
-      [...read(docPath).matchAll(/^##\s+(DIV-\d+)/gm)].map((match) => match[1]),
+      [...read(docPath).matchAll(/^##\s+(DIV-\d+)/gm)]
+        .map((match) => match[1])
+        .filter((id): id is string => id !== undefined),
     );
     for (const id of codeIds) {
       if (!docIds.has(id)) {
@@ -161,8 +171,8 @@ const checkDivergenceRegistry = (rootDir, errors) => {
   }
 };
 
-const extractGitHubUrls = (text) => {
-  const urls = new Set();
+const extractGitHubUrls = (text: string): Set<string> => {
+  const urls = new Set<string>();
   for (const match of text.matchAll(
     /https:\/\/github\.com\/Qedium\/[A-Za-z0-9_.-]+\/(?:discussions|issues)(?:\/(?:categories\/[A-Za-z0-9_-]+|\d+))?/g,
   )) {
@@ -171,7 +181,7 @@ const extractGitHubUrls = (text) => {
   return urls;
 };
 
-const checkCommunityChannelRefs = (rootDir, errors) => {
+const checkCommunityChannelRefs = (rootDir: string, errors: string[]): void => {
   const entryFiles = [
     'README.md',
     'AGENTS.md',
@@ -208,8 +218,8 @@ const checkCommunityChannelRefs = (rootDir, errors) => {
 };
 
 /** 返回人类可读的错误列表；空数组表示通过。 */
-export const verifyNarrative = (rootDir) => {
-  const errors = [];
+export const verifyNarrative = (rootDir: string): string[] => {
+  const errors: string[] = [];
   const files = collectNarrativeFiles(rootDir);
   checkOldOrgName(files, rootDir, errors);
   checkStaleIssueClaims(files, rootDir, errors);
@@ -219,7 +229,7 @@ export const verifyNarrative = (rootDir) => {
   return errors;
 };
 
-const main = () => {
+const main = (): void => {
   const rootDir = DEFAULT_ROOT;
   const errors = verifyNarrative(rootDir);
   if (errors.length > 0) {
@@ -232,6 +242,6 @@ const main = () => {
   );
 };
 
-if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+if (isMainModule(import.meta.url, process.argv[1])) {
   main();
 }

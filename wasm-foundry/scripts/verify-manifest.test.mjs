@@ -10,7 +10,7 @@ import {
   validateAssetEntry,
   validateExtensionList,
   validateManifest,
-} from './verify-manifest.mjs';
+} from './verify-manifest.ts';
 
 const tempDirs = [];
 const makeTempDir = async () => {
