@@ -260,50 +260,54 @@ static bool to_proj_idx(nat const & idx, unsigned & result) {
     return true;
 }
 
+[[noreturn]] LEAN_COLD_NOINLINE static void throw_invalid_proj(environment const & env, local_ctx const & lctx, expr const & e) {
+    throw invalid_proj_exception(env, lctx, e);
+}
+
 expr type_checker::infer_proj(expr const & e, bool infer_only) {
     expr type = whnf(infer_type_core(proj_expr(e), infer_only));
     unsigned idx;
     if (!to_proj_idx(proj_idx(e), idx))
-        throw invalid_proj_exception(env(), m_lctx, e);
+        throw_invalid_proj(env(), m_lctx, e);
     buffer<expr> args;
     expr const & I = get_app_args(type, args);
     if (!is_constant(I))
-        throw invalid_proj_exception(env(), m_lctx, e);
+        throw_invalid_proj(env(), m_lctx, e);
     name const & I_name  = const_name(I);
     if (I_name != proj_sname(e))
-        throw invalid_proj_exception(env(), m_lctx, e);
+        throw_invalid_proj(env(), m_lctx, e);
     constant_info I_info = env().get(I_name);
     if (!I_info.is_inductive())
-        throw invalid_proj_exception(env(), m_lctx, e);
+        throw_invalid_proj(env(), m_lctx, e);
     inductive_val I_val = I_info.to_inductive_val();
     if (length(I_val.get_cnstrs()) != 1 || args.size() != I_val.get_nparams() + I_val.get_nindices())
-        throw invalid_proj_exception(env(), m_lctx, e);
+        throw_invalid_proj(env(), m_lctx, e);
 
     constant_info c_info = env().get(head(I_val.get_cnstrs()));
     expr r = instantiate_type_lparams(c_info, const_levels(I));
     for (unsigned i = 0; i < I_val.get_nparams(); i++) {
         lean_assert(i < args.size());
         r = whnf(r);
-        if (!is_pi(r)) throw invalid_proj_exception(env(), m_lctx, e);
+        if (!is_pi(r)) throw_invalid_proj(env(), m_lctx, e);
         r = instantiate(binding_body(r), args[i]);
     }
     bool is_prop_type = is_prop(type);
     for (unsigned i = 0; i < idx; i++) {
         r = whnf(r);
-        if (!is_pi(r)) throw invalid_proj_exception(env(), m_lctx, e);
+        if (!is_pi(r)) throw_invalid_proj(env(), m_lctx, e);
         if (has_loose_bvars(binding_body(r))) {
             if (is_prop_type && !is_prop(binding_domain(r)))
-                throw invalid_proj_exception(env(), m_lctx, e);
+                throw_invalid_proj(env(), m_lctx, e);
             r = instantiate(binding_body(r), mk_proj(I_name, i, proj_expr(e)));
         } else {
             r = binding_body(r);
         }
     }
     r = whnf(r);
-    if (!is_pi(r)) throw invalid_proj_exception(env(), m_lctx, e);
+    if (!is_pi(r)) throw_invalid_proj(env(), m_lctx, e);
     r = binding_domain(r);
     if (is_prop_type && !is_prop(r))
-        throw invalid_proj_exception(env(), m_lctx, e);
+        throw_invalid_proj(env(), m_lctx, e);
     return r;
 }
 
@@ -982,6 +986,10 @@ optional<expr> type_checker::try_unfold_proj_app(expr const & e) {
      - l_undef it the step did not manage to establish whether they are definitionally equal or not.
 
      \remark t_n, s_n and cs are updated. */
+LEAN_NOINLINE static expr unfold_and_whnf_core(type_checker & tc, expr const & e) {
+    return tc.whnf_core(*tc.unfold_definition(e), false, true);
+}
+
 auto type_checker::lazy_delta_reduction_step(expr & t_n, expr & s_n) -> reduction_status {
     auto d_t = is_delta(t_n);
     auto d_s = is_delta(s_n);
@@ -999,21 +1007,21 @@ auto type_checker::lazy_delta_reduction_step(expr & t_n, expr & s_n) -> reductio
         if (auto s_n_new = try_unfold_proj_app(s_n)) {
             s_n = *s_n_new;
         } else {
-            t_n = whnf_core(*unfold_definition(t_n), false, true);
+            t_n = unfold_and_whnf_core(*this, t_n);
         }
     } else if (!d_t && d_s) {
         /* If `t_n` is a projection application, we try to unfold it instead. See comment above. */
         if (auto t_n_new = try_unfold_proj_app(t_n)) {
             t_n = *t_n_new;
         } else {
-            s_n = whnf_core(*unfold_definition(s_n), false, true);
+            s_n = unfold_and_whnf_core(*this, s_n);
         }
     } else {
         int c = compare(d_t->get_hints(), d_s->get_hints());
         if (c < 0) {
-            t_n = whnf_core(*unfold_definition(t_n), false, true);
+            t_n = unfold_and_whnf_core(*this, t_n);
         } else if (c > 0) {
-            s_n = whnf_core(*unfold_definition(s_n), false, true);
+            s_n = unfold_and_whnf_core(*this, s_n);
         } else {
             if (is_app(t_n) && is_app(s_n) && is_eqp(*d_t, *d_s) && d_t->get_hints().is_regular()) {
                 // Optimization:
@@ -1029,8 +1037,8 @@ auto type_checker::lazy_delta_reduction_step(expr & t_n, expr & s_n) -> reductio
                     }
                 }
             }
-            t_n = whnf_core(*unfold_definition(t_n), false, true);
-            s_n = whnf_core(*unfold_definition(s_n), false, true);
+            t_n = unfold_and_whnf_core(*this, t_n);
+            s_n = unfold_and_whnf_core(*this, s_n);
         }
     }
     switch (quick_is_def_eq(t_n, s_n)) {

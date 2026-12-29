@@ -14,6 +14,22 @@ Authors: Joachim Breitner
 #include "kernel/expr.h"
 #include "library/scope_cache.h"
 
+#ifndef LEAN_NOINLINE
+#if defined(__GNUC__) || defined(__clang__)
+#define LEAN_NOINLINE __attribute__((noinline))
+#else
+#define LEAN_NOINLINE
+#endif
+#endif
+
+#ifndef LEAN_COLD_NOINLINE
+#if defined(__GNUC__) || defined(__clang__)
+#define LEAN_COLD_NOINLINE __attribute__((noinline, cold))
+#else
+#define LEAN_COLD_NOINLINE
+#endif
+#endif
+
 /*
 This module provides an implementation of `instantiateMVars` with linear
 complexity in the presence of nested delayed-assigned metavariables and
@@ -195,7 +211,7 @@ class instantiate_direct_fn {
         return map_reuse(ls, [&](level const & l) { return visit_level(l); });
     }
 
-    inline expr cache(expr const & e, expr r, bool shared) {
+    LEAN_NOINLINE expr cache(expr const & e, expr r, bool shared) {
         if (shared) {
             m_cache.insert(mk_pair(e.raw(), r));
         }
@@ -204,7 +220,7 @@ class instantiate_direct_fn {
 
     /* Get and normalize an updateable direct MVar's assignment. Write back the
        normalized value. */
-    optional<expr> get_assignment(name const & mid) {
+    LEAN_NOINLINE optional<expr> get_assignment(name const & mid) {
         option_ref<expr> r = get_mvar_assignment(m_mctx, mid);
         if (!r) {
             return optional<expr>();
@@ -233,7 +249,7 @@ class instantiate_direct_fn {
     }
 
     /* Collect the application spine into a buffer and apply beta reduction. */
-    expr visit_app_beta(expr const & f_new, expr const & e) {
+    LEAN_NOINLINE expr visit_app_beta(expr const & f_new, expr const & e) {
         buffer<expr> args;
         expr const * curr = &e;
         while (is_app(*curr)) {
@@ -245,7 +261,7 @@ class instantiate_direct_fn {
         return apply_beta(f_new, args.size(), args.data(), preserve_data, zeta);
     }
 
-    expr visit_app(expr const & e) {
+    LEAN_NOINLINE expr visit_app(expr const & e) {
         expr const & f = get_app_fn(e);
         if (!is_mvar(f)) {
             return visit_nonmvar_app(e);
@@ -269,7 +285,7 @@ class instantiate_direct_fn {
         return visit_nonmvar_app(e);
     }
 
-    expr visit_mvar(expr const & e) {
+    LEAN_NOINLINE expr visit_mvar(expr const & e) {
         name const & mid = mvar_name(e);
         if (auto r = get_assignment(mid)) {
             return *r;
@@ -527,7 +543,7 @@ class instantiate_delayed_fn {
     lean::unordered_map<lean_object *, bool> m_resolvable_expr_cache;
     name_hash_map<unsigned> m_resolvable_pending_cache; /* 0 = in-progress, 1 = yes, 2 = no */
 
-    bool is_resolvable_pending(name const & pending) {
+    LEAN_COLD_NOINLINE bool is_resolvable_pending(name const & pending) {
         auto it = m_resolvable_pending_cache.find(pending);
         if (it != m_resolvable_pending_cache.end())
             return it->second == 1;
@@ -556,7 +572,7 @@ class instantiate_delayed_fn {
         return r;
     }
 
-    bool is_resolvable_expr_core(expr const & e) {
+    LEAN_COLD_NOINLINE bool is_resolvable_expr_core(expr const & e) {
         switch (e.kind()) {
         case expr_kind::MVar:
             /* Bare MVar — direct MVar assignments were resolved by pass 1. Stuck. */
@@ -625,7 +641,7 @@ class instantiate_delayed_fn {
        assignments and expects inner delayed-assigned MVars to be resolved.
        In inner mode, no write-back: the result contains fvar-substituted
        terms not suitable for the mctx. */
-    optional<expr> get_assignment(name const & mid) {
+    LEAN_NOINLINE optional<expr> get_assignment(name const & mid) {
         option_ref<expr> r = get_mvar_assignment(m_mctx, mid);
         if (!r)
             return optional<expr>();
@@ -645,7 +661,7 @@ class instantiate_delayed_fn {
         }
     }
 
-    expr visit_delayed(array_ref<expr> const & fvars, name const & mid_pending,
+    LEAN_NOINLINE expr visit_delayed(array_ref<expr> const & fvars, name const & mid_pending,
                        expr const & e) {
         buffer<expr> args;
         expr const * curr = &e;
@@ -716,7 +732,7 @@ class instantiate_delayed_fn {
         return update_app(e, new_f, new_a);
     }
 
-    expr visit_app(expr const & e) {
+    LEAN_NOINLINE expr visit_app(expr const & e) {
         expr const & f = get_app_fn(e);
         if (!is_mvar(f)) {
             return visit_nonmvar_app(e);
