@@ -857,7 +857,7 @@ bool type_checker::is_def_eq_args(expr t, expr s) {
 }
 
 /** \brief Try to solve (fun (x : A), B) =?= s by trying eta-expansion on s */
-bool type_checker::try_eta_expansion_core(expr const & t, expr const & s) {
+LEAN_COLD_NOINLINE bool type_checker::try_eta_expansion_core(expr const & t, expr const & s) {
     if (is_lambda(t) && !is_lambda(s)) {
         expr s_type = whnf(infer_type(s));
         if (!is_pi(s_type))
@@ -872,7 +872,7 @@ bool type_checker::try_eta_expansion_core(expr const & t, expr const & s) {
 }
 
 /** \brief check whether \c s is of the form <tt>mk t.1 ... t.n</tt> */
-bool type_checker::try_eta_struct_core(expr const & t, expr const & s) {
+LEAN_COLD_NOINLINE bool type_checker::try_eta_struct_core(expr const & t, expr const & s) {
     expr f = get_app_fn(s);
     if (!is_constant(f)) return false;
     constant_info f_info = env().get(const_name(f));
@@ -894,7 +894,7 @@ bool type_checker::try_eta_struct_core(expr const & t, expr const & s) {
     <tt>(f a_1 ... a_n)</tt> <tt>(g b_1 ... b_n)</tt>, and \c f and \c g are definitionally equal, and
     \c a_i and \c b_i are also definitionally equal for every 1 <= i <= n.
     Return false otherwise. */
-bool type_checker::is_def_eq_app(expr const & t, expr const & s) {
+LEAN_NOINLINE bool type_checker::is_def_eq_app(expr const & t, expr const & s) {
     if (is_app(t) && is_app(s)) {
         buffer<expr> t_args;
         buffer<expr> s_args;
@@ -915,7 +915,7 @@ bool type_checker::is_def_eq_app(expr const & t, expr const & s) {
 
 /** \brief Return true if \c t and \c s are definitionally equal due to proof irrelevant.
     Return false otherwise. */
-lbool type_checker::is_def_eq_proof_irrel(expr const & t, expr const & s) {
+LEAN_NOINLINE lbool type_checker::is_def_eq_proof_irrel(expr const & t, expr const & s) {
     // Proof irrelevance support for Prop (aka Type.{0})
     expr t_type = infer_type(t);
     if (!is_prop(t_type))
@@ -1071,7 +1071,7 @@ lbool type_checker::is_def_eq_offset(expr const & t, expr const & s) {
 }
 
 /** \remark t_n, s_n are updated. */
-lbool type_checker::lazy_delta_reduction(expr & t_n, expr & s_n) {
+LEAN_NOINLINE lbool type_checker::lazy_delta_reduction(expr & t_n, expr & s_n) {
     while (true) {
         lbool r = is_def_eq_offset(t_n, s_n);
         if (r != l_undef) return r;
@@ -1100,7 +1100,7 @@ Recall that the simpler approach used at `Meta.ExprDefEq` cannot be used in the
 kernel since it does not have access to reducibility annotations.
 The approach used here is more complicated, but it is also more powerful.
 */
-bool type_checker::lazy_delta_proj_reduction(expr & t_n, expr & s_n, name const & sname, nat const & idx) {
+LEAN_COLD_NOINLINE bool type_checker::lazy_delta_proj_reduction(expr & t_n, expr & s_n, name const & sname, nat const & idx) {
     while (true) {
         switch (lazy_delta_reduction_step(t_n, s_n)) {
         case reduction_status::Continue:   break;
@@ -1122,7 +1122,7 @@ bool type_checker::lazy_delta_proj_reduction(expr & t_n, expr & s_n, name const 
 
 static expr * g_string_mk = nullptr;
 
-lbool type_checker::try_string_lit_expansion_core(expr const & t, expr const & s) {
+LEAN_COLD_NOINLINE lbool type_checker::try_string_lit_expansion_core(expr const & t, expr const & s) {
     if (is_string_lit(t) && is_app(s) && app_fn(s) == *g_string_mk) {
         return to_lbool(is_def_eq_core(whnf(string_lit_to_constructor(t)), s));
     }
@@ -1136,7 +1136,7 @@ lbool type_checker::try_string_lit_expansion(expr const & t, expr const & s) {
 }
 
 /* Return `true` if the types of the given expressions is an inductive datatype with an inductive datatype with a single constructor with no fields. */
-bool type_checker::is_def_eq_unit_like(expr const & t, expr const & s) {
+LEAN_COLD_NOINLINE bool type_checker::is_def_eq_unit_like(expr const & t, expr const & s) {
     expr t_type = whnf(infer_type(t));
     expr I = get_app_fn(t_type);
     if (!is_constant(I) || !is_non_rec_structure(env(), const_name(I)))
@@ -1146,6 +1146,10 @@ bool type_checker::is_def_eq_unit_like(expr const & t, expr const & s) {
     if (ctor_val.get_nfields() != 0)
         return false;
     return is_def_eq_core(t_type, infer_type(s));
+}
+
+LEAN_COLD_NOINLINE static bool is_def_eq_bool_true_refl(type_checker & tc, expr const & t) {
+    return is_constant(tc.whnf(t), *g_bool_true);
 }
 
 bool type_checker::is_def_eq_core(expr const & t, expr const & s) {
@@ -1159,7 +1163,7 @@ bool type_checker::is_def_eq_core(expr const & t, expr const & s) {
     // This code path is taken in particular when using the `decide` tactic, which produces
     // proof terms of the form `Eq.refl true : decide p = true`.
     if ((!has_fvar(t) || m_eager_reduce) && is_constant(s, *g_bool_true)) {
-        if (is_constant(whnf(t), *g_bool_true)) {
+        if (is_def_eq_bool_true_refl(*this, t)) {
             return true;
         }
     }
