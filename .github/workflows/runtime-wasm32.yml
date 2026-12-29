@@ -114,8 +114,8 @@ jobs:
           test -s "$GITHUB_WORKSPACE/LICENSE"
           test -f scripts/patch-wasm32.sh
           test -f scripts/pin-lean.ts
-          test -f scripts/package-runtime-assets.mjs
-          test -f scripts/package-runtime-extension.mjs
+          test -f scripts/package-runtime-assets.ts
+          test -f scripts/package-runtime-extension.ts
           test -f scripts/assets/runner-worker.js
       - uses: ./.github/actions/setup-emsdk
         with:
@@ -312,7 +312,7 @@ jobs:
           mkdir -p work/lean4
           cp "$GITHUB_WORKSPACE/LICENSE" work/lean4/LICENSE
           node wasm-llvm/producer/lean-browser/scripts/package.mjs --work work --out work/artifact
-          node scripts/package-runtime-assets.mjs \
+          node scripts/package-runtime-assets.ts \
             --artifact work/artifact \
             --lean-version "$LEAN_VERSION" \
             --revision "$WASM_LLVM_REV" \
@@ -419,7 +419,7 @@ jobs:
           test -s work/std-src/Test.olean
       - name: '打包 Std 扩展 pack'
         run: |
-          node scripts/package-runtime-extension.mjs \
+          node scripts/package-runtime-extension.ts \
             --oleans work/std-olean32 --prefix Std --name lean-std --out work/extensions/std
           ls -lh work/extensions/std
       - name: '上传 Std 扩展 pack'
@@ -489,7 +489,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: wasm-foundry/work/batteries-olean32
-          key: wasm436-batteries-olean32-v3-${{ env.LEAN_VERSION }}-${{ env.LEAN_COMMIT }}-${{ env.BATTERIES_COMMIT }}-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/prepare-batteries-extension.mjs', 'src/Init.lean', 'src/Init/**/*.lean', 'src/Std.lean', 'src/Std/**/*.lean') }}
+          key: wasm436-batteries-olean32-v3-${{ env.LEAN_VERSION }}-${{ env.LEAN_COMMIT }}-${{ env.BATTERIES_COMMIT }}-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/prepare-batteries-extension.ts', 'src/Init.lean', 'src/Init/**/*.lean', 'src/Std.lean', 'src/Std/**/*.lean') }}
       - name: '准备并编译 Batteries 无 Lean 子集（缓存未命中时）'
         timeout-minutes: 300
         env:
@@ -506,7 +506,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: wasm-foundry/work/batteries-olean32
-          key: wasm436-batteries-olean32-v3-${{ env.LEAN_VERSION }}-${{ env.LEAN_COMMIT }}-${{ env.BATTERIES_COMMIT }}-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/prepare-batteries-extension.mjs', 'src/Init.lean', 'src/Init/**/*.lean', 'src/Std.lean', 'src/Std/**/*.lean') }}
+          key: wasm436-batteries-olean32-v3-${{ env.LEAN_VERSION }}-${{ env.LEAN_COMMIT }}-${{ env.BATTERIES_COMMIT }}-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/prepare-batteries-extension.ts', 'src/Init.lean', 'src/Init/**/*.lean', 'src/Std.lean', 'src/Std/**/*.lean') }}
       - name: '冒烟：wasm 运行时 import Batteries'
         run: |
           mkdir -p work/batteries-src
@@ -517,7 +517,7 @@ jobs:
           test -s work/batteries-src/Test.olean
       - name: '打包 Batteries 扩展 pack'
         run: |
-          node scripts/package-runtime-extension.mjs \
+          node scripts/package-runtime-extension.ts \
             --oleans work/batteries-olean32 --prefix Batteries --name lean-batteries --out work/extensions/batteries
           ls -lh work/extensions/batteries
       - name: '上传 Batteries 扩展 pack'
@@ -573,7 +573,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: wasm-foundry/work/batteries-olean32
-          key: wasm436-batteries-olean32-v3-${{ env.LEAN_VERSION }}-${{ env.LEAN_COMMIT }}-${{ env.BATTERIES_COMMIT }}-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/prepare-batteries-extension.mjs', 'src/Init.lean', 'src/Init/**/*.lean', 'src/Std.lean', 'src/Std/**/*.lean') }}
+          key: wasm436-batteries-olean32-v3-${{ env.LEAN_VERSION }}-${{ env.LEAN_COMMIT }}-${{ env.BATTERIES_COMMIT }}-${{ hashFiles('wasm-foundry/scripts/pin-lean.ts', 'wasm-foundry/scripts/prepare-batteries-extension.ts', 'src/Init.lean', 'src/Init/**/*.lean', 'src/Std.lean', 'src/Std/**/*.lean') }}
       - name: '拉取可选扩展源码（InitReal / TeachTactics / Aesop / Plausible）'
         run: |
           set -euo pipefail
@@ -761,7 +761,7 @@ jobs:
               EXTRA_ARGS+=("--$ext" "work/extensions/$ext")
             fi
           done
-          node scripts/write-extension-manifest.mjs --std work/extensions/std --batteries work/extensions/batteries "${EXTRA_ARGS[@]}"
+          node scripts/write-extension-manifest.ts --std work/extensions/std --batteries work/extensions/batteries "${EXTRA_ARGS[@]}"
           mkdir -p work/extensions/upload
           cp work/extensions/std/lean-* work/extensions/batteries/lean-* work/extensions/upload/
           for ext in init-real teaching-tactics aesop plausible; do

@@ -18,12 +18,24 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { parseFlagMap } from './lib/cli.ts';
+import { isMainModule } from './lib/entry.ts';
+
+export interface ExtraExtensionOptions {
+  readonly srcDir: string;
+  readonly prefix: string;
+  readonly allowedPrefixes: string[];
+  readonly bootstrap: string;
+  readonly extraLeanPath: string;
+  readonly outSrc: string;
+  readonly outDeps: string;
+  readonly outOrder: string;
+  readonly outMeta: string;
+}
 
 export const parseArgs = parseFlagMap;
 
-export const resolveExtraOptions = (argv) => {
+export const resolveExtraOptions = (argv: readonly string[]): ExtraExtensionOptions => {
   const args = parseArgs(argv);
   const rawSrc = args.get('src')?.trim() ?? '';
   const prefix = (args.get('prefix') ?? '').trim().replace(/^\/+|\/+$/g, '');
@@ -34,7 +46,7 @@ export const resolveExtraOptions = (argv) => {
 
   if (!rawSrc || !prefix || !rawOutSrc || !rawOutDeps || !rawOutOrder || !rawOutMeta) {
     throw new Error(
-      '用法: prepare-extra-extension.mjs --src <dir> --prefix <Prefix> --out-src <dir> --out-deps <file> --out-order <file> --out-meta <file> [--bootstrap <dir>] [--extra-lean-path <dir>] [--allowed-prefixes a,b]',
+      '用法: prepare-extra-extension.ts --src <dir> --prefix <Prefix> --out-src <dir> --out-deps <file> --out-order <file> --out-meta <file> [--bootstrap <dir>] [--extra-lean-path <dir>] [--allowed-prefixes a,b]',
     );
   }
 
@@ -43,12 +55,15 @@ export const resolveExtraOptions = (argv) => {
     .map((item) => item.trim())
     .filter(Boolean);
 
+  const bootstrapArg = args.get('bootstrap');
+  const extraLeanPathArg = args.get('extra-lean-path');
+
   return {
     srcDir: resolve(rawSrc),
     prefix,
     allowedPrefixes,
-    bootstrap: args.get('bootstrap') ? resolve(args.get('bootstrap')) : '',
-    extraLeanPath: args.get('extra-lean-path') ? resolve(args.get('extra-lean-path')) : '',
+    bootstrap: bootstrapArg ? resolve(bootstrapArg) : '',
+    extraLeanPath: extraLeanPathArg ? resolve(extraLeanPathArg) : '',
     outSrc: resolve(rawOutSrc),
     outDeps: resolve(rawOutDeps),
     outOrder: resolve(rawOutOrder),
@@ -57,7 +72,7 @@ export const resolveExtraOptions = (argv) => {
 };
 
 /** 去除 Lean 单行注释与支持嵌套的块注释，保留换行符以便逐行匹配 import。 */
-export const stripLeanComments = (code) => {
+export const stripLeanComments = (code: string): string => {
   let out = '';
   let i = 0;
   let blockDepth = 0;
@@ -88,7 +103,7 @@ export const stripLeanComments = (code) => {
       while (i < code.length && code[i] !== '\n') i += 1;
       continue;
     }
-    out += ch;
+    out += ch ?? '';
     i += 1;
   }
   return out;
@@ -97,21 +112,24 @@ export const stripLeanComments = (code) => {
 const STATIC_IMPORT_RE =
   /^\s*(?:(?:public|private|meta|nonrec)\s+)*import\s+(?:all\s+)?([A-Za-z0-9_.']+)/;
 
-export const parseStaticImports = (filePath) => {
+export const parseStaticImports = (filePath: string): string[] => {
   const text = stripLeanComments(readFileSync(filePath, 'utf8'));
-  const deps = new Set();
+  const deps = new Set<string>();
   for (const line of text.split(/\r?\n/)) {
-    const match = line.match(STATIC_IMPORT_RE);
-    if (match) deps.add(match[1].replaceAll('.', '/'));
+    const match = STATIC_IMPORT_RE.exec(line);
+    if (match?.[1]) deps.add(match[1].replaceAll('.', '/'));
   }
   return [...deps];
 };
 
-export const topoSortModules = (selected, depsByModule) => {
-  const order = [];
-  const visited = new Set();
-  const visiting = [];
-  const visit = (module) => {
+export const topoSortModules = (
+  selected: ReadonlySet<string>,
+  depsByModule: ReadonlyMap<string, readonly string[]>,
+): string[] => {
+  const order: string[] = [];
+  const visited = new Set<string>();
+  const visiting: string[] = [];
+  const visit = (module: string): void => {
     if (visited.has(module)) return;
     const cycleStart = visiting.indexOf(module);
     if (cycleStart >= 0) {
@@ -132,7 +150,7 @@ export const topoSortModules = (selected, depsByModule) => {
   return order;
 };
 
-export const isModuleFile = (filePath) => {
+export const isModuleFile = (filePath: string): boolean => {
   const text = stripLeanComments(readFileSync(filePath, 'utf8'));
   for (const line of text.split(/\r?\n/)) {
     const trimmed = line.trim();
@@ -142,7 +160,7 @@ export const isModuleFile = (filePath) => {
   return false;
 };
 
-const main = () => {
+const main = (): void => {
   const {
     srcDir,
     prefix,
@@ -155,8 +173,8 @@ const main = () => {
     outMeta,
   } = resolveExtraOptions(process.argv.slice(2));
 
-  const walk = (dir, relative) => {
-    const out = [];
+  const walk = (dir: string, relative: string): string[] => {
+    const out: string[] = [];
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const child = `${relative}/${entry.name}`;
       if (entry.isDirectory()) out.push(...walk(join(dir, entry.name), child));
@@ -167,7 +185,7 @@ const main = () => {
     return out;
   };
 
-  const modules = [];
+  const modules: string[] = [];
   if (existsSync(join(srcDir, prefix))) {
     modules.push(...walk(join(srcDir, prefix), prefix));
   }
@@ -176,15 +194,16 @@ const main = () => {
   }
   modules.sort();
 
-  const isAllowed = (dep) =>
+  const isAllowed = (dep: string): boolean =>
     allowedPrefixes.some((root) => dep === root || dep.startsWith(`${root}/`));
 
   const leanBin = bootstrap ? join(bootstrap, 'bin', 'lean') : '';
   const nativeLib = bootstrap ? join(bootstrap, 'lib', 'lean') : '';
-  const stripDep = (value) => {
+  const stripDep = (value: string): string => {
     let result = value.trim().replace(/\.olean$/, '');
-    if (nativeLib && result.startsWith(`${nativeLib}/`))
+    if (nativeLib && result.startsWith(`${nativeLib}/`)) {
       result = result.slice(nativeLib.length + 1);
+    }
     if (extraLeanPath && result.startsWith(`${extraLeanPath}/`)) {
       result = result.slice(extraLeanPath.length + 1);
     }
@@ -192,8 +211,8 @@ const main = () => {
     return result;
   };
 
-  const depsByModule = new Map();
-  const failed = [];
+  const depsByModule = new Map<string, string[]>();
+  const failed: string[] = [];
   for (const module of modules) {
     const filePath = join(srcDir, `${module}.lean`);
     if (leanBin && existsSync(leanBin)) {
@@ -215,7 +234,8 @@ const main = () => {
         ];
         depsByModule.set(module, deps);
       } catch (error) {
-        failed.push(`${module}: ${error.message}`);
+        const message = error instanceof Error ? error.message : String(error);
+        failed.push(`${module}: ${message}`);
         depsByModule.set(module, ['Lean']);
       }
     } else {
@@ -223,13 +243,14 @@ const main = () => {
     }
   }
 
-  const selected = new Set();
-  const excluded = [];
+  const selected = new Set<string>();
+  const excluded: string[] = [];
   for (const module of modules) {
-    const closure = new Set();
-    const stack = [module];
+    const closure = new Set<string>();
+    const stack: string[] = [module];
     while (stack.length > 0) {
       const current = stack.pop();
+      if (current === undefined) continue;
       for (const dep of depsByModule.get(current) ?? []) {
         if (closure.has(dep)) continue;
         closure.add(dep);
@@ -258,14 +279,14 @@ const main = () => {
     copyFileSync(source, target);
   }
 
-  const externalDeps = new Set();
+  const externalDeps = new Set<string>();
   for (const module of selected) {
     for (const dep of (depsByModule.get(module) ?? []).filter(isAllowed)) {
       if (!selected.has(dep)) externalDeps.add(dep);
     }
   }
 
-  const depLines = [];
+  const depLines: string[] = [];
   for (const dep of [...externalDeps].sort()) {
     depLines.push(`${dep}:`);
   }
@@ -300,6 +321,6 @@ const main = () => {
   }
 };
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMainModule(import.meta.url, process.argv[1])) {
   main();
 }

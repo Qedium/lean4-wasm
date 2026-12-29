@@ -9,9 +9,9 @@ import {
   resolveExtraOptions,
   stripLeanComments,
   topoSortModules,
-} from './prepare-extra-extension.mjs';
+} from './prepare-extra-extension.ts';
 
-const script = resolve('scripts/prepare-extra-extension.mjs');
+const script = resolve('scripts/prepare-extra-extension.ts');
 let work;
 
 beforeEach(() => {
@@ -36,13 +36,13 @@ describe('prepare-extra-extension', () => {
       const argv = Object.entries(base)
         .filter(([key]) => key !== missing)
         .map(([key, value]) => `--${key}=${value}`);
-      expect(() => resolveExtraOptions(argv)).toThrow(/用法: prepare-extra-extension\.mjs/);
+      expect(() => resolveExtraOptions(argv)).toThrow(/用法: prepare-extra-extension\.ts/);
     }
     const resolved = resolveExtraOptions(
       Object.entries(base).map(([key, value]) => `--${key}=${value}`),
     );
     expect(resolved.prefix).toBe('Aesop');
-    expect(resolved.srcDir).toBe('/tmp/src');
+    expect(resolved.srcDir).toBe(resolve('/tmp/src'));
   });
 
   it('stripLeanComments 与 parseStaticImports 正确剥离单行/嵌套块注释并支持 nonrec 修饰符', () => {

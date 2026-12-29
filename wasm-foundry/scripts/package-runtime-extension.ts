@@ -13,7 +13,18 @@ import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { constants, zstdCompressSync } from 'node:zlib';
 import { parseFlagMap } from './lib/cli.ts';
-import { buildOnDemandIndex } from './package-wasm32-ondemand.mjs';
+import {
+  buildOnDemandIndex,
+  type PackChunkLike,
+  type PackFileEntry,
+} from './package-wasm32-ondemand.ts';
+
+interface ExtensionPackChunk extends PackChunkLike {
+  readonly encoding: 'zstd';
+  readonly uncompressedSha256: string;
+  readonly bytes: number;
+  readonly sha256: string;
+}
 
 const args = parseFlagMap(process.argv.slice(2));
 
@@ -26,7 +37,7 @@ if (!/^[a-z0-9][a-z0-9._-]*$/i.test(name)) {
     `无效的 --name 值: ${JSON.stringify(name)}（仅允许以字母/数字开头，且不含路径分隔符或 ..）`,
   );
 }
-const assertContainedInOutDir = (targetPath, label) => {
+const assertContainedInOutDir = (targetPath: string, label: string): string => {
   const rel = path.relative(outDir, targetPath).replace(/\\/g, '/');
   if (!rel || rel === '..' || rel.startsWith('../') || path.isAbsolute(rel)) {
     throw new Error(`${label} 越出输出目录边界: ${targetPath}`);
@@ -49,21 +60,21 @@ const onDemandOutArg = args.get('ondemand-out');
 const onDemandOutPath = onDemandOutArg
   ? path.resolve(onDemandOutArg)
   : path.join(outDir, `${name}-ondemand-index.json`);
-const extensions = ['.olean', '.olean.server', '.olean.private', '.ir', '.ir.sig'];
-const sha256 = (data) => createHash('sha256').update(data).digest('hex');
+const extensions = ['.olean', '.olean.server', '.olean.private', '.ir', '.ir.sig'] as const;
+const sha256 = (data: Uint8Array): string => createHash('sha256').update(data).digest('hex');
 
-const walk = (root, relative = '') => {
-  const out = [];
-  for (const entry of readdirSync(path.join(root, relative), { withFileTypes: true })) {
+const walk = (rootDir: string, relative = ''): string[] => {
+  const out: string[] = [];
+  for (const entry of readdirSync(path.join(rootDir, relative), { withFileTypes: true })) {
     const child = relative ? `${relative}/${entry.name}` : entry.name;
-    if (entry.isDirectory()) out.push(...walk(root, child));
+    if (entry.isDirectory()) out.push(...walk(rootDir, child));
     else if (entry.isFile()) out.push(child);
   }
   return out;
 };
 
 // 前缀匹配同时覆盖根模块本身：<prefix>/... 以及 <prefix>.olean / .ir / .ir.sig 等。
-const underPrefix = (file) =>
+const underPrefix = (file: string): boolean =>
   file === prefix || file.startsWith(`${prefix}/`) || file.startsWith(`${prefix}.`);
 const files = walk(oleanDir)
   .filter((file) => underPrefix(file) && extensions.some((ext) => file.endsWith(ext)))
@@ -80,8 +91,8 @@ if (!allowMissingIr) {
   }
 }
 
-const entries = [];
-const parts = [];
+const entries: PackFileEntry[] = [];
+const parts: Buffer[] = [];
 let offset = 0;
 for (const file of files) {
   const bytes = readFileSync(path.join(oleanDir, file));
@@ -92,7 +103,7 @@ for (const file of files) {
 const pack = Buffer.concat(parts, offset);
 
 mkdirSync(outDir, { recursive: true });
-const chunks = [];
+const chunks: ExtensionPackChunk[] = [];
 for (let start = 0, index = 0; start < pack.length; start += chunkBytes, index += 1) {
   const raw = pack.subarray(start, Math.min(pack.length, start + chunkBytes));
   const chunkName = `${name}-${String(index).padStart(2, '0')}.pack.gz.bin`;

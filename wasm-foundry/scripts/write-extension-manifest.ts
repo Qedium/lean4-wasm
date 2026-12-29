@@ -3,8 +3,8 @@
  * 从构建产物目录生成 config/lean4-runtime.json 的 extensions 段。
  *
  * 用法：
- *   node scripts/write-extension-manifest.mjs --std work/extensions/std --batteries work/extensions/batteries
- *   node scripts/write-extension-manifest.mjs --std ... --batteries ... \
+ *   node scripts/write-extension-manifest.ts --std work/extensions/std --batteries work/extensions/batteries
+ *   node scripts/write-extension-manifest.ts --std ... --batteries ... \
  *     --init-real work/extensions/init-real \
  *     --teaching-tactics work/extensions/teaching-tactics \
  *     --aesop work/extensions/aesop \
@@ -21,6 +21,41 @@ import { computeRuntimeCacheKey } from './lib/cache-key.ts';
 import { parseFlagMap } from './lib/cli.ts';
 import { applyImmutableManifestKeys, immutableReleasePrefix } from './lib/release-paths.ts';
 
+interface ExtensionAssetEntry {
+  name: string;
+  key: string;
+  bytes: number;
+  sha256: string;
+  contentType: string;
+}
+
+interface ExtensionSpec {
+  readonly id: string;
+  readonly label: string;
+  readonly prefix: string;
+  readonly requires: readonly string[];
+}
+
+interface ExtensionManifestEntry {
+  id: string;
+  label: string;
+  prefix: string;
+  requires: string[];
+  assets: ExtensionAssetEntry[];
+  mode?: 'on-demand';
+  depIndexAsset?: ExtensionAssetEntry;
+}
+
+interface RuntimeManifestData {
+  leanVersion?: string;
+  runtime?: string;
+  cacheKey?: string;
+  mirror?: { label?: string; baseUrl?: string; prefix?: string };
+  assets: Array<{ name: string; key?: string; sha256?: string }>;
+  extensions?: ExtensionManifestEntry[];
+  [key: string]: unknown;
+}
+
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const args = parseFlagMap(process.argv.slice(2));
@@ -28,9 +63,9 @@ const args = parseFlagMap(process.argv.slice(2));
 const manifestPath = path.resolve(
   args.get('manifest') ?? path.join(root, 'config/lean4-runtime.json'),
 );
-const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as RuntimeManifestData;
 
-const dirOf = (name) =>
+const dirOf = (name: string): string =>
   args.get(name) ?? process.env[`LEAN_${name.toUpperCase().replace(/-/g, '_')}_DIR`] ?? '';
 
 const version =
@@ -39,9 +74,10 @@ const version =
     : undefined) ?? /(\d+\.\d+\.\d+)/.exec(manifest.mirror?.prefix ?? manifest.runtime ?? '')?.[1];
 if (!version) throw new Error('无法从 leanVersion / mirror.prefix / runtime 推导 Lean 版本');
 const keyPrefix = `wasm-lean4/${version}/extensions`;
-const sha256 = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
+const sha256 = (file: string): string =>
+  createHash('sha256').update(readFileSync(file)).digest('hex');
 
-const toAsset = (dir, id, name) => {
+const toAsset = (dir: string, id: string, name: string): ExtensionAssetEntry => {
   const fullPath = path.join(dir, name);
   return {
     name,
@@ -52,19 +88,21 @@ const toAsset = (dir, id, name) => {
   };
 };
 
-const isOnDemandIndex = (name) => name.endsWith('-ondemand-index.json');
+const isOnDemandIndex = (name: string): boolean => name.endsWith('-ondemand-index.json');
 
-export const OPTIONAL_EXTENSION_SPECS = [
+export const OPTIONAL_EXTENSION_SPECS: readonly ExtensionSpec[] = [
   { id: 'init-real', label: 'InitReal', prefix: 'InitReal', requires: [] },
   { id: 'teaching-tactics', label: 'Teaching Tactics', prefix: 'TeachTactics', requires: [] },
   { id: 'aesop', label: 'Aesop', prefix: 'Aesop', requires: ['std', 'batteries'] },
   { id: 'plausible', label: 'Plausible', prefix: 'Plausible', requires: ['std', 'batteries'] },
 ];
 
-const verifyExtensionChunks = (dir, indexName) => {
+const verifyExtensionChunks = (dir: string, indexName: string): void => {
   const resolvedDir = path.resolve(dir);
   const indexPath = path.join(resolvedDir, indexName);
-  const indexData = JSON.parse(readFileSync(indexPath, 'utf8'));
+  const indexData = JSON.parse(readFileSync(indexPath, 'utf8')) as {
+    chunks?: Array<{ path?: unknown; bytes?: unknown; sha256?: unknown }>;
+  };
   if (!indexData || typeof indexData !== 'object' || !Array.isArray(indexData.chunks)) {
     throw new Error(`${indexPath} 缺少有效的 chunks 数组`);
   }
@@ -83,7 +121,7 @@ const verifyExtensionChunks = (dir, indexName) => {
     const data = readFileSync(resolvedChunk);
     if (typeof chunk.bytes !== 'number' || data.length !== chunk.bytes) {
       throw new Error(
-        `${indexPath} chunk ${chunk.path} 字节数不匹配: 实际 ${data.length}，索引声明 ${chunk.bytes}`,
+        `${indexPath} chunk ${chunk.path} 字节数不匹配: 实际 ${data.length}，索引声明 ${String(chunk.bytes)}`,
       );
     }
     const actualSha = createHash('sha256').update(data).digest('hex');
@@ -96,7 +134,13 @@ const verifyExtensionChunks = (dir, indexName) => {
   }
 };
 
-const buildExtension = ({ id, label, prefix, requires, dir }) => {
+const buildExtension = ({
+  id,
+  label,
+  prefix,
+  requires,
+  dir,
+}: ExtensionSpec & { readonly dir: string }): ExtensionManifestEntry => {
   if (!dir) throw new Error(`缺少 --${id} 目录`);
   if (!existsSync(dir)) throw new Error(`${dir} 不存在`);
   const entries = readdirSync(dir).sort();
@@ -110,15 +154,22 @@ const buildExtension = ({ id, label, prefix, requires, dir }) => {
       !isOnDemandIndex(name) && (name.endsWith('.index.json') || name.endsWith('.pack.gz.bin')),
   );
   const indexNames = names.filter((name) => name.endsWith('.index.json'));
-  if (indexNames.length === 0) {
+  const firstIndex = indexNames[0];
+  if (!firstIndex) {
     throw new Error(`${dir} 里没有 .index.json`);
   }
   if (indexNames.length > 1) {
     throw new Error(`${dir} 包含多个 .index.json: ${indexNames.join(', ')}`);
   }
-  verifyExtensionChunks(dir, indexNames[0]);
+  verifyExtensionChunks(dir, firstIndex);
   const assets = names.map((name) => toAsset(dir, id, name));
-  const extension = { id, label, prefix, requires, assets };
+  const extension: ExtensionManifestEntry = {
+    id,
+    label,
+    prefix,
+    requires: [...requires],
+    assets,
+  };
   if (depIndexName) {
     extension.mode = 'on-demand';
     extension.depIndexAsset = toAsset(dir, id, depIndexName);
@@ -126,7 +177,7 @@ const buildExtension = ({ id, label, prefix, requires, dir }) => {
   return extension;
 };
 
-const extensions = [
+const extensions: ExtensionManifestEntry[] = [
   buildExtension({
     id: 'std',
     label: 'Std',
@@ -149,10 +200,10 @@ for (const spec of OPTIONAL_EXTENSION_SPECS) {
   extensions.push(buildExtension({ ...spec, dir }));
 }
 
-const isStagingPath = (value) =>
+const isStagingPath = (value: unknown): boolean =>
   typeof value === 'string' && /^wasm-lean4-staging(?:\/|$)/.test(value.trim().replace(/^\/+/, ''));
 
-const hasStagingManifestPaths = (data) => {
+const hasStagingManifestPaths = (data: RuntimeManifestData): boolean => {
   if (isStagingPath(data?.mirror?.prefix)) return true;
   if (Array.isArray(data?.assets) && data.assets.some((asset) => isStagingPath(asset?.key))) {
     return true;

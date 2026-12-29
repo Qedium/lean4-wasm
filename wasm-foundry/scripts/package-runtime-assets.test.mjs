@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { gzipSync, zstdDecompressSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-const script = 'scripts/package-runtime-assets.mjs';
+const script = 'scripts/package-runtime-assets.ts';
 let work;
 let artifact;
 

@@ -3,7 +3,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync, zstdCompressSync, constants as zlibConstants } from 'node:zlib';
 import { isMainModule } from './lib/entry.ts';
-import { assetSources, composeUrl } from './lib/manifest-sources.ts';
+import {
+  assetSources,
+  composeUrl,
+  type AssetSourceEntry,
+  type AssetSourceManifest,
+} from './lib/manifest-sources.ts';
 import { sha256Hex } from './lib/publish-primitives.ts';
 
 /**
@@ -20,17 +25,50 @@ import { sha256Hex } from './lib/publish-primitives.ts';
  * otherwise the build goes straight to the GitHub Release assets.
  * LEAN_ASSET_BASE_URL overrides the primary source entirely.
  */
+export interface FetchAssetEntry extends AssetSourceEntry {
+  readonly name: string;
+  readonly bytes: number;
+  readonly sha256: string;
+  readonly local?: string;
+  readonly upstream?: string;
+  readonly upstreamBytes?: number;
+  readonly upstreamSha256?: string;
+  readonly uncompressedBytes?: number;
+  readonly uncompressedSha256?: string;
+}
+
+export interface FetchManifestData extends AssetSourceManifest {
+  readonly assets: readonly FetchAssetEntry[];
+  readonly extensions?: readonly {
+    readonly id?: string;
+    readonly assets: readonly FetchAssetEntry[];
+  }[];
+}
+
+export interface FetchWithRetryDeps {
+  readonly fetchImpl?: typeof fetch;
+  readonly sleepImpl?: (ms: number) => Promise<void>;
+  readonly logger?: Pick<Console, 'warn'>;
+}
+
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const outDir = path.join(root, 'public', 'wasm-lean4');
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const sleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
 
-export const resolvePrimaryOverride = (manifestData, env = process.env) => {
+export const resolvePrimaryOverride = (
+  manifestData: Pick<AssetSourceManifest, 'primary'>,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): string | undefined => {
   const assetOrigin = env.LEAN_ASSET_ORIGIN?.trim();
+  const primaryBaseUrl = manifestData.primary.baseUrl ?? '';
   return (
     env.LEAN_ASSET_BASE_URL?.trim() ||
-    (assetOrigin && manifestData.primary.baseUrl.startsWith('/')
-      ? new URL(manifestData.primary.baseUrl, assetOrigin).href
+    (assetOrigin && primaryBaseUrl.startsWith('/')
+      ? new URL(primaryBaseUrl, assetOrigin).href
       : undefined)
   );
 };
@@ -40,7 +78,13 @@ export const resolvePrimaryOverride = (manifestData, env = process.env) => {
  * 浏览器 E2E 需要真实编译 Std / Batteries 课程，CI 里用 LEAN_FETCH_EXTENSIONS=1 临时放进
  * public/wasm-lean4，让本地网关能像生产 /cdn 一样提供分片；这些文件只进 CI 工件，不参与部署。
  */
-export const resolveAssetList = (manifestData, { includeExtensions = false } = {}) => {
+export const resolveAssetList = <T>(
+  manifestData: {
+    readonly assets: readonly T[];
+    readonly extensions?: readonly { readonly assets: readonly T[] }[];
+  },
+  { includeExtensions = false }: { readonly includeExtensions?: boolean } = {},
+): T[] => {
   const extensionAssets = includeExtensions
     ? (manifestData.extensions ?? []).flatMap((extension) => extension.assets)
     : [];
@@ -52,12 +96,12 @@ export const resolveAssetList = (manifestData, { includeExtensions = false } = {
  * 单个源内重试，避免一次抖动就让整个构建失败。
  */
 export const fetchWithRetry = async (
-  url,
-  init,
+  url: string,
+  init: RequestInit | undefined,
   attempts = 3,
-  { fetchImpl = fetch, sleepImpl = sleep, logger = console } = {},
-) => {
-  let lastError;
+  { fetchImpl = fetch, sleepImpl = sleep, logger = console }: FetchWithRetryDeps = {},
+): Promise<Response> => {
+  let lastError: unknown;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
       const response = await fetchImpl(url, init);
@@ -68,9 +112,8 @@ export const fetchWithRetry = async (
     } catch (error) {
       lastError = error;
       if (attempt < attempts) {
-        logger.warn(
-          `warn   ${url} 第 ${attempt}/${attempts} 次请求失败：${error.message ?? error}，重试`,
-        );
+        const message = error instanceof Error ? error.message : String(error);
+        logger.warn(`warn   ${url} 第 ${attempt}/${attempts} 次请求失败：${message}，重试`);
         await sleepImpl(attempt * 1000);
       }
     }
@@ -78,13 +121,19 @@ export const fetchWithRetry = async (
   throw lastError;
 };
 
-export const isValidAssetFile = (file, asset) => {
+export const isValidAssetFile = (
+  file: string,
+  asset: Pick<FetchAssetEntry, 'bytes' | 'sha256'>,
+): boolean => {
   if (!existsSync(file)) return false;
   if (statSync(file).size !== asset.bytes) return false;
   return sha256Hex(readFileSync(file)) === asset.sha256;
 };
 
-export const verifyAssetBytes = (asset, data) => {
+export const verifyAssetBytes = (
+  asset: Pick<FetchAssetEntry, 'name' | 'bytes' | 'sha256'>,
+  data: Uint8Array,
+): void => {
   const actualSha = sha256Hex(data);
   if (data.length !== asset.bytes || actualSha !== asset.sha256) {
     throw new Error(
@@ -98,11 +147,18 @@ export const verifyAssetBytes = (asset, data) => {
  * zstd 资产的原始字节仍在上游 GitHub Release（gzip）。下载后按清单校验上游 gzip，
  * 再解压、以 level 19 重新压缩，最后用交付哈希复核。这样 CI 不需要预上传 R2。
  */
-const fetchUpstream = async (manifest, asset) => {
+const fetchUpstream = async (
+  manifest: FetchManifestData,
+  asset: FetchAssetEntry,
+): Promise<Buffer> => {
   if (!asset.upstream || !asset.upstreamBytes || !asset.upstreamSha256) {
     throw new Error(`${asset.name} 缺少 upstream 字段，无法生成 zstd 资产`);
   }
-  const url = composeUrl(manifest.fallback.baseUrl, asset.upstream);
+  const fallbackBaseUrl = manifest.fallback?.baseUrl;
+  if (!fallbackBaseUrl) {
+    throw new Error(`${asset.name} 缺少 fallback.baseUrl，无法拉取上游 gzip`);
+  }
+  const url = composeUrl(fallbackBaseUrl, asset.upstream);
   const response = await fetchWithRetry(url, {
     headers: { 'Accept-Encoding': 'identity' },
     redirect: 'follow',
@@ -115,7 +171,13 @@ const fetchUpstream = async (manifest, asset) => {
   return data;
 };
 
-export const toZstd = (asset, upstream) => {
+export const toZstd = (
+  asset: Pick<
+    FetchAssetEntry,
+    'name' | 'bytes' | 'sha256' | 'uncompressedBytes' | 'uncompressedSha256'
+  >,
+  upstream: Uint8Array,
+): Buffer => {
   const raw = gunzipSync(upstream);
   const data = zstdCompressSync(raw, {
     params: { [zlibConstants.ZSTD_c_compressionLevel]: 19 },
@@ -127,8 +189,12 @@ export const toZstd = (asset, upstream) => {
   return data;
 };
 
-const fetchFromSources = async (manifest, asset, primaryOverride) => {
-  let lastError;
+const fetchFromSources = async (
+  manifest: FetchManifestData,
+  asset: FetchAssetEntry,
+  primaryOverride: string | undefined,
+): Promise<{ data: Buffer; label: string }> => {
+  let lastError: unknown;
   // 构建期把魔搭镜像也纳入回退：GitHub Release 偶发抖动时仍能完成下载。
   const candidates = assetSources(manifest, asset, primaryOverride, {
     includeMirror: true,
@@ -148,18 +214,24 @@ const fetchFromSources = async (manifest, asset, primaryOverride) => {
       return { data, label: source.label };
     } catch (error) {
       lastError = error;
-      console.warn(`warn   ${asset.name} <- ${source.label}: ${error.message ?? error}`);
+      const message = error instanceof Error ? error.message : String(error);
+      console.warn(`warn   ${asset.name} <- ${source.label}: ${message}`);
     }
   }
-  throw new Error(`all sources failed for ${asset.name}: ${lastError?.message ?? lastError}`);
+  const message = lastError instanceof Error ? lastError.message : String(lastError);
+  throw new Error(`all sources failed for ${asset.name}: ${message}`);
 };
 
 /**
  * 构建期在 Node 下额外尝试拉取 GitHub Release 中已预压好的同名 zstd 分片，
  * 避免直接回退 130MB gzip 现场重压缩；失败时记录告警并返回 null。
  */
-const fetchPrecompressedFallback = async (manifest, asset) => {
+const fetchPrecompressedFallback = async (
+  manifest: FetchManifestData,
+  asset: FetchAssetEntry,
+): Promise<{ data: Buffer; label: string } | null> => {
   if (!manifest.fallback?.baseUrl || !asset.name) return null;
+  const fallbackLabel = manifest.fallback.label ?? 'fallback';
   try {
     const url = composeUrl(manifest.fallback.baseUrl, asset.name);
     const response = await fetchWithRetry(url, {
@@ -168,25 +240,24 @@ const fetchPrecompressedFallback = async (manifest, asset) => {
     });
     if (!response.ok) {
       console.warn(
-        `warn   ${asset.name} <- ${manifest.fallback.label} (precompressed): HTTP ${response.status}`,
+        `warn   ${asset.name} <- ${fallbackLabel} (precompressed): HTTP ${response.status}`,
       );
       return null;
     }
     const data = Buffer.from(await response.arrayBuffer());
     verifyAssetBytes(asset, data);
-    return { data, label: manifest.fallback.label };
+    return { data, label: fallbackLabel };
   } catch (error) {
-    console.warn(
-      `warn   ${asset.name} <- ${manifest.fallback.label} (precompressed): ${error.message ?? error}`,
-    );
+    const message = error instanceof Error ? error.message : String(error);
+    console.warn(`warn   ${asset.name} <- ${fallbackLabel} (precompressed): ${message}`);
     return null;
   }
 };
 
-const runCli = async () => {
+const runCli = async (): Promise<void> => {
   const manifest = JSON.parse(
     readFileSync(path.join(root, 'config', 'lean4-runtime.json'), 'utf8'),
-  );
+  ) as FetchManifestData;
   const primaryOverride = resolvePrimaryOverride(manifest, process.env);
 
   mkdirSync(outDir, { recursive: true });
@@ -206,7 +277,7 @@ const runCli = async () => {
       continue;
     }
 
-    let data;
+    let data: Buffer;
     let label = 'local';
     if (asset.local && existsSync(path.join(root, asset.local))) {
       data = readFileSync(path.join(root, asset.local));
@@ -224,9 +295,8 @@ const runCli = async () => {
           if (!asset.upstream || !asset.upstreamBytes || !asset.upstreamSha256) {
             throw directError;
           }
-          console.warn(
-            `warn   ${asset.name} 预压缩直连未命中（${directError.message ?? directError}），回退上游 gzip 转压`,
-          );
+          const message = directError instanceof Error ? directError.message : String(directError);
+          console.warn(`warn   ${asset.name} 预压缩直连未命中（${message}），回退上游 gzip 转压`);
           data = toZstd(asset, await fetchUpstream(manifest, asset));
           label = 'upstream gzip -> zstd';
         }
@@ -240,10 +310,10 @@ const runCli = async () => {
     console.log(`ok     ${asset.name} <- ${label}`);
   }
 
-  const primary = primaryOverride ?? manifest.primary.baseUrl;
+  const primary = primaryOverride ?? manifest.primary.baseUrl ?? '';
   console.log(
     `\nLean Init runtime ready: ${downloaded} downloaded, ${reused} reused, ${assetsToPrepare.length} total.` +
-      `\nprimary: ${manifest.primary.label} (${primary}); fallback: ${manifest.fallback.label}`,
+      `\nprimary: ${manifest.primary.label ?? ''} (${primary}); fallback: ${manifest.fallback?.label ?? ''}`,
   );
 };
 

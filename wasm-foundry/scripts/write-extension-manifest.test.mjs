@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { validateManifest } from './verify-manifest.mjs';
 
 const foundryRoot = resolve(import.meta.dirname, '..');
-const script = resolve(foundryRoot, 'scripts/write-extension-manifest.mjs');
+const script = resolve(foundryRoot, 'scripts/write-extension-manifest.ts');
 const baseManifestPath = resolve(foundryRoot, 'config/lean4-runtime.json');
 
 const cleanEnv = () => {

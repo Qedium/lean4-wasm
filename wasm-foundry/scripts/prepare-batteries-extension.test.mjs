@@ -5,9 +5,9 @@ import {
   mergeDepsContent,
   parseArgs,
   resolveBatteriesOptions,
-} from './prepare-batteries-extension.mjs';
+} from './prepare-batteries-extension.ts';
 
-const script = resolve('scripts/prepare-batteries-extension.mjs');
+const script = resolve('scripts/prepare-batteries-extension.ts');
 
 describe('prepare-batteries-extension', () => {
   it('parseArgs 使用 indexOf 保留参数值中的等号并兼容空格形式', () => {
@@ -30,7 +30,7 @@ describe('prepare-batteries-extension', () => {
     expect(() => resolveBatteriesOptions(['--bootstrap', '   '])).toThrow('缺少 --bootstrap');
 
     const resolved = resolveBatteriesOptions(['--bootstrap=/tmp/lean']);
-    expect(resolved.bootstrap).toBe('/tmp/lean');
+    expect(resolved.bootstrap).toBe(resolve('/tmp/lean'));
   });
 
   it('mergeDepsContent 重复运行对已有 Batteries 与重复键去重，同时保留 Init/Std', () => {

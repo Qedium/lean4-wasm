@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { zstdDecompressSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-const script = 'scripts/package-runtime-extension.mjs';
+const script = 'scripts/package-runtime-extension.ts';
 let work;
 let oleanDir;
 let outDir;
@@ -57,7 +57,7 @@ afterEach(() => {
   rmSync(work, { recursive: true, force: true, maxRetries: 3 });
 });
 
-import { buildOnDemandIndex, parseLeanImports } from './package-wasm32-ondemand.mjs';
+import { buildOnDemandIndex, parseLeanImports } from './package-wasm32-ondemand.ts';
 
 const runWithSrc = (srcDir, extraArgs = []) =>
   execFileSync(

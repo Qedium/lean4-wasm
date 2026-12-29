@@ -16,7 +16,7 @@ import {
   resolvePrimaryOverride,
   toZstd,
   verifyAssetBytes,
-} from './fetch-assets.mjs';
+} from './fetch-assets.ts';
 import { sha256Hex } from './lib/publish-primitives.ts';
 
 describe('fetch-assets', () => {

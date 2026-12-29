@@ -3,12 +3,12 @@
  * 把 wasm-llvm package.mjs 的发布目录加工成 App 可直接分发的 zstd 资产与候选清单。
  *
  * - 所有 upstream *.gz 先解压，再以 zstd level 19 重压成 *.gz.bin，
- *   与 scripts/fetch-assets.mjs 的生成参数保持一致。
+ *   与 scripts/fetch-assets.ts 的生成参数保持一致。
  * - 生成 runtime-manifest.json，可作为 config/lean4-runtime.json 的候选版本。
  * - 生成 SHA256SUMS，覆盖目录内全部交付文件。
  *
  * 用法：
- *   node scripts/package-runtime-assets.mjs \
+ *   node scripts/package-runtime-assets.ts \
  *     --artifact=work/artifact \
  *     --lean-version=4.36.0 \
  *     --revision=14ea5ecbc514b0c87338aebf8f2b567020be5750 \
@@ -25,6 +25,23 @@ import { constants as zlibConstants, gunzipSync, zstdCompressSync } from 'node:z
 import { computeRuntimeCacheKey } from './lib/cache-key.ts';
 import { parseFlagMap } from './lib/cli.ts';
 import { immutableReleasePrefix, normalizeReleasePath } from './lib/release-paths.ts';
+
+interface RuntimeAssetEntry {
+  name: string;
+  key: string;
+  source: string;
+  bytes: number;
+  sha256: string;
+  contentType: string;
+  local?: string;
+  ranged?: true;
+  encoding?: 'zstd';
+  upstream?: string;
+  upstreamBytes?: number;
+  upstreamSha256?: string;
+  uncompressedBytes?: number;
+  uncompressedSha256?: string;
+}
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -60,9 +77,9 @@ const fallbackBase =
   args.get('fallback-base') ??
   `https://github.com/OWNER/REPO/releases/download/runtime-v${leanVersion}/`;
 
-const sha256 = (data) => createHash('sha256').update(data).digest('hex');
-const keyOf = (name) => (explicitKeyPrefix ? `${explicitKeyPrefix}/${name}` : name);
-const contentTypeOf = (name) => {
+const sha256 = (data: Uint8Array): string => createHash('sha256').update(data).digest('hex');
+const keyOf = (name: string): string => (explicitKeyPrefix ? `${explicitKeyPrefix}/${name}` : name);
+const contentTypeOf = (name: string): string => {
   if (name.endsWith('.mjs') || name.endsWith('.js')) return 'text/javascript';
   if (name.endsWith('.json')) return 'application/json';
   return 'application/octet-stream';
@@ -88,7 +105,7 @@ const gzFiles = entries
 const packs = gzFiles.filter((name) => /^lean-init-\d+\.pack\.gz$/.test(name));
 if (packs.length === 0) throw new Error('artifact 缺少 lean-init-*.pack.gz');
 
-const zstdAssets = gzFiles.map((upstreamName) => {
+const zstdAssets: RuntimeAssetEntry[] = gzFiles.map((upstreamName) => {
   const upstream = readFileSync(path.join(artifactDir, upstreamName));
   const raw = gunzipSync(upstream);
   const packed = zstdCompressSync(raw, {
@@ -113,7 +130,11 @@ const zstdAssets = gzFiles.map((upstreamName) => {
   };
 });
 
-const plainAssets = ['lean.mjs', 'lean-init.index.json', 'producer-receipt.json'].map((name) => {
+const plainAssets: RuntimeAssetEntry[] = [
+  'lean.mjs',
+  'lean-init.index.json',
+  'producer-receipt.json',
+].map((name) => {
   const data = readFileSync(path.join(artifactDir, name));
   return {
     name,
@@ -127,7 +148,7 @@ const plainAssets = ['lean.mjs', 'lean-init.index.json', 'producer-receipt.json'
 
 const runnerData = readFileSync(runnerPath);
 copyFileSync(runnerPath, path.join(artifactDir, 'runner-worker.js'));
-const runnerAsset = {
+const runnerAsset: RuntimeAssetEntry = {
   name: 'runner-worker.js',
   key: keyOf('runner-worker.js'),
   local: path.relative(root, runnerPath).split(path.sep).join('/'),
@@ -137,13 +158,13 @@ const runnerAsset = {
   contentType: 'text/javascript',
 };
 
-const orderOf = (name) => {
+const orderOf = (name: string): readonly [number, number] => {
   if (name === 'producer-receipt.json') return [0, 0];
   if (name === 'lean.mjs') return [1, 0];
   if (name === 'lean.wasm.gz.bin') return [2, 0];
   if (name === 'lean-init.index.json') return [3, 0];
   const pack = name.match(/^lean-init-(\d+)\.pack\.gz\.bin$/);
-  if (pack) return [10, Number(pack[1])];
+  if (pack?.[1]) return [10, Number(pack[1])];
   if (name === 'runner-worker.js') return [100, 0];
   return [50, 0];
 };
