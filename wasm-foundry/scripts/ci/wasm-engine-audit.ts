@@ -376,6 +376,7 @@ export const auditWasmForThreeEngines = (buf: Uint8Array): EngineAuditReport => 
         } else if (
           op === 0xd2 ||
           op === 0x07 ||
+          op === 0x18 ||
           op === 0x14 ||
           op === 0x15 ||
           op === 0x25 ||
