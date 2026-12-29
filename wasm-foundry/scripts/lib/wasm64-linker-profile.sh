@@ -33,6 +33,14 @@ WASM64_PTHREAD_POOL_SIZE=8                 # 8 workers (base & CLI release defau
 WASM64_MALLOC="mimalloc"                   # thread-local cache allocator (empty keeps upstream default)
 WASM64_EXIT_RUNTIME=0                      # skip static destructors (avoid main-thread free lock)
 WASM64_PROXY_TO_PTHREAD=0                  # 1 only for LSP variant
+# Cap Binaryen wasm-opt single-caller inlining (default -1 = unlimited) to match
+# -O3's flexibleInlineMaxSize=20 AST nodes. Wasm drops LLVM's `noinline` attribute,
+# so without this cap `wasm-opt -O3` re-inlines large/cold single-caller outlined
+# functions (e.g. whnf_core_app, whnf_core_reduce_rec, reduce_recursor, whnf_fvar,
+# reduce_proj*) even in stripped release builds. LLVM -O3 inlining (e.g. replace_fn
+# save_result/push_frame) and small Binaryen helpers (<= 20 nodes) stay enabled.
+# Set to "" to fall back to Binaryen's default (-1).
+WASM64_ONE_CALLER_INLINE_MAX_SIZE=20
 
 # Populates WASM64_LINK_FLAGS from the currently configured WASM64_* values.
 wasm64_build_link_flags() {
@@ -47,6 +55,9 @@ wasm64_build_link_flags() {
   )
   if [ -n "${WASM64_MALLOC}" ]; then
     WASM64_LINK_FLAGS+=("-sMALLOC=${WASM64_MALLOC}")
+  fi
+  if [ -n "${WASM64_ONE_CALLER_INLINE_MAX_SIZE}" ]; then
+    WASM64_LINK_FLAGS+=("-sBINARYEN_EXTRA_PASSES=--one-caller-inline-max-function-size=${WASM64_ONE_CALLER_INLINE_MAX_SIZE}")
   fi
   WASM64_LINK_FLAGS+=(
     -sMODULARIZE=1

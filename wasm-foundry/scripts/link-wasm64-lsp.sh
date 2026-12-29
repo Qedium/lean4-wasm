@@ -59,7 +59,9 @@ emcc "${WASM64_ARCH_FLAGS[@]}" "$WASM64_OPT_LEVEL" -pthread -fwasm-exceptions @"
   "${DEBUG_FLAGS[@]}" \
   -o "$DIST/lean-lsp.mjs"
 
-# emcc -O3 已按精确目标特性（Memory64、tail-call、SIMD128、wasm-exceptions）自动运行 wasm-opt -O3。
+# emcc -O3 已按精确目标特性（Memory64、tail-call、SIMD128、wasm-exceptions）自动运行 wasm-opt -O3，
+# 并经 wasm64-linker-profile.sh 注入 --one-caller-inline-max-function-size=20，防止单调用者
+# LEAN_NOINLINE 大帧/冷路径函数在 release/debug 下被重新吞回调用者（不关闭 LLVM 与小函数内联）。
 # 禁止再额外追加 `wasm-opt -O3 --all-features`：既重复耗费 6–10 GB 峰值 CI 内存，
 # 也可能引入不兼容 Safari 27.3 Memory64 的 post-MVP 指令。
 
