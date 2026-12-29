@@ -595,7 +595,7 @@ export const buildAbDeltas = (
   baseStats: Map<number, WasmFunctionStats>,
   candStats: Map<number, WasmFunctionStats>,
   options: {
-    readonly match: RegExp;
+    readonly match: RegExp | ((entry: WasmFunctionStats) => boolean);
     readonly baseAsm?: Map<number, TurbofanMetrics>;
     readonly candAsm?: Map<number, TurbofanMetrics>;
   },
@@ -606,7 +606,11 @@ export const buildAbDeltas = (
   ): Map<string, MatchedFuncReport> => {
     const out = new Map<string, MatchedFuncReport>();
     for (const entry of stats.values()) {
-      if (!options.match.test(entry.name) && !options.match.test(entry.rawName)) continue;
+      const matched =
+        typeof options.match === 'function'
+          ? options.match(entry)
+          : options.match.test(entry.name) || options.match.test(entry.rawName);
+      if (!matched) continue;
       const key = normalizeSymbolKey(entry.name);
       if (!out.has(key)) {
         out.set(key, {
@@ -698,7 +702,15 @@ const parseCliArgs = (argv: readonly string[]): Map<string, string | true> => {
 const runCli = async (): Promise<void> => {
   const args = parseCliArgs(process.argv.slice(2));
   const matchStr = typeof args.get('match') === 'string' ? (args.get('match') as string) : null;
-  const matchRe = matchStr ? new RegExp(matchStr) : /.*/;
+  const matchTerms = matchStr
+    ? matchStr
+        .split('|')
+        .map((part) => part.trim())
+        .filter((part) => part.length > 0)
+    : [];
+  const matchesTarget = (entry: WasmFunctionStats): boolean =>
+    matchTerms.length === 0 ||
+    matchTerms.some((term) => entry.name.includes(term) || entry.rawName.includes(term));
   const disasm = args.get('disasm') === true;
 
   const basePath =
@@ -720,26 +732,20 @@ const runCli = async (): Promise<void> => {
 
     if (disasm) {
       for (const entry of baseStats.values()) {
-        if (
-          (matchRe.test(entry.name) || matchRe.test(entry.rawName)) &&
-          !baseAsm.has(entry.index)
-        ) {
+        if (matchesTarget(entry) && !baseAsm.has(entry.index)) {
           const m = await disassembleSingleFunctionTurbofan(basePath, entry.index);
           if (m) baseAsm.set(entry.index, m);
         }
       }
       for (const entry of candStats.values()) {
-        if (
-          (matchRe.test(entry.name) || matchRe.test(entry.rawName)) &&
-          !candAsm.has(entry.index)
-        ) {
+        if (matchesTarget(entry) && !candAsm.has(entry.index)) {
           const m = await disassembleSingleFunctionTurbofan(candPath, entry.index);
           if (m) candAsm.set(entry.index, m);
         }
       }
     }
 
-    const deltas = buildAbDeltas(baseStats, candStats, { match: matchRe, baseAsm, candAsm });
+    const deltas = buildAbDeltas(baseStats, candStats, { match: matchesTarget, baseAsm, candAsm });
     const md = formatAbMarkdown(deltas);
     if (typeof args.get('markdown') === 'string') {
       writeFileSync(args.get('markdown') as string, md, 'utf8');
@@ -772,7 +778,7 @@ const runCli = async (): Promise<void> => {
       .filter((n) => Number.isFinite(n));
     selected = wanted.map((idx) => stats.get(idx)).filter((x): x is WasmFunctionStats => x != null);
   } else {
-    selected = [...stats.values()].filter((e) => matchRe.test(e.name) || matchRe.test(e.rawName));
+    selected = [...stats.values()].filter(matchesTarget);
     const keyFn =
       sortBy === 'bytes'
         ? (x: WasmFunctionStats) => x.wasmBytes
