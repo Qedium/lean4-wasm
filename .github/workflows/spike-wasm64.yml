@@ -262,9 +262,9 @@ jobs:
         env:
           CCACHE_DIR: /home/runner/.cache/ccache-wasm64
           CCACHE_MAXSIZE: 4G
-          EM_COMPILER_WRAPPER: ccache
         run: |
           if command -v ccache >/dev/null 2>&1; then
+            export EM_COMPILER_WRAPPER=ccache
             ccache -z || true
           fi
           bash scripts/ci/llvm-build.sh emsdk runtime
@@ -357,9 +357,9 @@ jobs:
         env:
           CCACHE_DIR: /home/runner/.cache/ccache-wasm64
           CCACHE_MAXSIZE: 4G
-          EM_COMPILER_WRAPPER: ccache
         run: |
           if command -v ccache >/dev/null 2>&1; then
+            export EM_COMPILER_WRAPPER=ccache
             ccache -z || true
           fi
           bash scripts/ci/llvm-build.sh objects
