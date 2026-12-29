@@ -1,0 +1,33 @@
+name: 缺陷工单 · Bug report
+description: 报告程序错误、编译异常、课程勘误或 CI 失败
+labels: ["bug"]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: 问题描述与目标 / Goal
+      description: 简述实际现象、期望行为与最小复现步骤（或出错的 URL / 关卡 / 命令）。
+      placeholder: |
+        - 实际现象：
+        - 期望行为：
+        - 复现步骤：
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收标准 / Acceptance criteria
+      description: 修复后应该看到什么结果、需要补什么回归测试。
+      placeholder: |
+        - [ ] 复现步骤不再报错
+        - [ ] 补充对应测试并保持既有检查通过
+    validations:
+      required: true
+  - type: textarea
+    id: non-goals
+    attributes:
+      label: 禁碰边界 / Scope boundaries
+      description: 明确本次修复不应波及的文件、接口或门禁（没有可填“无”）。
+      placeholder: 例如：不放宽现有断言或阈值，不修改无关模块。
+    validations:
+      required: true
