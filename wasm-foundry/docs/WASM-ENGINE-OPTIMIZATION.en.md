@@ -29,19 +29,19 @@ Measured across all ~164k functions of `lean.wasm` on commit `933bcfde82`:
 | :--- | ---: | ---: | ---: |
 | `lean.wasm` raw size | **137.71 MB** | 140.40 MB (+2.0%) | 145.97 MB (+6.0%) |
 | `code` section bytes | **96.11 MB** | 98.76 MB (+2.8%) | 104.42 MB (+8.6%) |
-| `direct call` | **1,873,581** | 2,103,781 (+12.3%) | 1,926,404 (+2.8%) |
-| `return_call` (tail calls) | 54,229 | **56,701** | 46,174 (-14.9%) |
-| `atomic` (`0xfe`) | **449,702** | 455,731 (+1.3%) | 517,876 (+15.2%) |
-| `legacy try` (`0x06`) | **4,707** | 4,728 (+21) | 5,072 (+365) |
-| Max `try` nesting | **51** | **51** | 78 (+52.9%) |
+| `direct call` | **1,873,581** | 2,103,781 (+12.3%) | 1,926,402 (+2.8%) |
+| `return_call` (tail calls) | 54,229 | **56,701** | 46,154 (-14.9%) |
+| `atomic` (`0xfe`) | **449,702** | 455,731 (+1.3%) | 517,877 (+15.2%) |
+| `legacy try` (`0x06`) | **4,707** | 4,728 (+21) | 5,082 (+375) |
+| Max `try` nesting | **51** | **51** | 62 (+21.6%) |
 | Funcs `>16 KB` | **273** | 334 (+22.3%) | 322 (+17.9%) |
 | Funcs `>64 KB` / `>100 KB` | **6 / 1** | 11 / 2 | 10 / 4 |
 | `locals > 32` | **247** | 251 | 374 (+51.4%) |
-| Scalar↔vector crossing ratio | 25.0% (1,457 / 5,825) | 25.5% (1,470 / 5,756) | **0.5%** (44 / 8,107) |
+| Scalar↔vector crossing ratio | 25.0% (1,457 / 5,825) | 25.5% (1,470 / 5,756) | **0.5%** (44 / 8,108) |
 
 Conclusions:
 - **Do not downgrade to `-O2`**: on Lean 4's scale, `-O2` bloats the code section by `+2.66 MB`, adds `230k` direct calls, increases `>16 KB` functions by `+22%`, and makes `infer_proj`, `is_def_eq_core`, and `reduce_nat` larger.
-- **Do not enable global `-flto=thin`**: despite eliminating SIMD scalar-lane crossings, global ThinLTO inflates code size by `+8.3 MB`, adds `+68k` atomics, pushes `locals > 32` up `+51%`, drops `8,055` tail calls, and worsens max `try` nesting from `51` to `78`.
+- **Do not enable global `-flto=thin`**: despite eliminating SIMD scalar-lane crossings, global ThinLTO inflates code size by `+8.3 MB`, adds `+68k` atomics, pushes `locals > 32` up `+51%`, drops `8,055` tail calls, and worsens max `try` nesting from `51` to `62`.
 
 ## 4. Identified Cliffs & Roadmap
 
