@@ -484,6 +484,50 @@ LEAN_NOINLINE static void whnf_core_cache_insert(expr_map<expr> & cache, expr co
     cache.insert(mk_pair(e, r));
 }
 
+LEAN_NOINLINE optional<expr> type_checker::whnf_core_reduce_rec(expr const & e, bool cheap_rec, bool cheap_proj) {
+    if (auto r = reduce_recursor(e, cheap_rec, cheap_proj)) {
+        if (LEAN_UNLIKELY(m_diag != nullptr))
+            record_unfold_if_const(m_diag, e);
+        return r;
+    }
+    return none_expr();
+}
+
+/* Outlined so `buffer<expr> args` and recursor reduction never inflate `whnf_core`'s
+   shadow-stack frame or EH landing pads on non-App / cache-hit calls. */
+LEAN_NOINLINE expr type_checker::whnf_core_app(expr const & e, bool cheap_rec, bool cheap_proj) {
+    buffer<expr> args;
+    expr f0 = get_app_rev_args(e, args);
+    expr f = whnf_core(f0, cheap_rec, cheap_proj);
+    if (is_lambda(f)) {
+        unsigned m = 1;
+        unsigned num_args = args.size();
+        while (is_lambda(binding_body(f)) && m < num_args) {
+            f = binding_body(f);
+            m++;
+        }
+        lean_assert(m <= num_args);
+        expr r = whnf_core(mk_rev_app(instantiate(binding_body(f), m, args.data() + (num_args - m)), num_args - m, args.data()),
+                           cheap_rec, cheap_proj);
+        if (!cheap_rec && !cheap_proj) {
+            whnf_core_cache_insert(m_st->m_whnf_core, e, r);
+        }
+        return r;
+    }
+    if (f == f0) {
+        if (auto rec_r = whnf_core_reduce_rec(e, cheap_rec, cheap_proj)) {
+            /* iota-reduction and quotient reduction rules */
+            return whnf_core(*rec_r, cheap_rec, cheap_proj);
+        }
+        return e;
+    }
+    expr r = whnf_core(mk_rev_app(f, args.size(), args.data()), cheap_rec, cheap_proj);
+    if (!cheap_rec && !cheap_proj) {
+        whnf_core_cache_insert(m_st->m_whnf_core, e, r);
+    }
+    return r;
+}
+
 /** \brief Weak head normal form core procedure. It does not perform delta reduction nor normalization extensions.
     If `cheap == true`, then we don't perform delta-reduction when reducing major premise of recursors and projections.
     We also do not cache results. */
@@ -514,8 +558,7 @@ expr type_checker::whnf_core(expr const & e, bool cheap_rec, bool cheap_proj) {
     if (it != m_st->m_whnf_core.end())
         return it->second;
 
-    // do the actual work
-    expr r;
+    // do the actual work (keep hot dispatcher free of buffer<expr> and outer expr r)
     switch (e.kind()) {
     case expr_kind::BVar:  case expr_kind::Sort:  case expr_kind::MVar:
     case expr_kind::Pi:    case expr_kind::Const: case expr_kind::Lambda:
@@ -524,49 +567,27 @@ expr type_checker::whnf_core(expr const & e, bool cheap_rec, bool cheap_proj) {
     case expr_kind::FVar:
         return whnf_fvar(e, cheap_rec, cheap_proj);
     case expr_kind::Proj: {
+        expr r;
         if (auto m = reduce_proj(e, cheap_rec, cheap_proj))
             r = whnf_core(*m, cheap_rec, cheap_proj);
         else
             r = e;
-        break;
-    }
-    case expr_kind::App: {
-        buffer<expr> args;
-        expr f0 = get_app_rev_args(e, args);
-        expr f = whnf_core(f0, cheap_rec, cheap_proj);
-        if (is_lambda(f)) {
-            unsigned m = 1;
-            unsigned num_args = args.size();
-            while (is_lambda(binding_body(f)) && m < num_args) {
-                f = binding_body(f);
-                m++;
-            }
-            lean_assert(m <= num_args);
-            r = whnf_core(mk_rev_app(instantiate(binding_body(f), m, args.data() + (num_args - m)), num_args - m, args.data()),
-                          cheap_rec, cheap_proj);
-        } else if (f == f0) {
-            if (auto r = reduce_recursor(e, cheap_rec, cheap_proj)) {
-                if (LEAN_UNLIKELY(m_diag != nullptr))
-                    record_unfold_if_const(m_diag, e);
-                /* iota-reduction and quotient reduction rules */
-                return whnf_core(*r, cheap_rec, cheap_proj);
-            } else {
-                return e;
-            }
-        } else {
-            r = whnf_core(mk_rev_app(f, args.size(), args.data()), cheap_rec, cheap_proj);
+        if (!cheap_rec && !cheap_proj) {
+            whnf_core_cache_insert(m_st->m_whnf_core, e, r);
         }
-        break;
+        return r;
     }
-    case expr_kind::Let:
-        r = whnf_core(instantiate(let_body(e), let_value(e)), cheap_rec, cheap_proj);
-        break;
+    case expr_kind::App:
+        return whnf_core_app(e, cheap_rec, cheap_proj);
+    case expr_kind::Let: {
+        expr r = whnf_core(instantiate(let_body(e), let_value(e)), cheap_rec, cheap_proj);
+        if (!cheap_rec && !cheap_proj) {
+            whnf_core_cache_insert(m_st->m_whnf_core, e, r);
+        }
+        return r;
     }
-
-    if (!cheap_rec && !cheap_proj) {
-        whnf_core_cache_insert(m_st->m_whnf_core, e, r);
     }
-    return r;
+    lean_unreachable(); // LCOV_EXCL_LINE
 }
 
 /** \brief Return some definition \c d iff \c e is a target for delta-reduction, and the given definition is the one
