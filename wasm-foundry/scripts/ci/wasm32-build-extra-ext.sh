@@ -61,7 +61,7 @@ build_one() {
   echo "==> [$id] preparing deps & Lean-free subset from $src_dir"
   rm -rf "$prep_dir"
   local prep_args=(
-    scripts/prepare-extra-extension.mjs
+    scripts/prepare-extra-extension.ts
     --src "$src_dir"
     --prefix "$prefix"
     --allowed-prefixes "$allowed_csv"
@@ -133,7 +133,7 @@ build_one() {
   echo "==> [$id] packaging pack + schema=1 on-demand index -> $out_pack"
   mkdir -p "$out_pack"
   local pkg_args=(
-    scripts/package-runtime-extension.mjs
+    scripts/package-runtime-extension.ts
     --oleans "$out_oleans"
     --prefix "$prefix"
     --name "$name"

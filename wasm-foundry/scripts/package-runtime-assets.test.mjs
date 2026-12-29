@@ -4,24 +4,23 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync, zstdDecompressSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { packageRuntimeAssets } from './package-runtime-assets.ts';
 
-const script = 'scripts/package-runtime-assets.mjs';
+const script = 'scripts/package-runtime-assets.ts';
 let work;
 let artifact;
 
-const run = () =>
-  execFileSync(
-    process.execPath,
+const run = (extraArgs = ['--ref=refs/heads/main'], env = {}) =>
+  packageRuntimeAssets(
     [
-      script,
       `--artifact=${artifact}`,
       '--lean-version=9.9.9',
       '--revision=abc123',
       '--fallback-base=https://example.com/releases/download/runtime-v9.9.9/',
       `--manifest-out=${join(artifact, 'runtime-manifest.json')}`,
-      '--ref=refs/heads/main',
+      ...extraArgs,
     ],
-    { cwd: process.cwd(), stdio: 'pipe' },
+    env,
   );
 
 beforeEach(() => {
@@ -102,72 +101,31 @@ describe('package-runtime-assets', () => {
   });
 
   it('fails when --lean-version is omitted instead of falling back to 4.35.0', () => {
-    let error;
-    try {
-      execFileSync(
-        process.execPath,
+    expect(() =>
+      packageRuntimeAssets(
         [
-          script,
           `--artifact=${artifact}`,
           '--revision=abc123',
           `--manifest-out=${join(artifact, 'runtime-manifest.json')}`,
           '--ref=refs/heads/main',
         ],
-        { cwd: process.cwd(), stdio: 'pipe' },
-      );
-    } catch (caught) {
-      error = caught;
-    }
-    expect(error).toBeTruthy();
-    expect(String(error?.stderr ?? error?.message ?? '')).toContain('--lean-version');
+        {},
+      ),
+    ).toThrow(/--lean-version/);
   });
 
   it('fails when a required asset is missing', () => {
     rmSync(join(artifact, 'lean.mjs'));
-
-    let error;
-    try {
-      run();
-    } catch (caught) {
-      error = caught;
-    }
-
-    expect(error).toBeTruthy();
-    expect(String(error?.stderr ?? error?.message ?? '')).toContain('lean.mjs');
+    expect(() => run()).toThrow(/lean\.mjs/);
   });
 
   it('routes exp/* ref to staging prefix via --ref or GITHUB_REF', () => {
-    execFileSync(
-      process.execPath,
-      [
-        script,
-        `--artifact=${artifact}`,
-        '--lean-version=9.9.9',
-        '--revision=abc123',
-        `--manifest-out=${join(artifact, 'runtime-manifest.json')}`,
-        '--ref=refs/heads/exp/audit-102',
-      ],
-      { cwd: process.cwd(), stdio: 'pipe' },
-    );
+    run(['--ref=refs/heads/exp/audit-102']);
     const staged = JSON.parse(readFileSync(join(artifact, 'runtime-manifest.json'), 'utf8'));
     expect(staged.mirror.prefix).toBe(`wasm-lean4-staging/exp-audit-102/9.9.9-${staged.cacheKey}`);
     expect(staged.assets[0].key.startsWith('wasm-lean4-staging/exp-audit-102/')).toBe(true);
 
-    execFileSync(
-      process.execPath,
-      [
-        script,
-        `--artifact=${artifact}`,
-        '--lean-version=9.9.9',
-        '--revision=abc123',
-        `--manifest-out=${join(artifact, 'runtime-manifest.json')}`,
-      ],
-      {
-        cwd: process.cwd(),
-        stdio: 'pipe',
-        env: { ...process.env, GITHUB_REF: 'refs/heads/exp/env-102' },
-      },
-    );
+    run([], { GITHUB_REF: 'refs/heads/exp/env-102' });
     const envStaged = JSON.parse(readFileSync(join(artifact, 'runtime-manifest.json'), 'utf8'));
     expect(envStaged.mirror.prefix).toBe(
       `wasm-lean4-staging/exp-env-102/9.9.9-${envStaged.cacheKey}`,
@@ -175,58 +133,15 @@ describe('package-runtime-assets', () => {
   });
 
   it('defaults to production prefix when --ref and GITHUB_REF are unset, and rejects untrusted refs', () => {
-    const cleanEnv = { ...process.env };
-    delete cleanEnv.GITHUB_REF;
-    execFileSync(
-      process.execPath,
-      [
-        script,
-        `--artifact=${artifact}`,
-        '--lean-version=9.9.9',
-        '--revision=abc123',
-        `--manifest-out=${join(artifact, 'runtime-manifest.json')}`,
-      ],
-      { cwd: process.cwd(), stdio: 'pipe', env: cleanEnv },
-    );
+    run([], {});
     const localManifest = JSON.parse(readFileSync(join(artifact, 'runtime-manifest.json'), 'utf8'));
     expect(localManifest.mirror.prefix).toBe(`wasm-lean4/9.9.9-${localManifest.cacheKey}`);
 
-    let error;
-    try {
-      execFileSync(
-        process.execPath,
-        [
-          script,
-          `--artifact=${artifact}`,
-          '--lean-version=9.9.9',
-          '--revision=abc123',
-          `--manifest-out=${join(artifact, 'runtime-manifest.json')}`,
-          '--ref=refs/heads/feature/untrusted',
-        ],
-        { cwd: process.cwd(), stdio: 'pipe', env: cleanEnv },
-      );
-    } catch (caught) {
-      error = caught;
-    }
-    expect(error).toBeTruthy();
-    expect(error.status).not.toBe(0);
-    expect(String(error.stderr ?? error.message ?? '')).toContain('refs/heads/main');
+    expect(() => run(['--ref=refs/heads/feature/untrusted'], {})).toThrow(/refs\/heads\/main/);
   });
 
   it('normalizes trailing slash and rejects traversal or empty segments in explicit prefixes', () => {
-    execFileSync(
-      process.execPath,
-      [
-        script,
-        `--artifact=${artifact}`,
-        '--lean-version=9.9.9',
-        '--revision=abc123',
-        `--manifest-out=${join(artifact, 'runtime-manifest.json')}`,
-        '--key-prefix=wasm-lean4/9.9.9-custom/',
-        '--mirror-prefix=wasm-lean4/9.9.9-mirror/',
-      ],
-      { cwd: process.cwd(), stdio: 'pipe' },
-    );
+    run(['--key-prefix=wasm-lean4/9.9.9-custom/', '--mirror-prefix=wasm-lean4/9.9.9-mirror/']);
     const okManifest = JSON.parse(readFileSync(join(artifact, 'runtime-manifest.json'), 'utf8'));
     expect(okManifest.assets[0].key).toMatch(/^wasm-lean4\/9\.9\.9-custom\//);
     expect(okManifest.mirror.prefix).toBe('wasm-lean4/9.9.9-mirror');
@@ -237,24 +152,24 @@ describe('package-runtime-assets', () => {
       ['--key-prefix', 'wasm-lean4//double'],
       ['--mirror-prefix', 'wasm-lean4/./dot'],
     ]) {
-      let error;
-      try {
-        execFileSync(
-          process.execPath,
-          [
-            script,
-            `--artifact=${artifact}`,
-            '--lean-version=9.9.9',
-            '--revision=abc123',
-            `--manifest-out=${join(artifact, 'runtime-manifest.json')}`,
-            `${flag}=${bad}`,
-          ],
-          { cwd: process.cwd(), stdio: 'pipe' },
-        );
-      } catch (caught) {
-        error = caught;
-      }
-      expect(error).toBeTruthy();
+      expect(() => run([`${flag}=${bad}`], {})).toThrow();
     }
+  });
+
+  it('supports direct CLI execution via node', () => {
+    execFileSync(
+      process.execPath,
+      [
+        script,
+        `--artifact=${artifact}`,
+        '--lean-version=9.9.9',
+        '--revision=abc123',
+        `--manifest-out=${join(artifact, 'runtime-manifest.json')}`,
+        '--ref=refs/heads/main',
+      ],
+      { cwd: process.cwd(), stdio: 'pipe' },
+    );
+    const manifest = JSON.parse(readFileSync(join(artifact, 'runtime-manifest.json'), 'utf8'));
+    expect(manifest.leanVersion).toBe('9.9.9');
   });
 });

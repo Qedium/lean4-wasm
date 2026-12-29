@@ -10,7 +10,7 @@ if [ "$ACTION" = "prep" ] || [ "$ACTION" = "all" ]; then
   }
   mkdir -p work/batteries-olean32
   cp -a work/std-olean32/. work/batteries-olean32/
-  node scripts/prepare-batteries-extension.mjs \
+  node scripts/prepare-batteries-extension.ts \
     --batteries work/batteries --bootstrap "$BOOT" \
     --work work --out-src work/batteries-filtered --out-deps work/deps.txt
 fi

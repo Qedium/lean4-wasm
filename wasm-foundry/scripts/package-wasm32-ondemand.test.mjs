@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { buildOnDemandIndex, findChunkIndex } from './package-wasm32-ondemand.mjs';
+import { buildOnDemandIndex, findChunkIndex } from './package-wasm32-ondemand.ts';
 
 let work;
 

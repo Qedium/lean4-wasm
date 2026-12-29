@@ -21,12 +21,20 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { parseFlagMap } from './lib/cli.ts';
+import { isMainModule } from './lib/entry.ts';
+
+export interface BatteriesOptions {
+  readonly batteries: string;
+  readonly bootstrap: string;
+  readonly work: string;
+  readonly outSrc: string;
+  readonly outDeps: string;
+}
 
 export const parseArgs = parseFlagMap;
 
-export const resolveBatteriesOptions = (argv) => {
+export const resolveBatteriesOptions = (argv: readonly string[]): BatteriesOptions => {
   const args = parseArgs(argv);
   const rawBootstrap = args.get('bootstrap')?.trim() ?? '';
   if (!rawBootstrap) throw new Error('缺少 --bootstrap');
@@ -38,10 +46,15 @@ export const resolveBatteriesOptions = (argv) => {
   return { batteries, bootstrap, work, outSrc, outDeps };
 };
 
-export const mergeDepsContent = (existingDeps, selected, depsByModule, allowed) => {
-  const keptLines = [];
-  const existingKeys = new Set();
-  const seenKeys = new Set();
+export const mergeDepsContent = (
+  existingDeps: string,
+  selected: ReadonlySet<string>,
+  depsByModule: ReadonlyMap<string, readonly string[]>,
+  allowed: (dep: string) => boolean,
+): string => {
+  const keptLines: string[] = [];
+  const existingKeys = new Set<string>();
+  const seenKeys = new Set<string>();
   if (existingDeps) {
     for (const line of existingDeps.split(/\r?\n/)) {
       const trimmed = line.trim();
@@ -54,7 +67,7 @@ export const mergeDepsContent = (existingDeps, selected, depsByModule, allowed) 
       keptLines.push(line);
     }
   }
-  const externalDeps = new Set();
+  const externalDeps = new Set<string>();
   for (const module of selected) {
     if (module === 'Batteries') continue;
     for (const dep of (depsByModule.get(module) ?? []).filter(allowed)) {
@@ -77,7 +90,7 @@ export const mergeDepsContent = (existingDeps, selected, depsByModule, allowed) 
   return `${lines.join('\n')}\n`;
 };
 
-const main = () => {
+const main = (): void => {
   const { batteries, bootstrap, outSrc, outDeps } = resolveBatteriesOptions(process.argv.slice(2));
 
   const lean = join(bootstrap, 'bin', 'lean');
@@ -85,8 +98,8 @@ const main = () => {
   const moduleRoot = join(batteries, 'Batteries');
   if (!existsSync(moduleRoot)) throw new Error(`${moduleRoot} 不存在`);
 
-  const walk = (dir, relative = 'Batteries') => {
-    const out = [];
+  const walk = (dir: string, relative = 'Batteries'): string[] => {
+    const out: string[] = [];
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const child = `${relative}/${entry.name}`;
       if (entry.isDirectory()) out.push(...walk(join(dir, entry.name), child));
@@ -101,15 +114,15 @@ const main = () => {
   if (existsSync(join(batteries, 'Batteries.lean'))) modules.push('Batteries');
   modules.sort();
 
-  const strip = (value) => {
+  const strip = (value: string): string => {
     let result = value.trim().replace(/\.olean$/, '');
     if (result.startsWith(`${nativeLib}/`)) result = result.slice(nativeLib.length + 1);
     if (result.startsWith(`${batteries}/`)) result = result.slice(batteries.length + 1);
     return result;
   };
 
-  const depsByModule = new Map();
-  const failed = [];
+  const depsByModule = new Map<string, string[]>();
+  const failed: string[] = [];
   for (const module of modules) {
     try {
       const output = execFileSync(lean, ['--deps', `${module}.lean`], {
@@ -128,12 +141,13 @@ const main = () => {
       ];
       depsByModule.set(module, deps);
     } catch (error) {
-      failed.push(`${module}: ${error.message}`);
+      const message = error instanceof Error ? error.message : String(error);
+      failed.push(`${module}: ${message}`);
       depsByModule.set(module, ['Lean']);
     }
   }
 
-  const allowed = (dep) =>
+  const allowed = (dep: string): boolean =>
     dep === 'Init' ||
     dep.startsWith('Init/') ||
     dep === 'Std' ||
@@ -141,13 +155,14 @@ const main = () => {
     dep === 'Batteries' ||
     dep.startsWith('Batteries/');
 
-  const selected = new Set();
-  const excluded = [];
+  const selected = new Set<string>();
+  const excluded: string[] = [];
   for (const module of modules) {
-    const closure = new Set();
-    const stack = [module];
+    const closure = new Set<string>();
+    const stack: string[] = [module];
     while (stack.length > 0) {
       const current = stack.pop();
+      if (current === undefined) continue;
       for (const dep of depsByModule.get(current) ?? []) {
         if (closure.has(dep)) continue;
         closure.add(dep);
@@ -204,6 +219,6 @@ const main = () => {
   console.log(`batteries: deps -> ${outDeps}`);
 };
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMainModule(import.meta.url, process.argv[1])) {
   main();
 }

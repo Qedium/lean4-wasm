@@ -5,25 +5,23 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { zstdDecompressSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { packageRuntimeExtension } from './package-runtime-extension.ts';
+import { buildOnDemandIndex, parseLeanImports } from './package-wasm32-ondemand.ts';
 
-const script = 'scripts/package-runtime-extension.mjs';
+const script = 'scripts/package-runtime-extension.ts';
 let work;
 let oleanDir;
 let outDir;
 
-const run = () =>
-  execFileSync(
-    process.execPath,
-    [
-      script,
-      `--oleans=${oleanDir}`,
-      '--prefix=Std',
-      '--name=lean-std',
-      `--out=${outDir}`,
-      '--chunk-bytes=16',
-    ],
-    { cwd: process.cwd(), stdio: 'pipe' },
-  );
+const run = (extraArgs = []) =>
+  packageRuntimeExtension([
+    `--oleans=${oleanDir}`,
+    '--prefix=Std',
+    '--name=lean-std',
+    `--out=${outDir}`,
+    '--chunk-bytes=16',
+    ...extraArgs,
+  ]);
 
 beforeEach(() => {
   work = mkdtempSync(join(tmpdir(), 'lean-extension-pack-'));
@@ -57,23 +55,7 @@ afterEach(() => {
   rmSync(work, { recursive: true, force: true, maxRetries: 3 });
 });
 
-import { buildOnDemandIndex, parseLeanImports } from './package-wasm32-ondemand.mjs';
-
-const runWithSrc = (srcDir, extraArgs = []) =>
-  execFileSync(
-    process.execPath,
-    [
-      script,
-      `--oleans=${oleanDir}`,
-      '--prefix=Std',
-      '--name=lean-std',
-      `--out=${outDir}`,
-      '--chunk-bytes=16',
-      `--src=${srcDir}`,
-      ...extraArgs,
-    ],
-    { cwd: process.cwd(), stdio: 'pipe' },
-  );
+const runWithSrc = (srcDir, extraArgs = []) => run([`--src=${srcDir}`, ...extraArgs]);
 
 describe('package-runtime-extension', () => {
   it('只打包指定前缀，并写出可切片的 chunks 与 index', () => {
@@ -148,7 +130,6 @@ describe('package-runtime-extension', () => {
     expect(onDemand.modules['Std.A'].depth).toBe(1);
     expect(onDemand.modules.Std.depth).toBe(2);
 
-    // 每个模块映射的 chunk id 必须匹配 ^chunk-\d+$ 且存在于 chunks 中
     const chunkIds = new Set(onDemand.chunks.map((c) => c.id));
     expect(onDemand.chunks.length).toBe(packIndex.chunks.length);
     for (const entry of Object.values(onDemand.modules)) {
@@ -157,7 +138,6 @@ describe('package-runtime-extension', () => {
       expect(entry.bytes).toBeGreaterThan(0);
     }
 
-    // 验证 dependsOn 不包含自身且所有依赖 chunk 存在
     for (const chunk of onDemand.chunks) {
       expect(chunk.dependsOn).not.toContain(chunk.id);
       for (const dep of chunk.dependsOn) {
@@ -228,26 +208,15 @@ describe('package-runtime-extension', () => {
   it.each(['0', '-16', '1.5', '123abc', 'NaN', '99999999999999999999'])(
     '拒绝非法 --chunk-bytes=%s 并返回非零退出码',
     (badValue) => {
-      let error;
-      try {
-        execFileSync(
-          process.execPath,
-          [
-            script,
-            `--oleans=${oleanDir}`,
-            '--prefix=Std',
-            '--name=lean-std',
-            `--out=${outDir}`,
-            `--chunk-bytes=${badValue}`,
-          ],
-          { cwd: process.cwd(), stdio: 'pipe' },
-        );
-      } catch (caught) {
-        error = caught;
-      }
-      expect(error).toBeTruthy();
-      expect(error.status).not.toBe(0);
-      expect(String(error.stderr ?? error.message ?? '')).toContain('--chunk-bytes');
+      expect(() =>
+        packageRuntimeExtension([
+          `--oleans=${oleanDir}`,
+          '--prefix=Std',
+          '--name=lean-std',
+          `--out=${outDir}`,
+          `--chunk-bytes=${badValue}`,
+        ]),
+      ).toThrow(/--chunk-bytes/);
     },
   );
 
@@ -258,30 +227,38 @@ describe('package-runtime-extension', () => {
     writeFileSync(join(src, 'Std', 'A.lean'), 'import Std.B\n');
     writeFileSync(join(src, 'Std', 'B.lean'), 'def b := 1\n');
 
+    expect(() =>
+      packageRuntimeExtension([
+        `--oleans=${oleanDir}`,
+        `--out=${outDir}`,
+        '--prefix=Std',
+        '--name=../escaped',
+      ]),
+    ).toThrow(/无效的 --name/);
+
+    const dotFile = join(outDir, '..ondemand-index.json');
+    packageRuntimeExtension([
+      `--oleans=${oleanDir}`,
+      `--out=${outDir}`,
+      `--src=${src}`,
+      '--prefix=Std',
+      '--name=lean-std',
+      `--ondemand-out=${dotFile}`,
+    ]);
+    const sums = readFileSync(join(outDir, 'SHA256SUMS'), 'utf8');
+    expect(sums).toContain('  ..ondemand-index.json');
+
+    // CLI 烟雾校验：确保直接 node 调用也正常退出且拒绝越界 --name
     const bad = spawnSync(
       process.execPath,
       [script, `--oleans=${oleanDir}`, `--out=${outDir}`, '--prefix=Std', '--name=../escaped'],
       { encoding: 'utf8' },
     );
     expect(bad.status).not.toBe(0);
-    expect(bad.stderr).toMatch(/无效的 --name/);
-
-    const dotFile = join(outDir, '..ondemand-index.json');
-    const ok = spawnSync(
+    execFileSync(
       process.execPath,
-      [
-        script,
-        `--oleans=${oleanDir}`,
-        `--out=${outDir}`,
-        `--src=${src}`,
-        '--prefix=Std',
-        '--name=lean-std',
-        `--ondemand-out=${dotFile}`,
-      ],
-      { encoding: 'utf8' },
+      [script, `--oleans=${oleanDir}`, '--prefix=Std', '--name=lean-std', `--out=${outDir}`],
+      { cwd: process.cwd(), stdio: 'pipe' },
     );
-    expect(ok.status).toBe(0);
-    const sums = readFileSync(join(outDir, 'SHA256SUMS'), 'utf8');
-    expect(sums).toContain('  ..ondemand-index.json');
   });
 });
