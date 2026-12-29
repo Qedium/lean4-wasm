@@ -713,6 +713,47 @@ template<typename F> optional<expr> type_checker::reduce_bin_nat_pred(F const & 
     return f(v1.raw(), v2.raw()) ? some_expr(mk_bool_true()) : some_expr(mk_bool_false());
 }
 
+enum class nat_bin_op_kind { Add, Sub, Mul, Gcd, Mod, Div, Land, Lor, Xor, ShiftRight };
+
+LEAN_NOINLINE static optional<expr> reduce_nat_bin_op_dispatch(type_checker & tc, nat_bin_op_kind kind, expr const & e, bool check_size) {
+    expr arg1 = tc.whnf(app_arg(app_fn(e)));
+    if (!is_nat_lit_ext(arg1)) return none_expr();
+    expr arg2 = tc.whnf(app_arg(e));
+    if (!is_nat_lit_ext(arg2)) return none_expr();
+    nat v1 = get_nat_val(arg1);
+    nat v2 = get_nat_val(arg2);
+    lean_object * raw = nullptr;
+    switch (kind) {
+    case nat_bin_op_kind::Add:        raw = nat_add(v1.raw(), v2.raw()); break;
+    case nat_bin_op_kind::Sub:        raw = nat_sub(v1.raw(), v2.raw()); break;
+    case nat_bin_op_kind::Mul:        raw = nat_mul(v1.raw(), v2.raw()); break;
+    case nat_bin_op_kind::Gcd:        raw = nat_gcd(v1.raw(), v2.raw()); break;
+    case nat_bin_op_kind::Mod:        raw = nat_mod(v1.raw(), v2.raw()); break;
+    case nat_bin_op_kind::Div:        raw = nat_div(v1.raw(), v2.raw()); break;
+    case nat_bin_op_kind::Land:       raw = nat_land(v1.raw(), v2.raw()); break;
+    case nat_bin_op_kind::Lor:        raw = nat_lor(v1.raw(), v2.raw()); break;
+    case nat_bin_op_kind::Xor:        raw = nat_lxor(v1.raw(), v2.raw()); break;
+    case nat_bin_op_kind::ShiftRight: raw = lean_nat_shiftr(v1.raw(), v2.raw()); break;
+    }
+    nat r(raw);
+    if (check_size)
+        check_nat_size(tc.env(), nat_size_in_bytes(r));
+    return some_expr(mk_lit(literal(r)));
+}
+
+LEAN_NOINLINE static optional<expr> reduce_nat_bin_pred_dispatch(type_checker & tc, bool is_le, expr const & e) {
+    expr arg1 = tc.whnf(app_arg(app_fn(e)));
+    if (!is_nat_lit_ext(arg1)) return none_expr();
+    expr arg2 = tc.whnf(app_arg(e));
+    if (!is_nat_lit_ext(arg2)) return none_expr();
+    nat v1 = get_nat_val(arg1);
+    nat v2 = get_nat_val(arg2);
+    bool res = is_le ? nat_le(v1.raw(), v2.raw()) : nat_eq(v1.raw(), v2.raw());
+    return res ? some_expr(mk_bool_true()) : some_expr(mk_bool_false());
+}
+
+/* Dispatch through single non-inlined helpers to avoid the 12x template expansion
+   that created 49-deep nested legacy Wasm `try` blocks in `reduce_nat`. */
 LEAN_NOINLINE optional<expr> type_checker::reduce_nat(expr const & e) {
     unsigned nargs = get_app_num_args(e);
     if (nargs == 1) {
@@ -728,20 +769,20 @@ LEAN_NOINLINE optional<expr> type_checker::reduce_nat(expr const & e) {
     } else if (nargs == 2) {
         expr const & f = app_fn(app_fn(e));
         if (!is_constant(f)) return none_expr();
-        if (f == *g_nat_add) return reduce_bin_nat_op(nat_add, e, /* check_size */ true);
-        if (f == *g_nat_sub) return reduce_bin_nat_op(nat_sub, e, /* check_size */ true);
-        if (f == *g_nat_mul) return reduce_bin_nat_op(nat_mul, e, /* check_size */ true);
-        if (f == *g_nat_pow) return reduce_pow(e);
-        if (f == *g_nat_gcd) return reduce_bin_nat_op(nat_gcd, e);
-        if (f == *g_nat_mod) return reduce_bin_nat_op(nat_mod, e);
-        if (f == *g_nat_div) return reduce_bin_nat_op(nat_div, e);
-        if (f == *g_nat_beq) return reduce_bin_nat_pred(nat_eq, e);
-        if (f == *g_nat_ble) return reduce_bin_nat_pred(nat_le, e);
-        if (f == *g_nat_land) return reduce_bin_nat_op(nat_land, e);
-        if (f == *g_nat_lor)  return reduce_bin_nat_op(nat_lor, e);
-        if (f == *g_nat_xor)  return reduce_bin_nat_op(nat_lxor, e);
-        if (f == *g_nat_shiftLeft) return reduce_shiftLeft(e);
-        if (f == *g_nat_shiftRight) return reduce_bin_nat_op(lean_nat_shiftr, e);
+        if (f == *g_nat_add)        return reduce_nat_bin_op_dispatch(*this, nat_bin_op_kind::Add, e, /* check_size */ true);
+        if (f == *g_nat_sub)        return reduce_nat_bin_op_dispatch(*this, nat_bin_op_kind::Sub, e, /* check_size */ true);
+        if (f == *g_nat_mul)        return reduce_nat_bin_op_dispatch(*this, nat_bin_op_kind::Mul, e, /* check_size */ true);
+        if (f == *g_nat_pow)        return reduce_pow(e);
+        if (f == *g_nat_gcd)        return reduce_nat_bin_op_dispatch(*this, nat_bin_op_kind::Gcd, e, false);
+        if (f == *g_nat_mod)        return reduce_nat_bin_op_dispatch(*this, nat_bin_op_kind::Mod, e, false);
+        if (f == *g_nat_div)        return reduce_nat_bin_op_dispatch(*this, nat_bin_op_kind::Div, e, false);
+        if (f == *g_nat_beq)        return reduce_nat_bin_pred_dispatch(*this, /* is_le */ false, e);
+        if (f == *g_nat_ble)        return reduce_nat_bin_pred_dispatch(*this, /* is_le */ true, e);
+        if (f == *g_nat_land)       return reduce_nat_bin_op_dispatch(*this, nat_bin_op_kind::Land, e, false);
+        if (f == *g_nat_lor)        return reduce_nat_bin_op_dispatch(*this, nat_bin_op_kind::Lor, e, false);
+        if (f == *g_nat_xor)        return reduce_nat_bin_op_dispatch(*this, nat_bin_op_kind::Xor, e, false);
+        if (f == *g_nat_shiftLeft)  return reduce_shiftLeft(e);
+        if (f == *g_nat_shiftRight) return reduce_nat_bin_op_dispatch(*this, nat_bin_op_kind::ShiftRight, e, false);
     }
     return none_expr();
 }
