@@ -74,7 +74,7 @@ describe('显式 Fail-Closed CI 路由决策器（ci-router）', () => {
     const decision = evaluateCiRoutes({
       manifest,
       eventName: 'pull_request',
-      changedPaths: ['wasm-foundry/scripts/ci/sync-issue-checklist.ts'],
+      changedPaths: ['wasm-foundry/scripts/lib/upload-config.ts'],
     });
     expect(decision.full).toBe(false);
     expect(decision.lanes).toEqual({

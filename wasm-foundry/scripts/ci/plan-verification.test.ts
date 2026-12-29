@@ -78,10 +78,9 @@ describe('computeVerificationPlan', () => {
     expect(pkg.wasm64Build).toBe(false);
 
     const ciGov = computeVerificationPlan([
-      'wasm-foundry/scripts/ci/sync-issue-checklist.ts',
       'wasm-foundry/scripts/verify-narrative.mjs',
-      'wasm-foundry/scripts/ci/sync-issue-checklist.test.ts',
       'wasm-foundry/scripts/ci/ci-router.ts',
+      'wasm-foundry/scripts/ci/ci-router.test.ts',
       'wasm-foundry/scripts/sync-runtime-manifest.ts',
       'wasm-foundry/scripts/upload-assets.mjs',
       'wasm-foundry/scripts/ci/wasm32-build-std.sh',
