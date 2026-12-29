@@ -249,13 +249,22 @@ const aws = (argv: readonly string[], options: SpawnSyncOptions = {}): string =>
   run('aws', awsArgs(argv), options);
 
 /** HEAD an object through the S3 API; returns notFound when it does not exist. */
-const headS3 = (asset: Pick<UploadAssetEntry, 'key'>): RemoteProbeResult => {
+export const headS3 = (
+  asset: Pick<UploadAssetEntry, 'key'>,
+  {
+    bucketName = bucket,
+    awsImpl = aws,
+  }: {
+    readonly bucketName?: string;
+    readonly awsImpl?: (argv: readonly string[], options?: SpawnSyncOptions) => string;
+  } = {},
+): RemoteProbeResult => {
   try {
-    const output = aws([
+    const output = awsImpl([
       's3api',
       'head-object',
       '--bucket',
-      bucket,
+      bucketName,
       '--key',
       asset.key,
       '--output',
@@ -330,12 +339,33 @@ export const parseCurlProbeHeaders = (output: unknown): ProbeHeaders => {
 };
 
 /** Read object metadata through the deployed same-origin /cdn/ gateway. */
-const probeRemote = async (asset: UploadAssetEntry, attempts = 1): Promise<RemoteProbeResult> => {
-  const [primary] = assetSources(manifest, asset);
+export const probeRemote = async (
+  asset: UploadAssetEntry,
+  attempts = 1,
+  {
+    manifestData = manifest,
+    origin = probeOrigin,
+    fetchImpl = fetch,
+    runImpl = run,
+    sleepImpl = async (ms: number) =>
+      new Promise<void>((resolve) => {
+        setTimeout(resolve, ms);
+      }),
+  }: {
+    readonly manifestData?: UploadManifestData;
+    readonly origin?: string;
+    readonly fetchImpl?: typeof fetch;
+    readonly runImpl?: (
+      command: string,
+      argv: readonly string[],
+      options?: SpawnSyncOptions,
+    ) => string;
+    readonly sleepImpl?: (ms: number) => Promise<void>;
+  } = {},
+): Promise<RemoteProbeResult> => {
+  const [primary] = assetSources(manifestData, asset);
   if (!primary) throw new Error(`no primary source for ${asset.name}`);
-  const absolute = primary.url.startsWith('/')
-    ? new URL(primary.url, probeOrigin).href
-    : primary.url;
+  const absolute = primary.url.startsWith('/') ? new URL(primary.url, origin).href : primary.url;
 
   const probeOnce = async (): Promise<ProbeHeaders> => {
     // 每次探测换一个查询参数：避免 Cloudflare 边缘缓存住上传前的 404 或旧 ETag。
@@ -344,7 +374,7 @@ const probeRemote = async (asset: UploadAssetEntry, attempts = 1): Promise<Remot
     const target = url.href;
 
     const readHeaders = async (): Promise<ProbeHeaders> => {
-      const response = await fetch(target, { headers: { Range: 'bytes=0-0' } });
+      const response = await fetchImpl(target, { headers: { Range: 'bytes=0-0' } });
       if (!response.ok && response.status !== 206) throw new Error(`HTTP ${response.status}`);
       return {
         etag: response.headers.get('etag') ?? '',
@@ -357,7 +387,7 @@ const probeRemote = async (asset: UploadAssetEntry, attempts = 1): Promise<Remot
       return await readHeaders();
     } catch {
       // Node fetch does not honor HTTP(S)_PROXY; curl does.
-      const output = run('curl', [
+      const output = runImpl('curl', [
         '-sS',
         '-D',
         '-',
@@ -381,9 +411,7 @@ const probeRemote = async (asset: UploadAssetEntry, attempts = 1): Promise<Remot
     } catch (error) {
       lastError = error;
       if (attempt < attempts - 1) {
-        await new Promise<void>((resolve) => {
-          setTimeout(resolve, 1500);
-        });
+        await sleepImpl(1500);
       }
     }
   }
@@ -423,11 +451,65 @@ export const handleRemoteProbeError = (
   return true;
 };
 
-const runCli = async (): Promise<void> => {
+export interface RunUploadCliOptions {
+  readonly manifestData?: UploadManifestData;
+  readonly rootDir?: string;
+  readonly outDirPath?: string;
+  readonly extensionDirPath?: string;
+  readonly onlyFilters?: readonly string[];
+  readonly extensionsOnly?: boolean;
+  readonly releasePrefixValue?: string;
+  readonly bucketName?: string;
+  readonly s3Mode?: boolean;
+  readonly localMode?: boolean;
+  readonly dryRunMode?: boolean;
+  readonly verifyOnlyMode?: boolean;
+  readonly forceUploadMode?: boolean;
+  readonly headS3Impl?: (asset: Pick<UploadAssetEntry, 'key'>) => RemoteProbeResult;
+  readonly probeRemoteImpl?: (
+    asset: UploadAssetEntry,
+    attempts?: number,
+  ) => Promise<RemoteProbeResult>;
+  readonly awsImpl?: (argv: readonly string[], options?: SpawnSyncOptions) => string;
+  readonly awsArgsImpl?: (argv: readonly string[]) => string[];
+  readonly wranglerImpl?: (argv: readonly string[]) => void;
+  readonly logger?: Pick<Console, 'log' | 'error'>;
+  readonly exitImpl?: (code: number) => void;
+}
+
+export const runUploadCli = async ({
+  manifestData = manifest,
+  rootDir = root,
+  outDirPath = outDir,
+  extensionDirPath = extensionDir,
+  onlyFilters = only,
+  extensionsOnly = has('--extensions-only'),
+  releasePrefixValue = releasePrefix,
+  bucketName = bucket,
+  s3Mode = s3,
+  localMode: isLocal = local,
+  dryRunMode = dryRun,
+  verifyOnlyMode = verifyOnly,
+  forceUploadMode = forceUpload,
+  headS3Impl = headS3,
+  probeRemoteImpl = probeRemote,
+  awsImpl = aws,
+  awsArgsImpl = awsArgs,
+  wranglerImpl = wrangler,
+  logger = console,
+  exitImpl = (code: number) => process.exit(code),
+}: RunUploadCliOptions = {}): Promise<{
+  uploaded: number;
+  skipped: number;
+  verified: number;
+  failures: number;
+  selected: number;
+}> => {
+  const local = isLocal;
   const assets = orderAssetsPointerLast(
     [
-      ...manifest.assets,
-      ...(manifest.extensions ?? []).flatMap((extension) =>
+      ...manifestData.assets,
+      ...(manifestData.extensions ?? []).flatMap((extension) =>
         [...extension.assets, ...(extension.depIndexAsset ? [extension.depIndexAsset] : [])].map(
           (asset) => ({
             ...asset,
@@ -437,19 +519,26 @@ const runCli = async (): Promise<void> => {
         ),
       ),
     ]
-      .filter((asset) => only.length === 0 || only.includes(asset.name) || only.includes(asset.key))
-      .filter((asset) => !has('--extensions-only') || asset.extension === true)
+      .filter(
+        (asset) =>
+          onlyFilters.length === 0 ||
+          onlyFilters.includes(asset.name) ||
+          onlyFilters.includes(asset.key),
+      )
+      .filter((asset) => !extensionsOnly || asset.extension === true)
       .map((asset) => ({
         ...asset,
         key: resolveImmutableAssetKey({
           key: asset.key,
           name: asset.name,
           id: asset.extensionId,
-          prefix: releasePrefix,
+          prefix: releasePrefixValue,
         }),
       })),
   );
-  if (assets.length === 0) throw new Error(`no manifest asset matches --only ${only.join(', ')}`);
+  if (assets.length === 0) {
+    throw new Error(`no manifest asset matches --only ${onlyFilters.join(', ')}`);
+  }
 
   let uploaded = 0;
   let skipped = 0;
@@ -457,7 +546,11 @@ const runCli = async (): Promise<void> => {
   let failures = 0;
 
   for (const asset of assets) {
-    const sourcePath = resolveAssetSourcePath(asset, { root, outDir, extensionDir });
+    const sourcePath = resolveAssetSourcePath(asset, {
+      root: rootDir,
+      outDir: outDirPath,
+      extensionDir: extensionDirPath,
+    });
     if (!existsSync(sourcePath)) {
       throw new Error(`missing ${sourcePath}; run "npm run fetch:assets" first`);
     }
@@ -468,15 +561,15 @@ const runCli = async (): Promise<void> => {
       throw new Error(`${asset.name} failed local verification (${size} bytes / ${digest})`);
     }
     const localMd5 = md5(data);
-    const relative = path.relative(root, sourcePath);
+    const relative = path.relative(rootDir, sourcePath);
     const bodyPath = relative.startsWith('..') ? sourcePath : relative.split(path.sep).join('/');
 
     let remote: RemoteProbeResult | null = null;
-    if (s3) {
-      remote = headS3(asset);
+    if (s3Mode) {
+      remote = headS3Impl(asset);
     } else if (!local) {
       try {
-        remote = await probeRemote(asset);
+        remote = await probeRemoteImpl(asset);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         remote = { etag: '', total: 0, error: message };
@@ -498,50 +591,50 @@ const runCli = async (): Promise<void> => {
       md5: localMd5,
     });
 
-    if (verifyOnly) {
+    if (verifyOnlyMode) {
       if (decision === 'skip') {
         skipped += 1;
-        console.log(`ok     ${asset.key} (${s3 ? 'S3' : 'R2'} 已一致, ${size} bytes)`);
+        logger.log(`ok     ${asset.key} (${s3Mode ? 'S3' : 'R2'} 已一致, ${size} bytes)`);
       } else if (remote?.notFound) {
         failures += 1;
-        console.error(`absent ${asset.key} (${s3 ? 'S3' : '网关'}返回 404)`);
+        logger.error(`absent ${asset.key} (${s3Mode ? 'S3' : '网关'}返回 404)`);
       } else {
         failures += 1;
-        console.error(
+        logger.error(
           `fail   ${asset.key} (探测不可用：${remote?.error ?? 'ETag/长度/sha256 不一致'})`,
         );
       }
       continue;
     }
 
-    if (handleRemoteProbeError(asset, remote, { s3 })) {
+    if (handleRemoteProbeError(asset, remote, { s3: s3Mode, logger })) {
       failures += 1;
       continue;
     }
 
     if (decision === 'skip') {
       skipped += 1;
-      console.log(
-        `skip   ${asset.key} (${s3 ? 'S3' : 'R2'} 已一致, ${size} bytes${forceUpload ? '；不可变对象禁止原地覆盖' : ''})`,
+      logger.log(
+        `skip   ${asset.key} (${s3Mode ? 'S3' : 'R2'} 已一致, ${size} bytes${forceUploadMode ? '；不可变对象禁止原地覆盖' : ''})`,
       );
       continue;
     }
 
     if (decision === 'conflict') {
       failures += 1;
-      console.error(
+      logger.error(
         `fail   ${asset.key} 已存在且字节/哈希不一致，拒绝原地覆盖不可变对象；请更新 cacheKey 后发布`,
       );
       continue;
     }
 
-    if (s3) {
+    if (s3Mode) {
       const checksumSha256 = Buffer.from(digest, 'hex').toString('base64');
       const putArgs = [
         's3api',
         'put-object',
         '--bucket',
-        bucket,
+        bucketName,
         '--key',
         asset.key,
         '--body',
@@ -558,18 +651,18 @@ const runCli = async (): Promise<void> => {
         '*',
       ];
 
-      if (dryRun) {
-        console.log(`dry    aws ${awsArgs(putArgs).join(' ')}`);
+      if (dryRunMode) {
+        logger.log(`dry    aws ${awsArgsImpl(putArgs).join(' ')}`);
         continue;
       }
 
-      console.log(`upload ${asset.key} <- ${bodyPath} (${size} bytes)`);
+      logger.log(`upload ${asset.key} <- ${bodyPath} (${size} bytes)`);
       try {
-        aws(putArgs, { stdio: 'inherit', encoding: undefined });
+        awsImpl(putArgs, { stdio: 'inherit', encoding: undefined });
       } catch (error) {
         if (!isPreconditionFailed(error)) throw error;
-        const raced = headS3(asset);
-        if (handleRemoteProbeError(asset, raced, { s3: true })) {
+        const raced = headS3Impl(asset);
+        if (handleRemoteProbeError(asset, raced, { s3: true, logger })) {
           failures += 1;
           continue;
         }
@@ -588,22 +681,22 @@ const runCli = async (): Promise<void> => {
           }) === 'skip'
         ) {
           skipped += 1;
-          console.log(`skip   ${asset.key} (并发写入已存在且内容一致)`);
+          logger.log(`skip   ${asset.key} (并发写入已存在且内容一致)`);
           continue;
         }
         failures += 1;
-        console.error(`fail   ${asset.key} 条件写入冲突（If-None-Match: *）：远端内容不一致`);
+        logger.error(`fail   ${asset.key} 条件写入冲突（If-None-Match: *）：远端内容不一致`);
         continue;
       }
       uploaded += 1;
 
-      const after = headS3(asset);
+      const after = headS3Impl(asset);
       if (!isUploadedS3ObjectVerified(asset, after, localMd5)) {
         failures += 1;
-        console.error(`fail   ${asset.key} 上传完成，但 S3 校验未通过：${JSON.stringify(after)}`);
+        logger.error(`fail   ${asset.key} 上传完成，但 S3 校验未通过：${JSON.stringify(after)}`);
       } else {
         verified += 1;
-        console.log(`ok     ${asset.key} (S3 ${after.sha256 ? 'sha256' : 'ETag'} 已核对)`);
+        logger.log(`ok     ${asset.key} (S3 ${after.sha256 ? 'sha256' : 'ETag'} 已核对)`);
       }
       continue;
     }
@@ -612,7 +705,7 @@ const runCli = async (): Promise<void> => {
       'r2',
       'object',
       'put',
-      `${bucket}/${asset.key}`,
+      `${bucketName}/${asset.key}`,
       '--file',
       bodyPath,
       '--content-type',
@@ -623,17 +716,17 @@ const runCli = async (): Promise<void> => {
       ...(local ? ['--force'] : []),
     ];
 
-    if (dryRun) {
-      console.log(`dry    npx wrangler ${putArgs.join(' ')}`);
+    if (dryRunMode) {
+      logger.log(`dry    npx wrangler ${putArgs.join(' ')}`);
       continue;
     }
 
-    console.log(`upload ${asset.key} <- ${bodyPath} (${size} bytes)`);
+    logger.log(`upload ${asset.key} <- ${bodyPath} (${size} bytes)`);
     try {
-      wrangler(putArgs);
+      wranglerImpl(putArgs);
     } catch (error) {
       if (!local) {
-        const raced = await probeRemote(asset).catch(() => null);
+        const raced = await probeRemoteImpl(asset).catch(() => null);
         if (
           raced &&
           classifyExistingObject(
@@ -647,7 +740,7 @@ const runCli = async (): Promise<void> => {
           ) === 'skip'
         ) {
           skipped += 1;
-          console.log(`skip   ${asset.key} (并发写入已存在且内容一致)`);
+          logger.log(`skip   ${asset.key} (并发写入已存在且内容一致)`);
           continue;
         }
       }
@@ -657,32 +750,33 @@ const runCli = async (): Promise<void> => {
 
     if (!local) {
       try {
-        const after = await probeRemote(asset, 4);
+        const after = await probeRemoteImpl(asset, 4);
         if (after.notFound || after.etag !== localMd5 || after.total !== asset.bytes) {
           failures += 1;
-          console.error(`fail   ${asset.key} 上传完成，但远端校验未通过：${JSON.stringify(after)}`);
+          logger.error(`fail   ${asset.key} 上传完成，但远端校验未通过：${JSON.stringify(after)}`);
         } else {
           verified += 1;
-          console.log(`ok     ${asset.key} (ETag ${after.etag})`);
+          logger.log(`ok     ${asset.key} (ETag ${after.etag})`);
         }
       } catch (error) {
         failures += 1;
         const message = error instanceof Error ? error.message : String(error);
-        console.error(`fail   ${asset.key} 上传完成，网关尚不可用于校验：${message}`);
+        logger.error(`fail   ${asset.key} 上传完成，网关尚不可用于校验：${message}`);
       }
     }
   }
 
-  console.log(
-    `\n${s3 ? 's3' : local ? 'local' : 'remote'} bucket ${bucket}: ${uploaded} uploaded, ${skipped} unchanged, ` +
+  logger.log(
+    `\n${s3Mode ? 's3' : local ? 'local' : 'remote'} bucket ${bucketName}: ${uploaded} uploaded, ${skipped} unchanged, ` +
       `${verified} verified, ${failures} failed, ${assets.length} selected.`,
   );
   if (failures > 0) {
-    console.error(`upload-assets: ${failures} 个资产校验未通过`);
-    process.exit(1);
+    logger.error(`upload-assets: ${failures} 个资产校验未通过`);
+    exitImpl(1);
   }
+  return { uploaded, skipped, verified, failures, selected: assets.length };
 };
 
 if (isMain) {
-  await runCli();
+  await runUploadCli();
 }
