@@ -1,0 +1,30 @@
+name: 需求 / 改造工单 · Task
+description: 功能需求、重构、文档或工程任务（明确目标、验收标准与禁碰边界）
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: 目标 / Goal
+      description: 一句话说清要改什么、为什么改。
+      placeholder: 说明背景、预期效果或复现需求。
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收标准 / Acceptance criteria
+      description: 列出可核验的完成条件（行为、测试命令或输出）。
+      placeholder: |
+        - [ ] ...
+        - [ ] 相关测试与文档校验通过
+    validations:
+      required: true
+  - type: textarea
+    id: non-goals
+    attributes:
+      label: 禁碰边界 / Scope boundaries
+      description: 明确本次不要改的目录、文件或行为（没有可填“无”）。
+      placeholder: 例如：不改动 .github/workflows/、src/sw/ 或无关模块。
+    validations:
+      required: true

@@ -88,4 +88,4 @@
 
 - **组织指针与领域专家包**：[Qedium/.github/governance/doc-tavern/README.md](https://github.com/Qedium/.github/blob/main/governance/doc-tavern/README.md) · 领域专家包见 [tavern-experts.md](https://github.com/Qedium/.github/blob/main/.github/tavern-experts.md)（`D1`–`D6`）。
 - **`lean4-wasm` 关联领域专家**：在通用内核 `00` Dispatch Router、`07` Fact-Checker 与 `12` 联合议会之上，重点协同 **`D5` Cross-Repo Wasm Artifact & Mirror Pipeline Auditor**（涵盖 Lean/Emscripten 工具链锁定、含 `.olean.private` / `.ir` 等 6 类产物的 `.olean` 分片策略、SHA-256 清单契约 `lean4-runtime.json` / `lean4-wasm64-runtime.json`、`cacheKey` 失效与双端镜像一致性）及 **`D2` Web Worker, LSP & Browser Storage State-Machine Auditor**。
-- **公开只读评审归档**：每轮对抗式评审的链式思考与裁决纪要统一归档至组织公开只读讨论区 [Qedium/lean-init-ide · doc-tavern-文档酒馆](https://github.com/Qedium/lean-init-ide/discussions/categories/doc-tavern-文档酒馆)。
+- **本地仓库归档**：每轮对抗式评审的裁决与夜间接力台账统一归档至 `Qedium/lean-init-ide` 的 [`docs/governance/doc-tavern/INDEX.md`](https://github.com/Qedium/lean-init-ide/blob/main/docs/governance/doc-tavern/INDEX.md)，**严禁再向 GitHub Discussions 发布机器日志或酒馆帖**。
