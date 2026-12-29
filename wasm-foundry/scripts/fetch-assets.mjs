@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync, zstdCompressSync, constants as zlibConstants } from 'node:zlib';
 import { isMainModule } from './lib/entry.ts';
-import { assetSources, composeUrl } from './lib/manifest-sources.mjs';
+import { assetSources, composeUrl } from './lib/manifest-sources.ts';
 import { sha256Hex } from './lib/publish-primitives.ts';
 
 /**

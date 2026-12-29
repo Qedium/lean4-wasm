@@ -3,9 +3,9 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadAssetsEnv } from './lib/assets-env.mjs';
+import { loadAssetsEnv } from './lib/assets-env.ts';
 import { isMainModule } from './lib/entry.ts';
-import { assetSources } from './lib/manifest-sources.mjs';
+import { assetSources } from './lib/manifest-sources.ts';
 import { buildAwsArgs, sha256Hex } from './lib/publish-primitives.ts';
 import {
   classifyExistingObject,
@@ -17,7 +17,7 @@ import {
   resolveR2BucketForRoute,
   resolveReleaseRoute,
 } from './lib/release-paths.ts';
-import { resolveUploadConfig } from './lib/upload-config.mjs';
+import { resolveUploadConfig } from './lib/upload-config.ts';
 
 /**
  * Publishes the pinned Lean runtime to the Cloudflare R2 bucket.

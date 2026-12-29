@@ -36,7 +36,7 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadAssetsEnv } from './lib/assets-env.mjs';
+import { loadAssetsEnv } from './lib/assets-env.ts';
 import { parseFlagMap } from './lib/cli.ts';
 import { isMainModule } from './lib/entry.ts';
 import {

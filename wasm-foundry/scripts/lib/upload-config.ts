@@ -6,8 +6,30 @@
  * 空串会把清单里的 bucket 顶掉。这里统一按“非空字符串”取第一个有效值。
  */
 
+export interface UploadConfigCli {
+  readonly profile?: string;
+  readonly endpoint?: string;
+  readonly bucket?: string;
+}
+
+export interface UploadConfigInput {
+  readonly s3: boolean;
+  readonly local: boolean;
+  readonly cli?: UploadConfigCli;
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly manifest?: { readonly bucket?: string };
+}
+
+export interface UploadConfig {
+  readonly s3: boolean;
+  readonly local: boolean;
+  readonly profile: string | undefined;
+  readonly endpoint: string | undefined;
+  readonly bucket: string | undefined;
+}
+
 /** 返回第一个非空（trim 后）字符串；全部为空时返回 undefined。 */
-export const firstNonEmpty = (...values) => {
+export const firstNonEmpty = (...values: Array<string | null | undefined>): string | undefined => {
   for (const value of values) {
     if (typeof value === 'string' && value.trim() !== '') return value.trim();
   }
@@ -18,7 +40,13 @@ export const firstNonEmpty = (...values) => {
  * 合并 CLI、环境变量与清单里的 S3 配置。
  * 校验失败直接抛错，避免上传脚本静默跳过全部对象。
  */
-export const resolveUploadConfig = ({ s3, local, cli = {}, env = {}, manifest = {} }) => {
+export const resolveUploadConfig = ({
+  s3,
+  local,
+  cli = {},
+  env = {},
+  manifest = {},
+}: UploadConfigInput): UploadConfig => {
   const profile = firstNonEmpty(cli.profile, env.AWS_PROFILE);
   const endpoint = firstNonEmpty(cli.endpoint, env.R2_ENDPOINT);
   const bucket = firstNonEmpty(cli.bucket, env.R2_BUCKET, manifest.bucket);

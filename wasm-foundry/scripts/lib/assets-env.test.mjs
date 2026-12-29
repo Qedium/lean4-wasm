@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { loadAssetsEnv, resolveAssetsEnvFile } from './assets-env.mjs';
+import { loadAssetsEnv, resolveAssetsEnvFile } from './assets-env.ts';
 
 const tempDirs = [];
 const makeTempDir = () => {

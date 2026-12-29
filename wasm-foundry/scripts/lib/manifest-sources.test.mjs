@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assetSources, withCacheKey } from './manifest-sources.mjs';
+import { assetSources, withCacheKey } from './manifest-sources.ts';
 
 const manifest = {
   cacheKey: 'z12345678',

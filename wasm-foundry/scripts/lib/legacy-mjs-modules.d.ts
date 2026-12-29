@@ -1,32 +1,4 @@
-// 运行时 .mjs 模块的共享类型声明（原 upload-config.d.mts 与 mathlib-loader.d.mts）。
-declare module '*/upload-config.mjs' {
-  export type UploadConfigCli = {
-    profile?: string;
-    endpoint?: string;
-    bucket?: string;
-  };
-
-  export type UploadConfigInput = {
-    s3: boolean;
-    local: boolean;
-    cli?: UploadConfigCli;
-    env?: Record<string, string | undefined>;
-    manifest?: { bucket?: string };
-  };
-
-  export type UploadConfig = {
-    s3: boolean;
-    local: boolean;
-    profile?: string;
-    endpoint?: string;
-    bucket?: string;
-  };
-
-  export function firstNonEmpty(...values: Array<string | null | undefined>): string | undefined;
-
-  export function resolveUploadConfig(input: UploadConfigInput): UploadConfig;
-}
-
+// 运行时 .mjs 模块的共享类型声明（原 mathlib-loader.d.mts；upload-config 已迁至 .ts）。
 declare module '*/mathlib-loader.mjs' {
   // 浏览器按需加载器的类型声明；实现见 mathlib-loader.mjs。
   export interface OnDemandModule {
