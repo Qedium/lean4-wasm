@@ -163,4 +163,40 @@ RelocInfo (size = 10)
     expect(fn.callCount).toBe(1);
     expect(fn.selfCallCount).toBe(1);
   });
+
+  it('decodes try_table (0x1f) catch, catch_ref, catch_all, and catch_all_ref without losing sync', () => {
+    const body = [
+      0x1f,
+      0x40, // try_table void
+      0x04, // 4 catch clauses
+      0x00,
+      0x00,
+      0x00, // catch tag=0 label=0
+      0x01,
+      0x00,
+      0x00, // catch_ref tag=0 label=0
+      0x02,
+      0x00, // catch_all label=0
+      0x03,
+      0x00, // catch_all_ref label=0
+      0x0b, // end try_table
+      0x10,
+      0x00, // call 0 (must still be decoded cleanly)
+    ];
+    const stats = parseWasmModuleStats(
+      buildMinimalWasm({ funcName: 'eh_table_fn', bodyBytes: body }),
+      { demangle: false },
+    );
+    const fn = stats.get(0)!;
+    expect(fn.tryCount).toBe(1);
+    expect(fn.callCount).toBe(1);
+    expect(fn.selfCallCount).toBe(1);
+
+    const invalidBody = [0x1f, 0x40, 0x01, 0x04, 0x00, 0x0b];
+    expect(() =>
+      parseWasmModuleStats(buildMinimalWasm({ funcName: 'bad_eh', bodyBytes: invalidBody }), {
+        demangle: false,
+      }),
+    ).toThrow(/Invalid try_table catch kind: 0x4/);
+  });
 });

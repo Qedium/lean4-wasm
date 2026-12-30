@@ -196,7 +196,10 @@ const scanBodyStats = (
         const catchCount = br.u32();
         for (let k = 0; k < catchCount; k++) {
           const catchKind = br.u8();
-          if (catchKind === 0 || catchKind === 2) br.u32();
+          if (catchKind === 0 || catchKind === 1) br.u32();
+          else if (catchKind !== 2 && catchKind !== 3) {
+            throw new Error(`Invalid try_table catch kind: 0x${catchKind.toString(16)}`);
+          }
           br.u32();
         }
       }
