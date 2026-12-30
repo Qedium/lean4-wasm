@@ -52,7 +52,7 @@ describe('verify-narrative 叙事与契约门禁', () => {
   it('拦截「本仓 Issues ' + '已关闭」过时声明', () => {
     const errors = verifyNarrative(
       makeFixture({
-        'README.md': '**Issues 与 Discussions 在本仓是关闭的**\n',
+        'README.md': '**Issues 与 Discussions ' + '在本仓是关闭的**\n',
       }),
     );
     expect(errors.some((error) => error.includes('过时信息'))).toBe(true);
