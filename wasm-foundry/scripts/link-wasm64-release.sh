@@ -42,6 +42,12 @@ emcc "${WASM64_ARCH_FLAGS[@]}" "$WASM64_OPT_LEVEL" -pthread -fwasm-exceptions @"
 # LEAN_NOINLINE 大帧/冷路径函数在剥离 name section 的 release 产物里被重新吞回调用者
 # （不关闭 LLVM 与小函数内联）。禁止再额外追加 `wasm-opt -O3 --all-features`。
 
+# 可选的独立后链接尾调用栈指针提升 pass（Refs: #225）。设 WASM64_HOIST_SP=0 可关闭。
+WASM64_HOIST_SP="${WASM64_HOIST_SP:-1}"
+if [ "$WASM64_HOIST_SP" = "1" ]; then
+  node "$SCRIPT_DIR/post-link-hoist-sp.ts" --in "$DIST/lean.wasm" --out "$DIST/lean.wasm"
+fi
+
 ls -l "$DIST/lean.mjs" "$DIST/lean.wasm"
 # 发行用 zstd（整个仓库的资产都是 zstd）；比 gzip 小，解压也快。
 zstd -19 -T0 -f -q "$DIST/lean.wasm" -o "$DIST/lean.wasm.zst"
