@@ -475,11 +475,14 @@ export const runChromeCrossDiff = async (
     if (address === null || typeof address === 'string') throw new Error('无法获取本地服务端口');
     const origin = `http://127.0.0.1:${address.port}`;
 
-    browser = await (deps?.launchBrowser ?? chromium.launch)({
+    const launchOptions = {
       channel: 'chrome',
       headless: true,
       args: ['--no-sandbox', '--disable-dev-shm-usage'],
-    });
+    };
+    browser = await (deps?.launchBrowser
+      ? deps.launchBrowser(launchOptions)
+      : chromium.launch(launchOptions));
     const page = await browser.newPage();
     page.on('console', (message) =>
       console.log(`[cross-diff:${message.type()}] ${message.text()}`),
