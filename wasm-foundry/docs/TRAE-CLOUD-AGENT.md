@@ -27,12 +27,15 @@ Trae 云端容器开局会自动加载根目录 [AGENTS.md](../../AGENTS.md)，�
    pnpm --dir wasm-foundry run verify:narrative
    pnpm --dir wasm-foundry test
    ```
-4. **双语 PR 格式与自动合并**：
+4. **双语 PR 格式**：
    - 英文单范围 Conventional Commits 标题（不要出现逗号或 `*`）；
-   - 正文顶部放 `<details><summary>简体中文</summary>...</details>`，其后紧跟英文 `## Summary`、`Closes #<N>` 与勾选完成的 `## Verification` 复选框 `- [x]`；
-   - 推送并创建 PR 后，在仓库允许时启用 `gh pr merge --auto --squash`。
+   - 正文顶部放 `<details><summary>简体中文</summary>...</details>`，其后紧跟英文 `## Summary`、`Closes #<N>` 与勾选完成的 `## Verification` 复选框 `- [x]`。
+5. **先开 Draft PR，CI 绿灯再转 Ready（Draft-PR-First）**：
+   - 所有无法在 3.8 GB 沙箱本地完整验证的改动（尤其是内核 C++/Lean、Emscripten/Wasm 构建、ASan/UBSan、大规模回归或跨模块改动）**必须**先以 `gh pr create --draft` 开草稿 PR，将重型构建与全量测试交给 GitHub Actions runner 验证；
+   - 在 Draft 状态下用 `gh pr checks` 跟踪远端 CI：若发现失败，直接在该草稿分支就地修复并推送，避免制造红灯噪音、误触自动合并或被 `ci-refresh-open-prs` 反复刷新；
+   - 待必需 CI 检查全绿且无人工阻塞标签后再执行 `gh pr ready`，并在仓库允许时启用 `gh pr merge --auto --squash`；若需维护者人工审阅或卡在门禁标签，保持 Draft 并在汇报中写明阻塞原因。
 
 ## 3. 连续推进与停机条件
 
-- **不要干完一单就停机**：当前 PR 创建完成、本地门禁全绿且工作区干净后，立即切回最新 `origin/main` 认领下一张可用 Issue（除非用户本轮明确要求「单单停机」）。
-- **何时停机汇报**：仅当指定队列已全部处理完毕（或剩余单子均被跳过/阻塞）时停机，并输出每张单子的 PR 链接、跳过原因与本地门禁实跑结果。
+- **不要干完一单就停机**：当前 Draft PR 创建完成、本地轻门禁全绿且工作区干净后，不要原地干等长达 40–65 分钟的 Wasm/Sanitizer 远端 CI——立即切回最新 `origin/main` 认领下一张可用 Issue（除非用户本轮明确要求「单单停机」）；切勿在必需 CI 未变绿前提前将 Draft PR 转为 Ready。
+- **何时停机汇报**：仅当指定队列已全部处理完毕（或剩余单子均被跳过/阻塞）时停机，并在停机前复查本轮打开的 Draft PR：已全绿的统一 `gh pr ready`（并按需开启 `--auto --squash`），仍在跑或失败的保持 Draft，最后输出每张单子的 PR 链接、状态（Ready / Draft）、跳过原因与本地门禁实跑结果。

@@ -27,12 +27,15 @@ Trae Cloud automatically loads root [AGENTS.md](../../AGENTS.md) at session star
    pnpm --dir wasm-foundry run verify:narrative
    pnpm --dir wasm-foundry test
    ```
-4. **Bilingual PR format & auto-merge**:
+4. **Bilingual PR format**:
    - Single-scope English Conventional Commits title (no commas or `*`);
-   - Place `<details><summary>简体中文</summary>...</details>` before English `## Summary`, include `Closes #<N>`, and check off `- [x]` items in `## Verification`;
-   - Enable `gh pr merge --auto --squash` when supported.
+   - Place `<details><summary>简体中文</summary>...</details>` before English `## Summary`, include `Closes #<N>`, and check off `- [x]` items in `## Verification`.
+5. **Draft-PR-first, green-before-ready**:
+   - Any change that cannot be fully verified inside the 3.8 GB container (especially kernel C++/Lean, Emscripten/Wasm builds, ASan/UBSan, full regression suites, or cross-module changes) **must** be opened as a Draft PR first via `gh pr create --draft` so GitHub Actions runners validate the heavy build;
+   - Monitor remote CI while in Draft via `gh pr checks`: if checks fail, push fixes in place on the Draft branch to avoid noisy red PRs, premature auto-merge triggers, or `ci-refresh-open-prs` churn;
+   - Run `gh pr ready` (and `gh pr merge --auto --squash` when supported) only after all required checks are green and no human-gate blockers apply; otherwise keep the PR in Draft and report the blocker.
 
 ## 3. Queue Continuation & Stop Conditions
 
-- **Do not stop idle after 1 PR**: once the current PR is open, local gates are green, and the working tree is clean, immediately return to fresh `origin/main` and claim the next eligible issue (unless the user explicitly asked for single-PR mode).
-- **When to stop and summarize**: stop only when the queue is drained or all remaining issues are skipped/blocked, then report each PR URL, skip reasons, and local gate results.
+- **Do not stop idle after 1 PR**: once the Draft PR is open, lightweight local gates are green, and the working tree is clean, do not sit idle waiting on a 40–65 minute Wasm/Sanitizer CI run—immediately return to fresh `origin/main` and claim the next eligible issue (unless the user explicitly asked for single-PR mode). Never promote a Draft PR to Ready before required checks pass.
+- **When to stop and summarize**: stop only when the queue is drained or all remaining issues are skipped/blocked. Before reporting, re-check all Draft PRs opened in the run, promote green ones via `gh pr ready` (and `--auto --squash` when eligible), leave still-running or failing ones in Draft, and report each PR URL, status (Ready / Draft), skip reasons, and local gate results.
