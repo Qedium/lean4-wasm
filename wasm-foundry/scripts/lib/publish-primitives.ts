@@ -21,12 +21,28 @@ export interface RetryOptions {
   readonly shouldRetry?: (error: unknown) => boolean;
 }
 
-const DEFAULT_NON_RETRYABLE =
-  /(^|\D)(400|401|403|412)(\D|$)|Forbidden|AccessDenied|InvalidAccessKeyId|SignatureDoesNotMatch|PreconditionFailed/i;
+const NON_RETRYABLE_BARE_STATUS = /^\s*(?:400|401|403|412)\s*$/;
+const NON_RETRYABLE_STATUS_CONTEXT =
+  /\(\s*(?:400|401|403|412)\s*\)|\b(?:HTTP|status(?:\s+code)?)\s*(?:\/\d+(?:\.\d+)?\s+)?[:=]?\s*(?:400|401|403|412)\b/i;
+const NON_RETRYABLE_SYMBOLIC =
+  /Forbidden|AccessDenied|InvalidAccessKeyId|SignatureDoesNotMatch|PreconditionFailed/i;
 
 export const defaultShouldRetry = (error: unknown): boolean => {
   const message = error instanceof Error ? error.message : String(error);
-  return !DEFAULT_NON_RETRYABLE.test(message);
+  return !(
+    NON_RETRYABLE_BARE_STATUS.test(message) ||
+    NON_RETRYABLE_STATUS_CONTEXT.test(message) ||
+    NON_RETRYABLE_SYMBOLIC.test(message)
+  );
+};
+
+/** 判定 S3 head-object 错误消息是否为明确的 404/NoSuchKey，避免 5xx 或 RequestId 含 404 子串被误判。 */
+export const isS3NotFoundMessage = (message: string): boolean => {
+  if (/(?:^|\D)5\d\d(?:\D|$)/.test(message)) return false;
+  return (
+    /^\s*404\s*$/.test(message) ||
+    /\(\s*404\s*\)|\b(?:HTTP|status)\s*:?\s*404\b|\bNoSuchKey\b|\bNot\s*Found\b/i.test(message)
+  );
 };
 
 export const defaultSleep = (ms: number): void => {

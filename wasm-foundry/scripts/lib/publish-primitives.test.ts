@@ -5,7 +5,9 @@ import { describe, expect, it } from 'vitest';
 import {
   buildAwsArgs,
   buildModelScopeCredentialHelper,
+  defaultShouldRetry,
   defaultSleep,
+  isS3NotFoundMessage,
   ensureLfsGitattributes,
   isModelScopeOriginHost,
   LFS_ATTRIBUTE_RULES,
@@ -65,6 +67,25 @@ describe('withExponentialBackoff', () => {
     ).toBe('retried');
     expect(customAttempts).toBe(2);
     expect(() => defaultSleep(0)).not.toThrow();
+  });
+  it('defaultShouldRetry 仅对 HTTP/状态码上下文的 400/401/403/412 停止重试，不误伤毫秒数与字节数', () => {
+    expect(defaultShouldRetry(new Error('HTTP 400 failed'))).toBe(false);
+    expect(defaultShouldRetry(new Error('HTTP/1.1 403'))).toBe(false);
+    expect(defaultShouldRetry(new Error('status code: 401'))).toBe(false);
+    expect(defaultShouldRetry(new Error('An error occurred (412): PreconditionFailed'))).toBe(
+      false,
+    );
+    expect(defaultShouldRetry(new Error('403'))).toBe(false);
+
+    expect(defaultShouldRetry(new Error('HTTP 503 Service Unavailable after 400ms'))).toBe(true);
+    expect(defaultShouldRetry(new Error('ECONNRESET after 403ms'))).toBe(true);
+    expect(defaultShouldRetry(new Error('upload failed (412 bytes sent): EPIPE'))).toBe(true);
+
+    expect(isS3NotFoundMessage('An error occurred (404) when calling HeadObject: Not Found')).toBe(
+      true,
+    );
+    expect(isS3NotFoundMessage('socket hung up after 4040ms')).toBe(false);
+    expect(isS3NotFoundMessage('request id: 9840412')).toBe(false);
   });
 });
 
