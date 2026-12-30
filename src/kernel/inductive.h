@@ -71,6 +71,41 @@ inline expr to_cnstr_when_structure(environment const & env, name const & induct
     return expand_eta_struct(env, e_type, e);
 }
 
+#ifndef LEAN_NOINLINE
+#if defined(__GNUC__) || defined(__clang__)
+#define LEAN_NOINLINE __attribute__((noinline))
+#else
+#define LEAN_NOINLINE
+#endif
+#endif
+
+/* Outlined so `major_args` does not reserve stack space across the recursive `whnf(major)` call. */
+LEAN_NOINLINE inline optional<expr> inductive_reduce_rec_apply_rule(
+    expr const & rec_fn, constant_info const & rec_info, recursor_val const & rec_val,
+    unsigned major_idx, buffer<expr> const & rec_args, expr const & major) {
+    optional<recursor_rule> rule = get_rec_rule_for(rec_val, major);
+    if (!rule) return none_expr();
+    buffer<expr> major_args;
+    get_app_args(major, major_args);
+    if (rule->get_nfields() > major_args.size()) return none_expr();
+    if (length(const_levels(rec_fn)) != length(rec_info.get_lparams())) return none_expr();
+    expr rhs = instantiate_lparams(rule->get_rhs(), rec_info.get_lparams(), const_levels(rec_fn));
+    /* apply parameters, motives and minor premises from recursor application. */
+    rhs      = mk_app(rhs, rec_val.get_nparams() + rec_val.get_nmotives() + rec_val.get_nminors(), rec_args.data());
+    /* The number of parameters in the constructor is not necessarily
+       equal to the number of parameters in the recursor when we have
+       nested inductive types. */
+    unsigned nparams = major_args.size() - rule->get_nfields();
+    /* apply fields from major premise */
+    rhs      = mk_app(rhs, rule->get_nfields(), major_args.data() + nparams);
+    if (rec_args.size() > major_idx + 1) {
+        /* recursor application has more arguments after major premise */
+        unsigned nextra = rec_args.size() - major_idx - 1;
+        rhs = mk_app(rhs, nextra, rec_args.data() + major_idx + 1);
+    }
+    return some_expr(rhs);
+}
+
 template<typename WHNF, typename INFER, typename IS_DEF_EQ, typename IS_PROP>
 inline optional<expr> inductive_reduce_rec(environment const & env, expr const & e,
                                            WHNF const & whnf, INFER const & infer_type, IS_DEF_EQ const & is_def_eq,
@@ -95,27 +130,7 @@ inline optional<expr> inductive_reduce_rec(environment const & env, expr const &
         major = whnf(string_lit_to_constructor(major));
     else
         major = to_cnstr_when_structure(env, rec_val.get_major_induct(), major, whnf, infer_type, is_prop);
-    optional<recursor_rule> rule = get_rec_rule_for(rec_val, major);
-    if (!rule) return none_expr();
-    buffer<expr> major_args;
-    get_app_args(major, major_args);
-    if (rule->get_nfields() > major_args.size()) return none_expr();
-    if (length(const_levels(rec_fn)) != length(rec_info->get_lparams())) return none_expr();
-    expr rhs = instantiate_lparams(rule->get_rhs(), rec_info->get_lparams(), const_levels(rec_fn));
-    /* apply parameters, motives and minor premises from recursor application. */
-    rhs      = mk_app(rhs, rec_val.get_nparams() + rec_val.get_nmotives() + rec_val.get_nminors(), rec_args.data());
-    /* The number of parameters in the constructor is not necessarily
-       equal to the number of parameters in the recursor when we have
-       nested inductive types. */
-    unsigned nparams = major_args.size() - rule->get_nfields();
-    /* apply fields from major premise */
-    rhs      = mk_app(rhs, rule->get_nfields(), major_args.data() + nparams);
-    if (rec_args.size() > major_idx + 1) {
-        /* recursor application has more arguments after major premise */
-        unsigned nextra = rec_args.size() - major_idx - 1;
-        rhs = mk_app(rhs, nextra, rec_args.data() + major_idx + 1);
-    }
-    return some_expr(rhs);
+    return inductive_reduce_rec_apply_rule(rec_fn, *rec_info, rec_val, major_idx, rec_args, major);
 }
 
 template<typename WHNF, typename IS_STUCK>

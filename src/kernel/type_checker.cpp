@@ -404,11 +404,19 @@ bool type_checker::is_prop(expr const & e) {
     return normalizes_to_zero(sort_level(s));
 }
 
+LEAN_COLD_NOINLINE static void record_unfold_if_const(diagnostics * diag, expr const & e) {
+    auto f = get_app_fn(e);
+    if (is_constant(f))
+        diag->record_unfold(const_name(f));
+}
+
 /** \brief Apply normalizer extensions to \c e.
     If `cheap == true`, then we don't perform delta-reduction when reducing major premise. */
 LEAN_NOINLINE optional<expr> type_checker::reduce_recursor(expr const & e, bool cheap_rec, bool cheap_proj) {
     if (env().is_quot_initialized()) {
         if (optional<expr> r = quot_reduce_rec(e, [&](expr const & e) { return whnf(e); })) {
+            if (LEAN_UNLIKELY(m_diag != nullptr))
+                record_unfold_if_const(m_diag, e);
             return r;
         }
     }
@@ -417,19 +425,11 @@ LEAN_NOINLINE optional<expr> type_checker::reduce_recursor(expr const & e, bool 
                                                 [&](expr const & e) { return infer(e); },
                                                 [&](expr const & e1, expr const & e2) { return is_def_eq(e1, e2); },
                                                 [&](expr const & e) { return is_prop(e); })) {
+        if (LEAN_UNLIKELY(m_diag != nullptr))
+            record_unfold_if_const(m_diag, e);
         return r;
     }
     return none_expr();
-}
-
-LEAN_COLD_NOINLINE expr type_checker::whnf_fvar(expr const & e, bool cheap_rec, bool cheap_proj) {
-    if (optional<local_decl> decl = m_lctx.find_local_decl(e)) {
-        if (optional<expr> const & v = decl->get_value()) {
-            /* zeta-reduction */
-            return whnf_core(*v, cheap_rec, cheap_proj);
-        }
-    }
-    return e;
 }
 
 /* Auxiliary method for `reduce_proj` */
@@ -478,28 +478,14 @@ LEAN_NOINLINE static bool is_let_fvar(local_ctx const & lctx, expr const & e) {
     }
 }
 
-LEAN_COLD_NOINLINE static void record_unfold_if_const(diagnostics * diag, expr const & e) {
-    auto f = get_app_fn(e);
-    if (is_constant(f))
-        diag->record_unfold(const_name(f));
-}
-
 LEAN_NOINLINE static void whnf_core_cache_insert(expr_map<expr> & cache, expr const & e, expr const & r) {
     cache.insert(mk_pair(e, r));
 }
 
-LEAN_NOINLINE optional<expr> type_checker::whnf_core_reduce_rec(expr const & e, bool cheap_rec, bool cheap_proj) {
-    if (auto r = reduce_recursor(e, cheap_rec, cheap_proj)) {
-        if (LEAN_UNLIKELY(m_diag != nullptr))
-            record_unfold_if_const(m_diag, e);
-        return r;
-    }
-    return none_expr();
-}
-
 /* Outlined so `buffer<expr> args` and recursor reduction never inflate `whnf_core`'s
-   shadow-stack frame or EH landing pads on non-App / cache-hit calls. */
-LEAN_NOINLINE expr type_checker::whnf_core_app(expr const & e, bool cheap_rec, bool cheap_proj) {
+   shadow-stack frame or EH landing pads on non-App / cache-hit calls, and so `args`
+   is destroyed before `whnf_core` iterates to the returned next expression. */
+LEAN_NOINLINE optional<expr> type_checker::whnf_core_app_step(expr const & e, bool cheap_rec, bool cheap_proj, bool & should_cache) {
     buffer<expr> args;
     expr f0 = get_app_rev_args(e, args);
     expr f = whnf_core(f0, cheap_rec, cheap_proj);
@@ -511,25 +497,20 @@ LEAN_NOINLINE expr type_checker::whnf_core_app(expr const & e, bool cheap_rec, b
             m++;
         }
         lean_assert(m <= num_args);
-        expr r = whnf_core(mk_rev_app(instantiate(binding_body(f), m, args.data() + (num_args - m)), num_args - m, args.data()),
-                           cheap_rec, cheap_proj);
-        if (!cheap_rec && !cheap_proj) {
-            whnf_core_cache_insert(m_st->m_whnf_core, e, r);
-        }
-        return r;
+        should_cache = !cheap_rec && !cheap_proj;
+        return some_expr(mk_rev_app(instantiate(binding_body(f), m, args.data() + (num_args - m)), num_args - m, args.data()));
     }
     if (f == f0) {
-        if (auto rec_r = whnf_core_reduce_rec(e, cheap_rec, cheap_proj)) {
+        if (auto rec_r = reduce_recursor(e, cheap_rec, cheap_proj)) {
             /* iota-reduction and quotient reduction rules */
-            return whnf_core(*rec_r, cheap_rec, cheap_proj);
+            should_cache = false;
+            return rec_r;
         }
-        return e;
+        should_cache = false;
+        return none_expr();
     }
-    expr r = whnf_core(mk_rev_app(f, args.size(), args.data()), cheap_rec, cheap_proj);
-    if (!cheap_rec && !cheap_proj) {
-        whnf_core_cache_insert(m_st->m_whnf_core, e, r);
-    }
-    return r;
+    should_cache = !cheap_rec && !cheap_proj;
+    return some_expr(mk_rev_app(f, args.size(), args.data()));
 }
 
 /** \brief Weak head normal form core procedure. It does not perform delta reduction nor normalization extensions.
@@ -537,61 +518,89 @@ LEAN_NOINLINE expr type_checker::whnf_core_app(expr const & e, bool cheap_rec, b
     We also do not cache results. */
 expr type_checker::whnf_core(expr const & e, bool cheap_rec, bool cheap_proj) {
     scope_rec_depth guard;
-    check_system("type checker: whnf", /* do_check_interrupted */ true);
+    expr cur = e;
+    std::vector<expr> cache_keys;
+    auto finish = [&](expr const & r) -> expr {
+        for (size_t i = cache_keys.size(); i-- > 0;) {
+            whnf_core_cache_insert(m_st->m_whnf_core, cache_keys[i], r);
+        }
+        return r;
+    };
 
-    // handle easy cases
-    switch (e.kind()) {
-    case expr_kind::BVar: case expr_kind::Sort:  case expr_kind::MVar:
-    case expr_kind::Pi:   case expr_kind::Const: case expr_kind::Lambda:
-    case expr_kind::Lit:
-        return e;
-    case expr_kind::MData:
-        return whnf_core(mdata_expr(e), cheap_rec, cheap_proj);
-    case expr_kind::FVar:
-        if (is_let_fvar(m_lctx, e))
+    while (true) {
+        check_system("type checker: whnf", /* do_check_interrupted */ true);
+
+        // handle easy cases
+        switch (cur.kind()) {
+        case expr_kind::BVar: case expr_kind::Sort:  case expr_kind::MVar:
+        case expr_kind::Pi:   case expr_kind::Const: case expr_kind::Lambda:
+        case expr_kind::Lit:
+            return finish(cur);
+        case expr_kind::MData:
+            cur = mdata_expr(cur);
+            continue;
+        case expr_kind::FVar:
+            if (is_let_fvar(m_lctx, cur))
+                break;
+            else
+                return finish(cur);
+        case expr_kind::App: case expr_kind::Let:
+        case expr_kind::Proj:
             break;
-        else
-            return e;
-    case expr_kind::App: case expr_kind::Let:
-    case expr_kind::Proj:
-        break;
-    }
+        }
 
-    // check cache
-    auto it = m_st->m_whnf_core.find(e);
-    if (it != m_st->m_whnf_core.end())
-        return it->second;
+        // check cache
+        auto it = m_st->m_whnf_core.find(cur);
+        if (it != m_st->m_whnf_core.end())
+            return finish(it->second);
 
-    // do the actual work (keep hot dispatcher free of buffer<expr> and outer expr r)
-    switch (e.kind()) {
-    case expr_kind::BVar:  case expr_kind::Sort:  case expr_kind::MVar:
-    case expr_kind::Pi:    case expr_kind::Const: case expr_kind::Lambda:
-    case expr_kind::Lit:   case expr_kind::MData:
+        // do the actual work (keep hot dispatcher free of buffer<expr> and outer expr r)
+        switch (cur.kind()) {
+        case expr_kind::BVar:  case expr_kind::Sort:  case expr_kind::MVar:
+        case expr_kind::Pi:    case expr_kind::Const: case expr_kind::Lambda:
+        case expr_kind::Lit:   case expr_kind::MData:
+            lean_unreachable(); // LCOV_EXCL_LINE
+        case expr_kind::FVar:
+            if (optional<local_decl> decl = m_lctx.find_local_decl(cur)) {
+                if (optional<expr> const & v = decl->get_value()) {
+                    /* zeta-reduction */
+                    cur = *v;
+                    continue;
+                }
+            }
+            return finish(cur);
+        case expr_kind::Proj:
+            if (auto m = reduce_proj(cur, cheap_rec, cheap_proj)) {
+                if (!cheap_rec && !cheap_proj) {
+                    cache_keys.push_back(cur);
+                }
+                cur = *m;
+                continue;
+            }
+            if (!cheap_rec && !cheap_proj) {
+                whnf_core_cache_insert(m_st->m_whnf_core, cur, cur);
+            }
+            return finish(cur);
+        case expr_kind::App: {
+            bool should_cache = false;
+            if (auto next_cur = whnf_core_app_step(cur, cheap_rec, cheap_proj, should_cache)) {
+                if (should_cache) {
+                    cache_keys.push_back(cur);
+                }
+                cur = *next_cur;
+                continue;
+            }
+            return finish(cur);
+        }
+        case expr_kind::Let:
+            if (!cheap_rec && !cheap_proj) {
+                cache_keys.push_back(cur);
+            }
+            cur = instantiate(let_body(cur), let_value(cur));
+            continue;
+        }
         lean_unreachable(); // LCOV_EXCL_LINE
-    case expr_kind::FVar:
-        return whnf_fvar(e, cheap_rec, cheap_proj);
-    case expr_kind::Proj: {
-        expr r;
-        if (auto m = reduce_proj(e, cheap_rec, cheap_proj))
-            r = whnf_core(*m, cheap_rec, cheap_proj);
-        else
-            r = e;
-        if (!cheap_rec && !cheap_proj) {
-            whnf_core_cache_insert(m_st->m_whnf_core, e, r);
-        }
-        return r;
     }
-    case expr_kind::App:
-        return whnf_core_app(e, cheap_rec, cheap_proj);
-    case expr_kind::Let: {
-        expr r = whnf_core(instantiate(let_body(e), let_value(e)), cheap_rec, cheap_proj);
-        if (!cheap_rec && !cheap_proj) {
-            whnf_core_cache_insert(m_st->m_whnf_core, e, r);
-        }
-        return r;
-    }
-    }
-    lean_unreachable(); // LCOV_EXCL_LINE
 }
 
 /** \brief Return some definition \c d iff \c e is a target for delta-reduction, and the given definition is the one
