@@ -253,6 +253,15 @@ export const buildPublishPlan = (options: {
 const defaultAwsExecutor: AwsExecutor = (args) =>
   execFileSync('aws', [...args], { encoding: 'utf8' });
 
+/** 判定 S3 head-object 错误消息是否为明确的 404/NoSuchKey，避免 5xx 或 RequestId 含 404 子串被误判。 */
+export const isS3NotFoundMessage = (message: string): boolean => {
+  if (/(?:^|\D)5\d\d(?:\D|$)/.test(message)) return false;
+  return (
+    /^\s*404\s*$/.test(message) ||
+    /\(\s*404\s*\)|\b(?:HTTP|status)\s*:?\s*404\b|\bNoSuchKey\b|\bNot\s*Found\b/i.test(message)
+  );
+};
+
 /** 幂等上传资产到 R2（远端 ContentLength + Metadata.sha256 均命中时跳过）。 */
 export const uploadPlanToR2 = (options: {
   readonly entries: readonly UploadEntry[];
@@ -298,7 +307,7 @@ export const uploadPlanToR2 = (options: {
           };
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
-          if (/404|NoSuchKey|Not Found/i.test(message)) return null;
+          if (isS3NotFoundMessage(message)) return null;
           throw new Error(`${key} S3 head-object 失败: ${message}`, { cause: error });
         }
       },
@@ -483,8 +492,12 @@ export const verifyModelScopeHeadAsset = (options: {
   if (!Number.isSafeInteger(options.entry.bytes) || options.entry.bytes < 0) {
     throw new Error(`${options.entry.name} 预期字节数非法: ${String(options.entry.bytes)}`);
   }
+  const canonicalPrefix = normalizeReleasePath(options.prefix, {
+    label: 'prefix',
+    stripTrailingSlash: true,
+  });
   const execCmdBuffer = options.execCmdBuffer ?? defaultBinaryCmdExecutor;
-  const raw = execCmdBuffer('git', ['show', `HEAD:${options.prefix}/${options.entry.name}`], {
+  const raw = execCmdBuffer('git', ['show', `HEAD:${canonicalPrefix}/${options.entry.name}`], {
     cwd: options.workDir,
     env: options.env,
     maxBuffer: Math.max(MIN_GIT_SHOW_MAX_BUFFER, options.entry.bytes + 1024),
@@ -531,6 +544,10 @@ export const uploadPlanToModelScope = (options: {
       : defaultBinaryCmdExecutor);
   const log = options.log ?? ((line: string) => console.log(line));
   const retry = options.retry ?? {};
+  const canonicalPrefix = normalizeReleasePath(options.prefix, {
+    label: 'prefix',
+    stripTrailingSlash: true,
+  });
   const route = resolveReleaseRoute(options.ref ?? '');
   const branch = options.branch ?? route.branch;
   const seenNames = new Set<string>();
@@ -544,7 +561,7 @@ export const uploadPlanToModelScope = (options: {
   if (options.dryRun) {
     for (const entry of options.entries) {
       log(
-        `dry-run modelscope://${options.repo}/${options.prefix}/${entry.name} (${entry.bytes} bytes)`,
+        `dry-run modelscope://${options.repo}/${canonicalPrefix}/${entry.name} (${entry.bytes} bytes)`,
       );
     }
     return { copied: options.entries.length, pushed: false };
@@ -609,7 +626,7 @@ export const uploadPlanToModelScope = (options: {
   const attrPath = path.join(options.workDir, '.gitattributes');
   ensureLfsGitattributes(attrPath);
 
-  const prefixDir = resolveContainedFile(options.workDir, options.prefix, 'prefix', true);
+  const prefixDir = resolveContainedFile(options.workDir, canonicalPrefix, 'prefix', true);
   // 清理历史误落在 `<prefix>/extensions/<extensionId>` 下的重复子目录，保持与前端 `assetSources()` 扁平布局一致。
   const staleNestedDir = resolveContainedFile(
     prefixDir,
@@ -634,7 +651,7 @@ export const uploadPlanToModelScope = (options: {
       if (verdict === 'skip') continue;
       if (verdict === 'conflict') {
         throw new Error(
-          `${options.prefix}/${entry.name} 已存在且字节/哈希不一致，拒绝原地覆盖不可变对象`,
+          `${canonicalPrefix}/${entry.name} 已存在且字节/哈希不一致，拒绝原地覆盖不可变对象`,
         );
       }
     }
@@ -649,7 +666,7 @@ export const uploadPlanToModelScope = (options: {
   );
   const status = execCmd('git', ['status', '--porcelain'], { cwd: options.workDir, env });
   if (!status.trim()) {
-    log(`modelscope: ${options.prefix} (${options.extensionId}) 已最新，无需提交`);
+    log(`modelscope: ${canonicalPrefix} (${options.extensionId}) 已最新，无需提交`);
     return { copied: options.entries.length, pushed: false };
   }
 
@@ -661,7 +678,7 @@ export const uploadPlanToModelScope = (options: {
         [
           'commit',
           '-m',
-          `assets: ${options.prefix} ${options.extensionId} (${options.entries.length} files)`,
+          `assets: ${canonicalPrefix} ${options.extensionId} (${options.entries.length} files)`,
         ],
         { cwd: options.workDir, env },
       ),
@@ -694,7 +711,7 @@ export const uploadPlanToModelScope = (options: {
   );
   for (const entry of options.entries) {
     verifyModelScopeHeadAsset({
-      prefix: options.prefix,
+      prefix: canonicalPrefix,
       entry,
       workDir: options.workDir,
       env,
@@ -702,7 +719,7 @@ export const uploadPlanToModelScope = (options: {
     });
   }
   log(
-    `modelscope: uploaded ${options.repo}/${options.prefix} (${options.extensionId}, ${options.entries.length} files)`,
+    `modelscope: uploaded ${options.repo}/${canonicalPrefix} (${options.extensionId}, ${options.entries.length} files)`,
   );
   return { copied: options.entries.length, pushed: true };
 };

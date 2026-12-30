@@ -15,6 +15,7 @@ import {
   prepareDistFromPackedRuntime,
   prepareHelperModules,
   resolveDistManifestPath,
+  runChromeCrossDiff,
   runCrossDiffSuite,
   runNativeCase,
 } from './cross-platform-diff.ts';
@@ -317,5 +318,92 @@ describe('cross-platform-diff CLI 与准备工作', () => {
     );
     expect(failReport.failed).toBe(1);
     expect(failReport.cases[0]?.mismatches[0]).toContain('Chrome 未返回');
+  });
+
+  it('runChromeCrossDiff 在浏览器启动失败或 browser.close() 抛错时仍关闭本地 HTTP 服务', async () => {
+    const dir = makeTempDir();
+    const distDir = join(dir, 'dist');
+    mkdirSync(distDir);
+    writeFileSync(join(distDir, 'olean-manifest.json'), JSON.stringify(['Init.olean']));
+
+    const cases = selectCrossDiffCases('init', ['init_platform_64bit']);
+    const opts = {
+      gluePath: '/lean-adapted-proxy.mjs',
+      manifestPath: '/olean-manifest.json',
+      timeoutMs: 5_000,
+    };
+
+    // 1) chromium.launch 失败时，已监听的静态服务器仍必须关闭
+    let serverClosedOnLaunchFail = false;
+    await expect(
+      runChromeCrossDiff(distDir, [], cases, undefined, opts, {
+        createServer: (serverOpts) => {
+          const srv = createCrossDiffStaticServer(serverOpts);
+          srv.once('close', () => {
+            serverClosedOnLaunchFail = true;
+          });
+          return srv;
+        },
+        launchBrowser: async () => {
+          throw new Error('chrome binary missing');
+        },
+      }),
+    ).rejects.toThrow('chrome binary missing');
+    expect(serverClosedOnLaunchFail).toBe(true);
+
+    // 2) page.goto 失败且 browser.close() 也抛错时，静态服务器仍关闭且保留原始主错误
+    let serverClosedOnDoubleFail = false;
+    await expect(
+      runChromeCrossDiff(distDir, [], cases, undefined, opts, {
+        createServer: (serverOpts) => {
+          const srv = createCrossDiffStaticServer(serverOpts);
+          srv.once('close', () => {
+            serverClosedOnDoubleFail = true;
+          });
+          return srv;
+        },
+        launchBrowser: (async () => ({
+          newPage: async () => ({
+            on: () => {},
+            once: () => {},
+            goto: async () => {
+              throw new Error('navigation failed');
+            },
+          }),
+          close: async () => {
+            throw new Error('close exploded');
+          },
+        })) as never,
+      }),
+    ).rejects.toThrow('navigation failed');
+    expect(serverClosedOnDoubleFail).toBe(true);
+
+    // 3) 主流程成功但 browser.close() 抛错时，静态服务器仍关闭并透传 close 异常
+    let serverClosedOnCloseFail = false;
+    await expect(
+      runChromeCrossDiff(distDir, [], cases, undefined, opts, {
+        createServer: (serverOpts) => {
+          const srv = createCrossDiffStaticServer(serverOpts);
+          srv.once('close', () => {
+            serverClosedOnCloseFail = true;
+          });
+          return srv;
+        },
+        launchBrowser: (async () => ({
+          newPage: async () => ({
+            on: () => {},
+            once: () => {},
+            goto: async () => {},
+            waitForFunction: async () => {},
+            evaluate: async () => ({ crossDiffResults: [] }),
+            close: async () => {},
+          }),
+          close: async () => {
+            throw new Error('close exploded on success');
+          },
+        })) as never,
+      }),
+    ).rejects.toThrow('close exploded on success');
+    expect(serverClosedOnCloseFail).toBe(true);
   });
 });

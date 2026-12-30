@@ -6,6 +6,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildPublishPlan,
+  isS3NotFoundMessage,
   deriveModelScopePrefix,
   parseArgs,
   resolvePublishR2Bucket,
@@ -727,5 +728,106 @@ describe('verifyModelScopeHeadAsset', () => {
     expect(() => parseArgs(['--artifact-dir', '/tmp/a', '--target', 'modelscpoe'])).toThrow(
       /--target/,
     );
+  });
+
+  it('isS3NotFoundMessage 仅放行明确 404/NoSuchKey，拒绝 5xx 与含 404 子串的 RequestId/端口', () => {
+    expect(isS3NotFoundMessage('404')).toBe(true);
+    expect(isS3NotFoundMessage('  404  ')).toBe(true);
+    expect(isS3NotFoundMessage('An error occurred (404) when calling HeadObject: Not Found')).toBe(
+      true,
+    );
+    expect(isS3NotFoundMessage('HTTP status: 404')).toBe(true);
+    expect(isS3NotFoundMessage('NoSuchKey: The specified key does not exist')).toBe(true);
+
+    // 5xx 或 RequestId / 端口号中碰巧出现 404 不得被误判为对象不存在
+    expect(isS3NotFoundMessage('HTTP 503 Service Unavailable (RequestId: 170404992)')).toBe(false);
+    expect(isS3NotFoundMessage('500 InternalError: Not Found upstream gateway')).toBe(false);
+    expect(isS3NotFoundMessage('connect ECONNREFUSED 127.0.0.1:4040')).toBe(false);
+    expect(isS3NotFoundMessage('RequestId: 170404992 timed out')).toBe(false);
+
+    // 集成验证：uploadPlanToR2 在 head-object 返回 503 + RequestId 含 404 时 fail-closed 抛错而不静默覆盖上传
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'publish-r2-503-'));
+    tempDirs.push(dir);
+    const packDir = path.join(dir, 'pack');
+    mkdirSync(packDir, { recursive: true });
+    const bytes = Buffer.from('immutable-pack-bytes');
+    const digest = sha256(bytes);
+    writeFileSync(path.join(packDir, 'demo.bin'), bytes);
+    writeFileSync(
+      path.join(packDir, 'extensions.json'),
+      JSON.stringify([
+        {
+          id: 'mathlib-full',
+          label: 'Mathlib 全量',
+          requires: ['std'],
+          assets: [
+            {
+              name: 'demo.bin',
+              source: 'demo.bin',
+              key: 'wasm-lean4/4.36.0-wasm64/extensions/demo.bin',
+              bytes: bytes.byteLength,
+              sha256: digest,
+              contentType: 'application/octet-stream',
+            },
+          ],
+        },
+      ]),
+    );
+    const plan = buildPublishPlan({ artifactDir: dir });
+    const awsCalls: string[][] = [];
+    expect(() =>
+      uploadPlanToR2({
+        entries: plan.uploadEntries,
+        bucket: 'qedium-assets',
+        endpoint: 'https://r2.example.invalid',
+        execAws: (args) => {
+          awsCalls.push([...args]);
+          throw new Error('HTTP 503 Service Unavailable (RequestId: 170404992)');
+        },
+        log: () => {},
+        retry: { attempts: 1, sleep: () => {} },
+      }),
+    ).toThrow(/S3 head-object 失败/);
+    expect(awsCalls.every((args) => args.includes('head-object'))).toBe(true);
+  });
+
+  it('verifyModelScopeHeadAsset 与 uploadPlanToModelScope 对带尾斜杠 prefix 归一化后再拼 git show', () => {
+    const binary = Buffer.from([0x01, 0x02, 0x03, 0x04]);
+    const digest = sha256(binary);
+    const seenSpecs: string[] = [];
+    verifyModelScopeHeadAsset({
+      prefix: 'wasm-lean4/4.36.0-wasm64/',
+      entry: { name: 'demo.bin', bytes: binary.byteLength, sha256: digest },
+      workDir: os.tmpdir(),
+      execCmdBuffer: (_cmd, args) => {
+        seenSpecs.push(args[1] ?? '');
+        return binary;
+      },
+    });
+    expect(seenSpecs).toEqual(['HEAD:wasm-lean4/4.36.0-wasm64/demo.bin']);
+
+    // dry-run 日志也使用归一化后的 prefix，不出现双斜杠
+    const logs: string[] = [];
+    uploadPlanToModelScope({
+      entries: [
+        {
+          name: 'demo.bin',
+          filePath: path.join(os.tmpdir(), 'demo.bin'),
+          key: 'wasm-lean4/4.36.0-wasm64/demo.bin',
+          bytes: binary.byteLength,
+          sha256: digest,
+          contentType: 'application/octet-stream',
+        },
+      ],
+      extensionId: 'mathlib-full',
+      repo: 'HQZMSu/lean4-assets',
+      prefix: 'wasm-lean4/4.36.0-wasm64/',
+      workDir: os.tmpdir(),
+      token: '',
+      dryRun: true,
+      log: (line) => logs.push(line),
+    });
+    expect(logs[0]).toContain('modelscope://HQZMSu/lean4-assets/wasm-lean4/4.36.0-wasm64/demo.bin');
+    expect(logs[0]).not.toContain('//demo.bin');
   });
 });
