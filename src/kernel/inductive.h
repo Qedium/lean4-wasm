@@ -82,7 +82,7 @@ inline expr to_cnstr_when_structure(environment const & env, name const & induct
 /* Outlined so `major_args` does not reserve stack space across the recursive `whnf(major)` call. */
 LEAN_NOINLINE inline optional<expr> inductive_reduce_rec_apply_rule(
     expr const & rec_fn, constant_info const & rec_info, recursor_val const & rec_val,
-    unsigned major_idx, buffer<expr> const & rec_args, expr const & major) {
+    unsigned major_idx, expr const * rec_args, unsigned num_rec_args, expr const & major) {
     optional<recursor_rule> rule = get_rec_rule_for(rec_val, major);
     if (!rule) return none_expr();
     buffer<expr> major_args;
@@ -91,19 +91,25 @@ LEAN_NOINLINE inline optional<expr> inductive_reduce_rec_apply_rule(
     if (length(const_levels(rec_fn)) != length(rec_info.get_lparams())) return none_expr();
     expr rhs = instantiate_lparams(rule->get_rhs(), rec_info.get_lparams(), const_levels(rec_fn));
     /* apply parameters, motives and minor premises from recursor application. */
-    rhs      = mk_app(rhs, rec_val.get_nparams() + rec_val.get_nmotives() + rec_val.get_nminors(), rec_args.data());
+    rhs      = mk_app(rhs, rec_val.get_nparams() + rec_val.get_nmotives() + rec_val.get_nminors(), rec_args);
     /* The number of parameters in the constructor is not necessarily
        equal to the number of parameters in the recursor when we have
        nested inductive types. */
     unsigned nparams = major_args.size() - rule->get_nfields();
     /* apply fields from major premise */
     rhs      = mk_app(rhs, rule->get_nfields(), major_args.data() + nparams);
-    if (rec_args.size() > major_idx + 1) {
+    if (num_rec_args > major_idx + 1) {
         /* recursor application has more arguments after major premise */
-        unsigned nextra = rec_args.size() - major_idx - 1;
-        rhs = mk_app(rhs, nextra, rec_args.data() + major_idx + 1);
+        unsigned nextra = num_rec_args - major_idx - 1;
+        rhs = mk_app(rhs, nextra, rec_args + major_idx + 1);
     }
     return some_expr(rhs);
+}
+
+inline optional<expr> inductive_reduce_rec_apply_rule(
+    expr const & rec_fn, constant_info const & rec_info, recursor_val const & rec_val,
+    unsigned major_idx, buffer<expr> const & rec_args, expr const & major) {
+    return inductive_reduce_rec_apply_rule(rec_fn, rec_info, rec_val, major_idx, rec_args.data(), rec_args.size(), major);
 }
 
 template<typename WHNF, typename INFER, typename IS_DEF_EQ, typename IS_PROP>
