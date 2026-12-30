@@ -4,6 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 
 Author: Leonardo de Moura
 */
+#include <optional>
 #include <utility>
 #include <vector>
 #include <limits>
@@ -410,26 +411,71 @@ LEAN_COLD_NOINLINE static void record_unfold_if_const(diagnostics * diag, expr c
         diag->record_unfold(const_name(f));
 }
 
-/** \brief Apply normalizer extensions to \c e.
-    If `cheap == true`, then we don't perform delta-reduction when reducing major premise. */
-LEAN_NOINLINE optional<expr> type_checker::reduce_recursor(expr const & e, bool cheap_rec, bool cheap_proj) {
-    if (env().is_quot_initialized()) {
-        if (optional<expr> r = quot_reduce_rec(e, [&](expr const & e) { return whnf(e); })) {
-            if (LEAN_UNLIKELY(m_diag != nullptr))
-                record_unfold_if_const(m_diag, e);
-            return r;
-        }
+namespace {
+/* Hard cap on explicit `whnf -> inductive_reduce_rec -> whnf(major)` heap frames
+   (matching `c_max_eval_frames` in `src/library/ir_interpreter.cpp`). */
+static constexpr uint32_t c_max_whnf_rec_frames = 1u << 20;
+
+struct whnf_rec_frame {
+    expr              outer_cur;
+    expr              whnf_orig;
+    expr              rec_fn;
+    constant_info     rec_info;
+    std::vector<expr> rec_args;
+    uint32_t          major_idx;
+    uint32_t          key_base;
+    bool              cheap_rec;
+    bool              cheap_proj;
+    bool              from_whnf;
+};
+
+static inline std::vector<whnf_rec_frame> & tls_whnf_rec_frames() {
+    static thread_local std::vector<whnf_rec_frame> s_frames;
+    return s_frames;
+}
+
+static inline std::vector<expr> & tls_whnf_cache_keys() {
+    static thread_local std::vector<expr> s_keys;
+    return s_keys;
+}
+
+struct whnf_tls_guard {
+    std::vector<whnf_rec_frame> & frames;
+    std::vector<expr> &           cache_keys;
+    size_t                        base_frames;
+    size_t                        base_keys;
+
+    LEAN_COLD_NOINLINE void unwind() noexcept {
+        while (frames.size() > base_frames)
+            frames.pop_back();
+        while (cache_keys.size() > base_keys)
+            cache_keys.pop_back();
     }
-    if (optional<expr> r = inductive_reduce_rec(env(), e,
-                                                [&](expr const & e) { return cheap_rec ? whnf_core(e, cheap_rec, cheap_proj) : whnf(e); },
-                                                [&](expr const & e) { return infer(e); },
-                                                [&](expr const & e1, expr const & e2) { return is_def_eq(e1, e2); },
-                                                [&](expr const & e) { return is_prop(e); })) {
-        if (LEAN_UNLIKELY(m_diag != nullptr))
-            record_unfold_if_const(m_diag, e);
-        return r;
+
+    ~whnf_tls_guard() {
+        if (LEAN_UNLIKELY(frames.size() > base_frames || cache_keys.size() > base_keys))
+            unwind();
     }
-    return none_expr();
+};
+} // namespace
+
+LEAN_NOINLINE optional<expr> type_checker::finish_inductive_major(
+    expr const & rec_fn, constant_info const & rec_info,
+    unsigned major_idx, expr const * rec_args, unsigned num_rec_args,
+    expr major, bool cheap_rec, bool cheap_proj) {
+    recursor_val const & rec_val = rec_info.to_recursor_val();
+    if (is_nat_lit(major))
+        major = nat_lit_to_constructor(major);
+    else if (is_string_lit(major))
+        major = cheap_rec ? whnf_core(string_lit_to_constructor(major), cheap_rec, cheap_proj)
+                          : whnf(string_lit_to_constructor(major));
+    else
+        major = to_cnstr_when_structure(
+            env(), rec_val.get_major_induct(), major,
+            [&](expr const & x) { return cheap_rec ? whnf_core(x, cheap_rec, cheap_proj) : whnf(x); },
+            [&](expr const & x) { return infer(x); },
+            [&](expr const & x) { return is_prop(x); });
+    return inductive_reduce_rec_apply_rule(rec_fn, rec_info, rec_val, major_idx, rec_args, num_rec_args, major);
 }
 
 /* Auxiliary method for `reduce_proj` */
@@ -482,10 +528,41 @@ LEAN_NOINLINE static void whnf_core_cache_insert(expr_map<expr> & cache, expr co
     cache.insert(mk_pair(e, r));
 }
 
-/* Outlined so `buffer<expr> args` and recursor reduction never inflate `whnf_core`'s
+bool type_checker::try_whnf_fast_path(expr & e, expr & result) const {
+    while (is_mdata(e))
+        e = mdata_expr(e);
+    switch (e.kind()) {
+    case expr_kind::BVar:  case expr_kind::Sort: case expr_kind::MVar: case expr_kind::Pi:
+    case expr_kind::Lit:
+        result = e;
+        return true;
+    case expr_kind::FVar:
+        if (!is_let_fvar(m_lctx, e)) {
+            result = e;
+            return true;
+        }
+        break;
+    case expr_kind::Lambda: case expr_kind::App:
+    case expr_kind::Const:  case expr_kind::Let: case expr_kind::Proj:
+        break;
+    case expr_kind::MData:
+        lean_unreachable(); // LCOV_EXCL_LINE
+    }
+    auto it = m_st->m_whnf.find(e);
+    if (it != m_st->m_whnf.end()) {
+        result = it->second;
+        return true;
+    }
+    return false;
+}
+
+/* Outlined so `buffer<expr> args` and recursor reduction never inflate `whnf_core_impl`'s
    shadow-stack frame or EH landing pads on non-App / cache-hit calls, and so `args`
-   is destroyed before `whnf_core` iterates to the returned next expression. */
-LEAN_NOINLINE optional<expr> type_checker::whnf_core_app_step(expr const & e, bool cheap_rec, bool cheap_proj, bool & should_cache) {
+   is destroyed before `whnf_core_impl` iterates to the returned next expression. */
+LEAN_NOINLINE auto type_checker::whnf_core_app_step(
+    expr const & e, bool cheap_rec, bool cheap_proj,
+    bool from_whnf, expr const & whnf_orig, size_t key_base,
+    bool & should_cache, expr & out) -> whnf_app_step_status {
     buffer<expr> args;
     expr f0 = get_app_rev_args(e, args);
     expr f = whnf_core(f0, cheap_rec, cheap_proj);
@@ -498,61 +575,202 @@ LEAN_NOINLINE optional<expr> type_checker::whnf_core_app_step(expr const & e, bo
         }
         lean_assert(m <= num_args);
         should_cache = !cheap_rec && !cheap_proj;
-        return some_expr(mk_rev_app(instantiate(binding_body(f), m, args.data() + (num_args - m)), num_args - m, args.data()));
+        out = mk_rev_app(instantiate(binding_body(f), m, args.data() + (num_args - m)), num_args - m, args.data());
+        return whnf_app_step_status::Reduced;
     }
     if (f == f0) {
-        if (auto rec_r = reduce_recursor(e, cheap_rec, cheap_proj)) {
-            /* iota-reduction and quotient reduction rules */
-            should_cache = false;
-            return rec_r;
-        }
         should_cache = false;
-        return none_expr();
+        if (env().is_quot_initialized()) {
+            if (optional<expr> r = quot_reduce_rec(e, [&](expr const & x) { return whnf(x); })) {
+                if (LEAN_UNLIKELY(m_diag != nullptr))
+                    record_unfold_if_const(m_diag, e);
+                out = std::move(*r);
+                return whnf_app_step_status::Reduced;
+            }
+        }
+        expr const & rec_fn = get_app_fn(e);
+        if (!is_constant(rec_fn))
+            return whnf_app_step_status::NotReduced;
+        optional<constant_info> rec_info = env().find(const_name(rec_fn));
+        if (!rec_info || !rec_info->is_recursor())
+            return whnf_app_step_status::NotReduced;
+        recursor_val const & rec_val = rec_info->to_recursor_val();
+        unsigned major_idx = rec_val.get_major_idx();
+        if (major_idx >= args.size())
+            return whnf_app_step_status::NotReduced;
+        std::vector<expr> rec_args;
+        rec_args.reserve(args.size());
+        for (size_t i = args.size(); i-- > 0;)
+            rec_args.push_back(args[i]);
+        expr major = rec_args[major_idx];
+        if (rec_val.is_k()) {
+            major = to_cnstr_when_K(
+                env(), rec_val, major,
+                [&](expr const & x) { return cheap_rec ? whnf_core(x, cheap_rec, cheap_proj) : whnf(x); },
+                [&](expr const & x) { return infer(x); },
+                [&](expr const & x1, expr const & x2) { return is_def_eq(x1, x2); });
+        }
+        if (!cheap_rec) {
+            expr cached_major;
+            if (try_whnf_fast_path(major, cached_major)) {
+                if (auto rec_r = finish_inductive_major(rec_fn, *rec_info, major_idx,
+                                                        rec_args.data(), static_cast<unsigned>(rec_args.size()),
+                                                        std::move(cached_major), cheap_rec, cheap_proj)) {
+                    if (LEAN_UNLIKELY(m_diag != nullptr))
+                        record_unfold_if_const(m_diag, e);
+                    out = std::move(*rec_r);
+                    return whnf_app_step_status::Reduced;
+                }
+                return whnf_app_step_status::NotReduced;
+            }
+        }
+        auto & frames = tls_whnf_rec_frames();
+        if (LEAN_UNLIKELY(frames.size() >= c_max_whnf_rec_frames)) {
+            throw exception(sstream() << "type checker: whnf recursor frame stack limit ("
+                                      << c_max_whnf_rec_frames << ") exceeded; reduction is too deep");
+        }
+        if (LEAN_UNLIKELY(key_base > std::numeric_limits<uint32_t>::max())) {
+            throw exception("type checker: whnf cache key stack limit exceeded");
+        }
+        frames.push_back(whnf_rec_frame{
+            e,
+            from_whnf ? whnf_orig : expr(),
+            rec_fn,
+            *rec_info,
+            std::move(rec_args),
+            static_cast<uint32_t>(major_idx),
+            static_cast<uint32_t>(key_base),
+            cheap_rec,
+            cheap_proj,
+            from_whnf
+        });
+        out = std::move(major);
+        return whnf_app_step_status::NeedMajor;
     }
     should_cache = !cheap_rec && !cheap_proj;
-    return some_expr(mk_rev_app(f, args.size(), args.data()));
+    out = mk_rev_app(f, args.size(), args.data());
+    return whnf_app_step_status::Reduced;
 }
 
-/** \brief Weak head normal form core procedure. It does not perform delta reduction nor normalization extensions.
-    If `cheap == true`, then we don't perform delta-reduction when reducing major premise of recursors and projections.
-    We also do not cache results. */
-expr type_checker::whnf_core(expr const & e, bool cheap_rec, bool cheap_proj) {
-    scope_rec_depth guard;
+/** \brief Weak head normal form core procedure with an explicit re-entrant TLS heap-frame state
+    machine for the `whnf -> whnf_core -> inductive_reduce_rec -> whnf(major)` chain.
+    If `from_whnf == true`, also runs the enclosing `whnf` loop (`reduce_nat` / `unfold_definition`)
+    and populates `m_whnf`. */
+expr type_checker::whnf_core_impl(expr const & e, bool cheap_rec, bool cheap_proj, bool from_whnf) {
+    std::optional<scope_rec_depth> rec_guard;
+    rec_guard.emplace();
+    auto & frames = tls_whnf_rec_frames();
+    auto & cache_keys = tls_whnf_cache_keys();
+    const size_t base_frames = frames.size();
+    const size_t base_keys = cache_keys.size();
+    whnf_tls_guard tls_guard { frames, cache_keys, base_frames, base_keys };
+
     expr cur = e;
-    std::vector<expr> cache_keys;
-    auto finish = [&](expr const & r) -> expr {
-        for (size_t i = cache_keys.size(); i-- > 0;) {
-            whnf_core_cache_insert(m_st->m_whnf_core, cache_keys[i], r);
+    expr whnf_orig = from_whnf ? e : expr();
+    bool in_whnf = from_whnf;
+    size_t key_base = base_keys;
+
+    auto complete_frame = [&](expr r, expr & final_out) -> bool {
+        while (true) {
+            while (cache_keys.size() > key_base) {
+                whnf_core_cache_insert(m_st->m_whnf_core, cache_keys.back(), r);
+                cache_keys.pop_back();
+            }
+            if (in_whnf) {
+                /* Release `scope_rec_depth` before `reduce_nat`/`unfold_definition`, matching
+                   pre-FSM `whnf` (which exited `whnf_core` before calling them). Otherwise
+                   recursive `reduce_nat -> whnf(arg)` calls accumulate `g_rec_depth` and trip
+                   `maxRecDepth` before `maxHeartbeats` (e.g. `fib 10000`). */
+                rec_guard.reset();
+                if (auto v = reduce_nat(r)) {
+                    m_st->m_whnf.insert(mk_pair(whnf_orig, *v));
+                    r = std::move(*v);
+                    if (frames.size() > base_frames)
+                        rec_guard.emplace();
+                } else if (auto next_t = unfold_definition(r)) {
+                    rec_guard.emplace();
+                    cur = std::move(*next_t);
+                    return true;
+                } else {
+                    m_st->m_whnf.insert(mk_pair(whnf_orig, r));
+                    if (frames.size() > base_frames)
+                        rec_guard.emplace();
+                }
+            }
+            if (frames.size() == base_frames) {
+                final_out = std::move(r);
+                return false;
+            }
+            const uint32_t fi = static_cast<uint32_t>(frames.size() - 1);
+            expr outer_cur             = std::move(frames[fi].outer_cur);
+            expr outer_whnf_orig       = std::move(frames[fi].whnf_orig);
+            expr rec_fn                = std::move(frames[fi].rec_fn);
+            constant_info rec_info     = std::move(frames[fi].rec_info);
+            std::vector<expr> rec_args = std::move(frames[fi].rec_args);
+            const unsigned major_idx   = frames[fi].major_idx;
+            const size_t outer_key_base = frames[fi].key_base;
+            const bool outer_cheap_rec  = frames[fi].cheap_rec;
+            const bool outer_cheap_proj = frames[fi].cheap_proj;
+            const bool outer_in_whnf    = frames[fi].from_whnf;
+            frames.pop_back();
+
+            optional<expr> rec_r = finish_inductive_major(
+                rec_fn, rec_info, major_idx,
+                rec_args.data(), static_cast<unsigned>(rec_args.size()),
+                std::move(r), outer_cheap_rec, outer_cheap_proj);
+
+            cheap_rec  = outer_cheap_rec;
+            cheap_proj = outer_cheap_proj;
+            in_whnf    = outer_in_whnf;
+            whnf_orig  = std::move(outer_whnf_orig);
+            key_base   = outer_key_base;
+
+            if (rec_r) {
+                if (LEAN_UNLIKELY(m_diag != nullptr))
+                    record_unfold_if_const(m_diag, outer_cur);
+                cur = std::move(*rec_r);
+                return true;
+            }
+            r = std::move(outer_cur);
         }
-        return r;
     };
 
+    expr final_out;
     while (true) {
         check_system("type checker: whnf", /* do_check_interrupted */ true);
 
         // handle easy cases
+        bool is_done = false;
         switch (cur.kind()) {
         case expr_kind::BVar: case expr_kind::Sort:  case expr_kind::MVar:
         case expr_kind::Pi:   case expr_kind::Const: case expr_kind::Lambda:
         case expr_kind::Lit:
-            return finish(cur);
+            is_done = true;
+            break;
         case expr_kind::MData:
             cur = mdata_expr(cur);
             continue;
         case expr_kind::FVar:
-            if (is_let_fvar(m_lctx, cur))
-                break;
-            else
-                return finish(cur);
+            if (!is_let_fvar(m_lctx, cur))
+                is_done = true;
+            break;
         case expr_kind::App: case expr_kind::Let:
         case expr_kind::Proj:
             break;
         }
+        if (is_done) {
+            if (complete_frame(std::move(cur), final_out))
+                continue;
+            return final_out;
+        }
 
         // check cache
         auto it = m_st->m_whnf_core.find(cur);
-        if (it != m_st->m_whnf_core.end())
-            return finish(it->second);
+        if (it != m_st->m_whnf_core.end()) {
+            if (complete_frame(it->second, final_out))
+                continue;
+            return final_out;
+        }
 
         // do the actual work (keep hot dispatcher free of buffer<expr> and outer expr r)
         switch (cur.kind()) {
@@ -568,7 +786,9 @@ expr type_checker::whnf_core(expr const & e, bool cheap_rec, bool cheap_proj) {
                     continue;
                 }
             }
-            return finish(cur);
+            if (complete_frame(std::move(cur), final_out))
+                continue;
+            return final_out;
         case expr_kind::Proj:
             if (auto m = reduce_proj(cur, cheap_rec, cheap_proj)) {
                 if (!cheap_rec && !cheap_proj) {
@@ -580,17 +800,38 @@ expr type_checker::whnf_core(expr const & e, bool cheap_rec, bool cheap_proj) {
             if (!cheap_rec && !cheap_proj) {
                 whnf_core_cache_insert(m_st->m_whnf_core, cur, cur);
             }
-            return finish(cur);
+            if (complete_frame(std::move(cur), final_out))
+                continue;
+            return final_out;
         case expr_kind::App: {
             bool should_cache = false;
-            if (auto next_cur = whnf_core_app_step(cur, cheap_rec, cheap_proj, should_cache)) {
+            expr out;
+            whnf_app_step_status st = whnf_core_app_step(
+                cur, cheap_rec, cheap_proj, in_whnf, whnf_orig, key_base, should_cache, out);
+            if (st == whnf_app_step_status::Reduced) {
                 if (should_cache) {
                     cache_keys.push_back(cur);
                 }
-                cur = *next_cur;
+                cur = std::move(out);
                 continue;
             }
-            return finish(cur);
+            if (st == whnf_app_step_status::NeedMajor) {
+                key_base = cache_keys.size();
+                if (cheap_rec) {
+                    in_whnf = false;
+                    whnf_orig = expr();
+                } else {
+                    in_whnf = true;
+                    whnf_orig = out;
+                    cheap_rec = false;
+                    cheap_proj = false;
+                }
+                cur = std::move(out);
+                continue;
+            }
+            if (complete_frame(std::move(cur), final_out))
+                continue;
+            return final_out;
         }
         case expr_kind::Let:
             if (!cheap_rec && !cheap_proj) {
@@ -601,6 +842,13 @@ expr type_checker::whnf_core(expr const & e, bool cheap_rec, bool cheap_proj) {
         }
         lean_unreachable(); // LCOV_EXCL_LINE
     }
+}
+
+/** \brief Weak head normal form core procedure. It does not perform delta reduction nor normalization extensions.
+    If `cheap == true`, then we don't perform delta-reduction when reducing major premise of recursors and projections.
+    We also do not cache results. */
+expr type_checker::whnf_core(expr const & e, bool cheap_rec, bool cheap_proj) {
+    return whnf_core_impl(e, cheap_rec, cheap_proj, /* from_whnf */ false);
 }
 
 /** \brief Return some definition \c d iff \c e is a target for delta-reduction, and the given definition is the one
@@ -798,42 +1046,11 @@ LEAN_NOINLINE optional<expr> type_checker::reduce_nat(expr const & e) {
 
 /** \brief Put expression \c t in weak head normal form */
 expr type_checker::whnf(expr const & e) {
-    // Do not cache easy cases
-    switch (e.kind()) {
-    case expr_kind::BVar:  case expr_kind::Sort: case expr_kind::MVar: case expr_kind::Pi:
-    case expr_kind::Lit:
-        return e;
-    case expr_kind::MData:
-        return whnf(mdata_expr(e));
-    case expr_kind::FVar:
-        if (is_let_fvar(m_lctx, e))
-            break;
-        else
-            return e;
-    case expr_kind::Lambda: case expr_kind::App:
-    case expr_kind::Const:  case expr_kind::Let: case expr_kind::Proj:
-        break;
-    }
-
-    // check cache
-    auto it = m_st->m_whnf.find(e);
-    if (it != m_st->m_whnf.end())
-        return it->second;
-
-    expr t = e;
-    while (true) {
-        expr t1 = whnf_core(t);
-        if (auto v = reduce_nat(t1)) {
-            m_st->m_whnf.insert(mk_pair(e, *v));
-            return *v;
-        } else if (auto next_t = unfold_definition(t1)) {
-            t = *next_t;
-        } else {
-            auto r = t1;
-            m_st->m_whnf.insert(mk_pair(e, r));
-            return r;
-        }
-    }
+    expr cur = e;
+    expr cached;
+    if (try_whnf_fast_path(cur, cached))
+        return cached;
+    return whnf_core_impl(cur, /* cheap_rec */ false, /* cheap_proj */ false, /* from_whnf */ true);
 }
 
 /** \brief Given lambda/Pi expressions \c t and \c s, return true iff \c t is def eq to \c s.

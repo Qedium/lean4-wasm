@@ -77,8 +77,15 @@ private:
     expr infer_type(expr const & e);
 
     enum class reduction_status { Continue, DefUnknown, DefEqual, DefDiff };
-    optional<expr> reduce_recursor(expr const & e, bool cheap_rec, bool cheap_proj);
-    optional<expr> whnf_core_app_step(expr const & e, bool cheap_rec, bool cheap_proj, bool & should_cache);
+    enum class whnf_app_step_status { NotReduced, Reduced, NeedMajor };
+    optional<expr> finish_inductive_major(expr const & rec_fn, constant_info const & rec_info,
+                                          unsigned major_idx, expr const * rec_args, unsigned num_rec_args,
+                                          expr major, bool cheap_rec, bool cheap_proj);
+    bool try_whnf_fast_path(expr & e, expr & result) const;
+    whnf_app_step_status whnf_core_app_step(expr const & e, bool cheap_rec, bool cheap_proj,
+                                            bool from_whnf, expr const & whnf_orig, size_t key_base,
+                                            bool & should_cache, expr & out);
+    expr whnf_core_impl(expr const & e, bool cheap_rec, bool cheap_proj, bool from_whnf);
     optional<expr> reduce_proj_core(expr c, name const & sname, unsigned idx);
     optional<expr> reduce_proj(expr const & e, bool cheap_rec, bool cheap_proj);
     optional<constant_info> is_delta(expr const & e) const;
