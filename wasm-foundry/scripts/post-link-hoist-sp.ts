@@ -607,6 +607,8 @@ const isFpNonEscaping = (
   addOp: number,
 ): boolean => {
   const { fpLocal, frameSize, endIndex } = prologue;
+  const isFrameBaseGet = (ins: DecodedInstr): boolean =>
+    (ins.op === 0x20 && ins.idx === fpLocal) || (ins.op === 0x23 && ins.idx === spGlobal);
 
   for (let i = endIndex; i < instrs.length; i++) {
     const ins = instrs[i]!;
@@ -614,7 +616,7 @@ const isFpNonEscaping = (
     if ((ins.op === 0x21 || ins.op === 0x22) && ins.idx === fpLocal) {
       return false;
     }
-    if (ins.op !== 0x20 || ins.idx !== fpLocal) continue;
+    if (!isFrameBaseGet(ins)) continue;
 
     // Case 1: epilogue SP restore `local.get $fp; const $frame; add; global.set $sp`
     if (matchSpRestoreAt(instrs, i, spGlobal, fpLocal, frameSize, constOp, addOp)) {
@@ -642,8 +644,8 @@ const isFpNonEscaping = (
     let storeConsumed = false;
     for (let j = afterAddr; j < instrs.length; j++) {
       const vj = instrs[j]!;
-      // Do not allow $fp to appear as a value being stored.
-      if (vj.op === 0x20 && vj.idx === fpLocal) return false;
+      // Do not allow $fp or $sp to appear as a value being stored.
+      if (isFrameBaseGet(vj)) return false;
       if (isStoreInstr(vj) && stackAboveAddr === 1) {
         storeConsumed = true;
         break;
