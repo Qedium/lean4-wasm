@@ -110,14 +110,17 @@ export const stripLeanComments = (code: string): string => {
 };
 
 const STATIC_IMPORT_RE =
-  /^\s*(?:(?:public|private|meta|nonrec)\s+)*import\s+(?:all\s+)?([A-Za-z0-9_.']+)/;
+  /^(?:(?:public|private|meta|nonrec)\s+)*import\s+(?:all\s+)?([A-Za-z0-9_.']+)$/;
 
 export const parseStaticImports = (filePath: string): string[] => {
   const text = stripLeanComments(readFileSync(filePath, 'utf8'));
   const deps = new Set<string>();
-  for (const line of text.split(/\r?\n/)) {
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line === 'prelude' || line === 'module') continue;
     const match = STATIC_IMPORT_RE.exec(line);
-    if (match?.[1]) deps.add(match[1].replaceAll('.', '/'));
+    if (!match?.[1]) break;
+    deps.add(match[1].replaceAll('.', '/'));
   }
   return [...deps];
 };
