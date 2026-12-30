@@ -679,10 +679,17 @@ where
       let mid := lo + (hi - lo) / 2
       let (fst, fstTy, snd, sndTy) ← getProdFields tuple tupleTy
       let baseName ← tupleVar.getUserName
-      withLetDecl baseName fstTy fst fun l =>
-      withLetDecl baseName sndTy snd fun r => do
-        go vars lo mid l.fvarId! fstTy (letFVars.push l |>.push r) fun letFVars =>
-        go vars mid hi r.fvarId! sndTy letFVars k
+      if mid - lo == 1 then
+        let x := vars[lo]!
+        withLetDecl x fstTy fst fun xf => do
+          registerMutVarAlias x
+          withLetDecl baseName sndTy snd fun r =>
+            go vars mid hi r.fvarId! sndTy (letFVars.push xf |>.push r) k
+      else
+        withLetDecl baseName fstTy fst fun l =>
+        withLetDecl baseName sndTy snd fun r => do
+          go vars lo mid l.fvarId! fstTy (letFVars.push l |>.push r) fun letFVars =>
+          go vars mid hi r.fvarId! sndTy letFVars k
   termination_by hi - lo
 
 /--
