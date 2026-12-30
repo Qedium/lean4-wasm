@@ -6,7 +6,7 @@ Trae Cloud automatically loads root [AGENTS.md](../../AGENTS.md) at session star
 
 ## 1. Continuous Multi-Issue Queue (GOV-01 §7)
 
-1. **Sync fresh `origin/main` before every issue**: run `git fetch origin main` and branch cleanly from `origin/main` (using an org auto-merge allowlisted prefix such as `fix/<topic>`, `feat/<topic>`, `docs/<topic>`, `chore/<topic>`, `refactor/<topic>`, `perf/<topic>`, or `test/<topic>`; **never use `agent/`**, which `auto-merge` skips). Never stack a second issue onto a previous PR branch.
+1. **Sync fresh `origin/main` before every issue**: run `git fetch origin main` and branch cleanly from `origin/main` (using an org auto-merge allowlisted prefix such as `fix/<topic>`, `feat/<topic>`, `docs/<topic>`, `chore/<topic>`, `refactor/<topic>`, `perf/<topic>`, or `test/<topic>`; **never use `agent/`**, which `auto-merge` skips once a maintainer later marks the PR ready). Never stack a second issue onto a previous PR branch.
 2. **Inspect and auto-skip ineligible issues**: check targets with `gh issue list` / `gh issue view` and automatically skip any issue that:
    - carries `status:deferred`;
    - already has an open PR;
@@ -30,12 +30,12 @@ Trae Cloud automatically loads root [AGENTS.md](../../AGENTS.md) at session star
 4. **Bilingual PR format**:
    - Single-scope English Conventional Commits title (no commas or `*`);
    - Place `<details><summary>简体中文</summary>...</details>` before English `## Summary`, include `Closes #<N>`, and check off `- [x]` items in `## Verification`.
-5. **Draft-PR-first, green-before-ready**:
-   - Any change that cannot be fully verified inside the 3.8 GB container (especially kernel C++/Lean, Emscripten/Wasm builds, ASan/UBSan, full regression suites, or cross-module changes) **must** be opened as a Draft PR first via `gh pr create --draft` so GitHub Actions runners validate the heavy build;
-   - Monitor remote CI while in Draft via `gh pr checks`: if checks fail, push fixes in place on the Draft branch to avoid noisy red PRs, premature auto-merge triggers, or `ci-refresh-open-prs` churn;
-   - Run `gh pr ready` (and `gh pr merge --auto --squash` when supported) only after all required checks are green and no human-gate blockers apply; otherwise keep the PR in Draft and report the blocker.
+5. **Always-Draft, human-review-only**:
+   - **Open every PR as Draft**: always use `gh pr create --draft` and **never run `gh pr ready` or `gh pr merge --auto --squash`** on your own (unless explicitly instructed by the maintainer in the current session);
+   - Delegate heavy Wasm/Sanitizer/regression checks to GitHub Actions runners while in Draft and monitor via `gh pr checks`: if checks fail, push fixes in place on the Draft branch without noisy red PRs, bypassing human review, or churning `ci-refresh-open-prs`;
+   - Even after all required checks turn green, **keep the PR in Draft** so the maintainer can review, mark Ready, and merge.
 
 ## 3. Queue Continuation & Stop Conditions
 
-- **Do not stop idle after 1 PR**: once the Draft PR is open, lightweight local gates are green, and the working tree is clean, do not sit idle waiting on a 40–65 minute Wasm/Sanitizer CI run—immediately return to fresh `origin/main` and claim the next eligible issue (unless the user explicitly asked for single-PR mode). Never promote a Draft PR to Ready before required checks pass.
-- **When to stop and summarize**: stop only when the queue is drained or all remaining issues are skipped/blocked. Before reporting, re-check all Draft PRs opened in the run, promote green ones via `gh pr ready` (and `--auto --squash` when eligible), leave still-running or failing ones in Draft, and report each PR URL, status (Ready / Draft), skip reasons, and local gate results.
+- **Do not stop idle after 1 PR**: once the Draft PR is open, lightweight local gates are green, and the working tree is clean, do not sit idle waiting on a 40–65 minute Wasm/Sanitizer CI run—immediately return to fresh `origin/main` and claim the next eligible issue (unless the user explicitly asked for single-PR mode).
+- **When to stop and summarize**: stop only when the queue is drained or all remaining issues are skipped/blocked. Before reporting, re-check remote CI status for all Draft PRs opened in the run (leaving every PR in Draft), and report each Draft PR URL, CI status, skip reasons, and local gate results for maintainer review.
