@@ -16,6 +16,36 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: 'CallExpression > LogicalExpression.callee > MemberExpression',
+          message:
+            '禁止 (a ?? obj.method)() / (a || obj.method)() 直接调用：会剥离 this 接收者，请改用三元表达式分别调用。',
+        },
+        {
+          selector: 'CallExpression > ConditionalExpression.callee > MemberExpression',
+          message:
+            '禁止 (cond ? a : obj.method)() 直接调用：会剥离 this 接收者，请改用 cond ? a() : obj.method()。',
+        },
+      ],
+    },
+  },
+  {
+    files: ['scripts/**/*.ts'],
+    ignores: ['**/*.test.ts'],
+    languageOptions: {
+      parserOptions: {
+        projectService: true,
+        tsconfigRootDir: import.meta.dirname,
+      },
+    },
+    rules: {
+      '@typescript-eslint/unbound-method': ['error', { ignoreStatic: true }],
+    },
+  },
+  {
     files: [
       'scripts/**/*.ts',
       'scripts/**/*.mjs',
