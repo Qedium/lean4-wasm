@@ -85,4 +85,18 @@ describe('RingWriter', () => {
     const payload = new Uint8Array(buffer, 16);
     expect([...payload]).toEqual([9, 10, 3, 4, 5, 6, 7, 8]);
   });
+
+  it('跳过包含 Content-Length 子串的非标准头与日志前缀，并拒绝不安全整数长度', () => {
+    const decoder = new FrameDecoder();
+    const spoofed = Buffer.from('X-Content-Length: 2\r\n\r\n', 'latin1');
+    const prefixed = Buffer.from('log: Content-Length: 5\r\n\r\n', 'latin1');
+    expect(decoder.push(Buffer.concat([spoofed, prefixed, encodeFrame({ id: 4 })]))).toEqual([
+      { id: 4 },
+    ]);
+
+    const overflowDecoder = new FrameDecoder();
+    expect(() =>
+      overflowDecoder.push(Buffer.from('Content-Length: 99999999999999999999\r\n\r\n', 'latin1')),
+    ).toThrow(FrameError);
+  });
 });
