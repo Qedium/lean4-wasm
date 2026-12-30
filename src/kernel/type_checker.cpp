@@ -4,6 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 
 Author: Leonardo de Moura
 */
+#include <optional>
 #include <utility>
 #include <vector>
 #include <limits>
@@ -656,7 +657,8 @@ LEAN_NOINLINE auto type_checker::whnf_core_app_step(
     If `from_whnf == true`, also runs the enclosing `whnf` loop (`reduce_nat` / `unfold_definition`)
     and populates `m_whnf`. */
 expr type_checker::whnf_core_impl(expr const & e, bool cheap_rec, bool cheap_proj, bool from_whnf) {
-    scope_rec_depth guard;
+    std::optional<scope_rec_depth> rec_guard;
+    rec_guard.emplace();
     auto & frames = tls_whnf_rec_frames();
     auto & cache_keys = tls_whnf_cache_keys();
     const size_t base_frames = frames.size();
@@ -675,14 +677,24 @@ expr type_checker::whnf_core_impl(expr const & e, bool cheap_rec, bool cheap_pro
                 cache_keys.pop_back();
             }
             if (in_whnf) {
+                /* Release `scope_rec_depth` before `reduce_nat`/`unfold_definition`, matching
+                   pre-FSM `whnf` (which exited `whnf_core` before calling them). Otherwise
+                   recursive `reduce_nat -> whnf(arg)` calls accumulate `g_rec_depth` and trip
+                   `maxRecDepth` before `maxHeartbeats` (e.g. `fib 10000`). */
+                rec_guard.reset();
                 if (auto v = reduce_nat(r)) {
                     m_st->m_whnf.insert(mk_pair(whnf_orig, *v));
                     r = std::move(*v);
+                    if (frames.size() > base_frames)
+                        rec_guard.emplace();
                 } else if (auto next_t = unfold_definition(r)) {
+                    rec_guard.emplace();
                     cur = std::move(*next_t);
                     return true;
                 } else {
                     m_st->m_whnf.insert(mk_pair(whnf_orig, r));
+                    if (frames.size() > base_frames)
+                        rec_guard.emplace();
                 }
             }
             if (frames.size() == base_frames) {
