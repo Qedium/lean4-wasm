@@ -317,4 +317,35 @@ describe('write-extension-manifest', () => {
     const manifest = JSON.parse(readFileSync(manifestFile, 'utf8'));
     expect(manifest.extensions.map((ext) => ext.id)).toEqual(['std', 'batteries']);
   });
+
+  it('允许目录内 .. 前缀合法 chunk 文件名，但严格拒绝 .. 与 ../ 越界路径', () => {
+    const stdDir = makeExtDir('std', 'lean-std');
+    const batDir = makeExtDir('batteries', 'lean-batteries');
+    const chunkBuf = Buffer.from('dotdot-chunk-payload');
+    const chunkSha = createHash('sha256').update(chunkBuf).digest('hex');
+    const dotChunkName = '..foo.bin';
+    writeFileSync(join(stdDir, dotChunkName), chunkBuf);
+    const stdIndexPath = join(stdDir, 'lean-std.index.json');
+    const stdIndex = JSON.parse(readFileSync(stdIndexPath, 'utf8'));
+    stdIndex.chunks = [{ path: dotChunkName, bytes: chunkBuf.length, sha256: chunkSha }];
+    writeFileSync(stdIndexPath, `${JSON.stringify(stdIndex, null, 2)}\n`);
+
+    writeExtensionManifest(
+      [`--manifest=${manifestFile}`, `--std=${stdDir}`, `--batteries=${batDir}`],
+      cleanEnv(),
+    );
+    const manifest = JSON.parse(readFileSync(manifestFile, 'utf8'));
+    expect(manifest.extensions.map((ext) => ext.id)).toEqual(['std', 'batteries']);
+
+    for (const escapedPath of ['..', '../escape.bin']) {
+      stdIndex.chunks = [{ path: escapedPath, bytes: chunkBuf.length, sha256: chunkSha }];
+      writeFileSync(stdIndexPath, `${JSON.stringify(stdIndex, null, 2)}\n`);
+      expect(() =>
+        writeExtensionManifest(
+          [`--manifest=${manifestFile}`, `--std=${stdDir}`, `--batteries=${batDir}`],
+          cleanEnv(),
+        ),
+      ).toThrow(/chunk 路径越界/);
+    }
+  });
 });

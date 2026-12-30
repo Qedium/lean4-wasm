@@ -145,20 +145,25 @@ export const parseOption = (argv: readonly string[], name: string): string | und
     const arg = argv[index];
     if (arg === undefined) continue;
     if (arg.startsWith(prefix)) return arg.slice(prefix.length);
-    if (arg === name) return argv[index + 1];
+    if (arg === name) {
+      const next = argv[index + 1];
+      return next && !next.startsWith('--') ? next : undefined;
+    }
   }
   return undefined;
 };
+export const parseOnlyArgs = (argv: readonly string[]): string[] =>
+  argv.reduce<string[]>((list, arg, index) => {
+    const next = argv[index + 1];
+    if (arg === '--only' && next && !next.startsWith('--')) list.push(next);
+    else if (arg.startsWith('--only=')) {
+      const value = arg.slice('--only='.length);
+      if (value) list.push(value);
+    }
+    return list;
+  }, []);
 const option = (name: string): string | undefined => parseOption(args, name);
-const only = args.reduce<string[]>((list, arg, index) => {
-  const next = args[index + 1];
-  if (arg === '--only' && next) list.push(next);
-  else if (arg.startsWith('--only=')) {
-    const value = arg.slice('--only='.length);
-    if (value) list.push(value);
-  }
-  return list;
-}, []);
+const only = parseOnlyArgs(args);
 
 const local = has('--local');
 const dryRun = has('--dry-run');

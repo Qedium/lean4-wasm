@@ -85,8 +85,8 @@ const verifyExtensionChunks = (dir: string, indexName: string): void => {
       throw new Error(`${indexPath} 包含无效的 chunk.path: ${JSON.stringify(chunk?.path)}`);
     }
     const resolvedChunk = path.resolve(resolvedDir, chunk.path);
-    const rel = path.relative(resolvedDir, resolvedChunk);
-    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+    const rel = path.relative(resolvedDir, resolvedChunk).replace(/\\/g, '/');
+    if (!rel || rel === '..' || rel.startsWith('../') || path.isAbsolute(rel)) {
       throw new Error(`${indexPath} chunk 路径越界: ${JSON.stringify(chunk.path)}`);
     }
     if (!existsSync(resolvedChunk)) {

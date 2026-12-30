@@ -34,7 +34,7 @@ export const packageRuntimeExtension = (argv: readonly string[] = process.argv.s
   const outDir = path.resolve(args.get('out') ?? 'work/extensions');
   const prefix = (args.get('prefix') ?? 'Std').replace(/^\/+|\/+$/g, '');
   const name = args.get('name') ?? `lean-${prefix.toLowerCase()}`;
-  if (!/^[a-z0-9][a-z0-9._-]*$/i.test(name)) {
+  if (!/^[a-z0-9][a-z0-9._-]*$/i.test(name) || name.includes('..')) {
     throw new Error(
       `无效的 --name 值: ${JSON.stringify(name)}（仅允许以字母/数字开头，且不含路径分隔符或 ..）`,
     );
