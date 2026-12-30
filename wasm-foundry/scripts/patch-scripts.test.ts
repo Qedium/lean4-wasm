@@ -27,7 +27,7 @@ stage_build() {
 }
 `;
 
-const dirs = [];
+const dirs: string[] = [];
 
 afterEach(() => {
   while (dirs.length > 0) {
@@ -109,7 +109,7 @@ describe('patch-wasm32.sh & patch-wasm64.sh', () => {
     expect(lspScript).toContain('getNewWorker()');
     expect(lspScript).not.toContain('仍会按需创建新线程');
 
-    const dumpFlags = (overrides) =>
+    const dumpFlags = (overrides: string) =>
       execFileSync(
         'bash',
         [
@@ -180,19 +180,20 @@ describe('patch-wasm32.sh & patch-wasm64.sh', () => {
     const releaseScript = readFileSync(join(SCRIPTS_DIR, 'link-wasm64-release.sh'), 'utf8');
     const patch32Script = readFileSync(PATCH_WASM32, 'utf8');
 
-    const activeLines = (src) =>
+    const activeLines = (src: string) =>
       src
         .split('\n')
         .map((line) => line.trim())
         .filter((line) => line.length > 0 && !line.startsWith('#'));
 
-    const executableLines = (src) => activeLines(src).filter((line) => !line.startsWith('echo '));
+    const executableLines = (src: string) =>
+      activeLines(src).filter((line) => !line.startsWith('echo '));
 
     for (const [name, src] of [
       ['link-wasm64-lsp.sh', lspScript],
       ['link-wasm64-release.sh', releaseScript],
       ['patch-wasm32.sh', patch32Script],
-    ]) {
+    ] as const) {
       const code = executableLines(src).join('\n');
       expect(code, `${name} must not invoke wasm-opt with --all-features`).not.toMatch(
         /wasm-opt[^\n]*--all-features/,

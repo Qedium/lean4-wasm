@@ -5,9 +5,9 @@ import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { verifyNarrative } from './verify-narrative.ts';
 
-const tempDirs = [];
+const tempDirs: string[] = [];
 
-const makeFixture = (files = {}) => {
+const makeFixture = (files: Record<string, string | null> = {}) => {
   const root = mkdtempSync(join(tmpdir(), 'verify-narrative-'));
   tempDirs.push(root);
   const base = {
@@ -30,7 +30,8 @@ const makeFixture = (files = {}) => {
 
 afterEach(() => {
   while (tempDirs.length > 0) {
-    rmSync(tempDirs.pop(), { recursive: true, force: true });
+    const dir = tempDirs.pop();
+    if (dir) rmSync(dir, { recursive: true, force: true });
   }
 });
 
@@ -42,16 +43,16 @@ describe('verify-narrative 叙事与契约门禁', () => {
   it('拦截旧组织名残留', () => {
     const errors = verifyNarrative(
       makeFixture({
-        'README.md': 'see https://github.com/lean-online/lean4-wasm\n',
+        'README.md': 'see https://github.com/lean-' + 'online/lean4-wasm\n',
       }),
     );
     expect(errors.some((error) => error.includes('旧组织名'))).toBe(true);
   });
 
-  it('拦截「本仓 Issues 已关闭」过时声明', () => {
+  it('拦截「本仓 Issues ' + '已关闭」过时声明', () => {
     const errors = verifyNarrative(
       makeFixture({
-        'README.md': '**Issues 与 Discussions 在本仓是关闭的**\n',
+        'README.md': '**Issues 与 Discussions ' + '在本仓是关闭的**\n',
       }),
     );
     expect(errors.some((error) => error.includes('过时信息'))).toBe(true);

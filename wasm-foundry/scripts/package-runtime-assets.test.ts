@@ -7,10 +7,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { packageRuntimeAssets } from './package-runtime-assets.ts';
 
 const script = 'scripts/package-runtime-assets.ts';
-let work;
-let artifact;
+let work = '';
+let artifact = '';
 
-const run = (extraArgs = ['--ref=refs/heads/main'], env = {}) =>
+const run = (
+  extraArgs: string[] = ['--ref=refs/heads/main'],
+  env: Record<string, string | undefined> = {},
+) =>
   packageRuntimeAssets(
     [
       `--artifact=${artifact}`,
@@ -59,7 +62,8 @@ describe('package-runtime-assets', () => {
       cacheKey: manifest.cacheKey,
     });
 
-    const byName = (name) => manifest.assets.find((asset) => asset.name === name);
+    const byName = (name: string) =>
+      manifest.assets.find((asset: { name: string }) => asset.name === name);
     const wasm = byName('lean.wasm.gz.bin');
     const runner = byName('runner-worker.js');
     if (!wasm || !runner) throw new Error('manifest missing expected asset');
@@ -89,7 +93,7 @@ describe('package-runtime-assets', () => {
     run();
 
     const manifest = JSON.parse(readFileSync(join(artifact, 'runtime-manifest.json'), 'utf8'));
-    const names = manifest.assets.map((asset) => asset.name);
+    const names = manifest.assets.map((asset: { name: string }) => asset.name);
     const idx0 = names.indexOf('lean-init-00.pack.gz.bin');
     const idx45 = names.indexOf('lean-init-45.pack.gz.bin');
     const idx95 = names.indexOf('lean-init-95.pack.gz.bin');

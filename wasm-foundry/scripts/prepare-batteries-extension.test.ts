@@ -34,7 +34,7 @@ describe('prepare-batteries-extension', () => {
   });
 
   it('mergeDepsContent 重复运行对已有 Batteries 与重复键去重，同时保留 Init/Std', () => {
-    const allowed = (dep) =>
+    const allowed = (dep: string) =>
       dep === 'Init' ||
       dep.startsWith('Init/') ||
       dep === 'Std' ||

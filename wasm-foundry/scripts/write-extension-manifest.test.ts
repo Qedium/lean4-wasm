@@ -17,10 +17,14 @@ const cleanEnv = () => {
   return env;
 };
 
-let work;
-let manifestFile;
+let work = '';
+let manifestFile = '';
 
-const makeExtDir = (name, prefix, { withOnDemand = false } = {}) => {
+const makeExtDir = (
+  name: string,
+  prefix: string,
+  { withOnDemand = false }: { withOnDemand?: boolean } = {},
+) => {
   const dir = join(work, name);
   mkdirSync(dir, { recursive: true });
   writeFileSync(
@@ -58,7 +62,7 @@ describe('write-extension-manifest', () => {
     );
 
     const manifest = JSON.parse(readFileSync(manifestFile, 'utf8'));
-    expect(manifest.extensions.map((ext) => ext.id)).toEqual(['std', 'batteries']);
+    expect(manifest.extensions.map((ext: { id: string }) => ext.id)).toEqual(['std', 'batteries']);
     expect(manifest.extensions[0].mode).toBeUndefined();
     expect(manifest.extensions[0].depIndexAsset).toBeUndefined();
     expect(manifest.extensions[1].requires).toEqual(['std']);
@@ -91,7 +95,7 @@ describe('write-extension-manifest', () => {
     );
 
     const manifest = JSON.parse(readFileSync(manifestFile, 'utf8'));
-    expect(manifest.extensions.map((ext) => ext.id)).toEqual([
+    expect(manifest.extensions.map((ext: { id: string }) => ext.id)).toEqual([
       'std',
       'batteries',
       'init-real',
@@ -100,8 +104,18 @@ describe('write-extension-manifest', () => {
       'plausible',
     ]);
 
-    const byId = new Map(manifest.extensions.map((ext) => [ext.id, ext]));
-    const expectations = [
+    interface ExtEntry {
+      id: string;
+      prefix?: string;
+      requires?: string[];
+      mode?: string;
+      depIndexAsset?: { name: string; contentType: string };
+      assets: Array<{ name: string }>;
+    }
+    const byId = new Map<string, ExtEntry>(
+      (manifest.extensions as ExtEntry[]).map((ext) => [ext.id, ext]),
+    );
+    const expectations: Array<[string, string, string[], string]> = [
       ['init-real', 'InitReal', [], 'lean-init-real-ondemand-index.json'],
       ['teaching-tactics', 'TeachTactics', [], 'lean-teaching-tactics-ondemand-index.json'],
       ['aesop', 'Aesop', ['std', 'batteries'], 'lean-aesop-ondemand-index.json'],
@@ -110,6 +124,8 @@ describe('write-extension-manifest', () => {
 
     for (const [id, prefix, requires, depName] of expectations) {
       const ext = byId.get(id);
+      expect(ext).toBeDefined();
+      if (!ext) continue;
       expect(ext.prefix).toBe(prefix);
       expect(ext.requires).toEqual(requires);
       expect(ext.mode).toBe('on-demand');
@@ -123,8 +139,13 @@ describe('write-extension-manifest', () => {
   });
 
   it('校验 index.chunks 存在且字节数与 SHA-256 匹配', () => {
-    const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
-    const makeCheckedExt = (name, prefix, chunkBuf, chunkMeta) => {
+    const sha256 = (buf: Buffer) => createHash('sha256').update(buf).digest('hex');
+    const makeCheckedExt = (
+      name: string,
+      prefix: string,
+      chunkBuf: Buffer | null,
+      chunkMeta: { path: string; bytes: number; sha256: string },
+    ) => {
       const dir = join(work, name);
       mkdirSync(dir, { recursive: true });
       const chunkFile = `${prefix}-00.pack.gz.bin`;
@@ -144,7 +165,7 @@ describe('write-extension-manifest', () => {
       return dir;
     };
 
-    const runExpectFail = (stdDir, batDir, expectedText) => {
+    const runExpectFail = (stdDir: string, batDir: string, expectedText: string) => {
       expect(() =>
         writeExtensionManifest(
           [`--manifest=${manifestFile}`, `--std=${stdDir}`, `--batteries=${batDir}`],
@@ -315,7 +336,7 @@ describe('write-extension-manifest', () => {
       { cwd: foundryRoot, stdio: 'pipe', env: cleanEnv() },
     );
     const manifest = JSON.parse(readFileSync(manifestFile, 'utf8'));
-    expect(manifest.extensions.map((ext) => ext.id)).toEqual(['std', 'batteries']);
+    expect(manifest.extensions.map((ext: { id: string }) => ext.id)).toEqual(['std', 'batteries']);
   });
 
   it('允许目录内 .. 前缀合法 chunk 文件名，但严格拒绝 .. 与 ../ 越界路径', () => {
@@ -335,7 +356,7 @@ describe('write-extension-manifest', () => {
       cleanEnv(),
     );
     const manifest = JSON.parse(readFileSync(manifestFile, 'utf8'));
-    expect(manifest.extensions.map((ext) => ext.id)).toEqual(['std', 'batteries']);
+    expect(manifest.extensions.map((ext: { id: string }) => ext.id)).toEqual(['std', 'batteries']);
 
     for (const escapedPath of ['..', '../escape.bin']) {
       stdIndex.chunks = [{ path: escapedPath, bytes: chunkBuf.length, sha256: chunkSha }];
