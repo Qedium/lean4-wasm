@@ -13,6 +13,8 @@ import {
   fetchWithRetry,
   isValidAssetFile,
   resolveAssetList,
+  resolveFetchTargetPath,
+  resolveLocalAssetPath,
   resolvePrimaryOverride,
   toZstd,
   verifyAssetBytes,
@@ -198,5 +200,29 @@ describe('composeUrl fallback baseUrl normalization', () => {
     ).toBe(
       'https://github.com/Qedium/lean4-wasm/releases/download/runtime-v4.36.0/lean.wasm.gz.bin',
     );
+  });
+
+  it('resolveFetchTargetPath accepts flat filenames and rejects traversal or nested paths', () => {
+    const outDir = path.resolve('/tmp/lean-out');
+    expect(resolveFetchTargetPath(outDir, 'lean.wasm.zst')).toBe(
+      path.join(outDir, 'lean.wasm.zst'),
+    );
+    expect(() => resolveFetchTargetPath(outDir, '../escape.bin')).toThrow();
+    expect(() => resolveFetchTargetPath(outDir, '/etc/passwd')).toThrow();
+    expect(() => resolveFetchTargetPath(outDir, 'sub/lean.wasm')).toThrow(/单层文件名/);
+    expect(() => resolveFetchTargetPath(outDir, 'a\\..\\b')).toThrow();
+    expect(() => resolveFetchTargetPath(outDir, '')).toThrow();
+  });
+
+  it('resolveLocalAssetPath permits contained subdirectories and rejects escapes', () => {
+    const rootDir = path.resolve('/tmp/lean-root');
+    expect(resolveLocalAssetPath(rootDir, 'scripts/assets/runner-worker.js')).toBe(
+      path.join(rootDir, 'scripts', 'assets', 'runner-worker.js'),
+    );
+    expect(() => resolveLocalAssetPath(rootDir, '../outside.js')).toThrow();
+    expect(() => resolveLocalAssetPath(rootDir, '/etc/passwd')).toThrow();
+    expect(() => resolveLocalAssetPath(rootDir, 'scripts/../../outside.js')).toThrow();
+    expect(() => resolveLocalAssetPath(rootDir, 'scripts\\..\\outside.js')).toThrow();
+    expect(() => resolveLocalAssetPath(rootDir, '')).toThrow();
   });
 });
