@@ -4,6 +4,8 @@ import {
   CI_ROUTES_SCHEMA,
   evaluateCiRoutes,
   formatGitHubOutputs,
+  isValidGitRef,
+  readChangedPathsFromGit,
   loadCiRoutesManifest,
   validateCiRoutesManifest,
 } from './ci-router.ts';
@@ -207,5 +209,15 @@ describe('显式 Fail-Closed CI 路由决策器（ci-router）', () => {
         },
       }),
     ).toThrow(/unknown lane/);
+  });
+
+  it('readChangedPathsFromGit 拒绝空串、选项前缀、范围符与控制字符并保持 fail-closed', () => {
+    expect(isValidGitRef('origin/main')).toBe(true);
+    expect(isValidGitRef('HEAD')).toBe(true);
+    for (const badRef of ['', '--output=/tmp/evil', '-R', 'a..b', 'main branch', 'main\nHEAD']) {
+      expect(isValidGitRef(badRef)).toBe(false);
+      expect(readChangedPathsFromGit(process.cwd(), badRef, 'HEAD')).toBeNull();
+      expect(readChangedPathsFromGit(process.cwd(), 'HEAD', badRef)).toBeNull();
+    }
   });
 });

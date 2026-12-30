@@ -396,12 +396,32 @@ export const formatGitHubOutputs = (decision: CiRouteDecision): string =>
     `docs_only=${decision.lanes.docs_only}`,
   ].join('\n') + '\n';
 
-const readChangedPathsFromGit = (repoDir: string, base: string, head: string): string[] | null => {
+export const isValidGitRef = (ref: string): boolean => {
+  if (!ref || ref.startsWith('-') || ref.includes('..')) return false;
+  for (let i = 0; i < ref.length; i += 1) {
+    const code = ref.charCodeAt(i);
+    if (code <= 0x20 || code === 0x7f) return false;
+  }
+  return true;
+};
+
+export const readChangedPathsFromGit = (
+  repoDir: string,
+  base: string,
+  head: string,
+): string[] | null => {
+  if (!isValidGitRef(base) || !isValidGitRef(head)) {
+    return null;
+  }
   try {
-    const stdout = execFileSync('git', ['-C', repoDir, 'diff', '--name-only', `${base}..${head}`], {
-      encoding: 'utf8',
-      maxBuffer: 16 * 1024 * 1024,
-    });
+    const stdout = execFileSync(
+      'git',
+      ['-C', repoDir, 'diff', '--name-only', `${base}..${head}`, '--'],
+      {
+        encoding: 'utf8',
+        maxBuffer: 16 * 1024 * 1024,
+      },
+    );
     return stdout
       .split(/\r?\n/)
       .map((line) => line.trim())
