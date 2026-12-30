@@ -9,7 +9,7 @@
 //   node scripts/ci/plan-verification.ts --assume-all --json
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
-import { optionalString, parseArgs, runCli, type FlagSpec } from '../lib/cli.ts';
+import { CliError, optionalString, parseArgs, runCli, type FlagSpec } from '../lib/cli.ts';
 import { isMainModule } from '../lib/entry.ts';
 
 /** 严重度从低到高：lean-core 会波及官方预编译 .olean 与 Mathlib。 */
@@ -374,12 +374,30 @@ const readPathsFile = (path: string): string[] =>
     .map((line) => line.trim())
     .filter((line) => line !== '');
 
-const readGitPaths = (repo: string, base: string): string[] => {
+const assertValidGitRef = (ref: string, flagName: string): string => {
+  if (!ref || ref.startsWith('-') || ref.includes('..')) {
+    throw new CliError(`${flagName} 非法 Git 引用: ${JSON.stringify(ref)}`);
+  }
+  for (let i = 0; i < ref.length; i += 1) {
+    const code = ref.charCodeAt(i);
+    if (code <= 0x20 || code === 0x7f) {
+      throw new CliError(`${flagName} 非法 Git 引用: ${JSON.stringify(ref)}`);
+    }
+  }
+  return ref;
+};
+
+export const readGitPaths = (repo: string, base: string): string[] => {
+  const safeBase = assertValidGitRef(base, '--base');
   // PR / push 的 base..HEAD 都是本分支增量；三点与两点在这里等价（CI 不在 base 上提交）。
-  const stdout = execFileSync('git', ['-C', repo, 'diff', '--name-only', `${base}..HEAD`], {
-    encoding: 'utf8',
-    maxBuffer: 32 * 1024 * 1024,
-  });
+  const stdout = execFileSync(
+    'git',
+    ['-C', repo, 'diff', '--name-only', `${safeBase}..HEAD`, '--'],
+    {
+      encoding: 'utf8',
+      maxBuffer: 32 * 1024 * 1024,
+    },
+  );
   return stdout
     .split('\n')
     .map((line) => line.trim())

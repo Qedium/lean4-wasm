@@ -11,6 +11,7 @@ import {
   isUploadedS3ObjectVerified,
   parseCurlProbeHeaders,
   parseOption,
+  parseOnlyArgs,
   parseProbeTotal,
   probeRemote,
   resolveAssetSourcePath,
@@ -1014,5 +1015,14 @@ describe('upload-assets in-process flows', () => {
     } finally {
       removeTree(dir);
     }
+  });
+
+  it('parseOption 与 parseOnlyArgs 不把后续 --flag 吞作参数值', () => {
+    expect(parseOption(['--bucket', '--dry-run'], '--bucket')).toBeUndefined();
+    expect(parseOption(['--bucket', 'my-bucket', '--dry-run'], '--bucket')).toBe('my-bucket');
+    expect(parseOption(['--bucket=inline-bucket'], '--bucket')).toBe('inline-bucket');
+    expect(
+      parseOnlyArgs(['--only', '--dry-run', '--only', 'a.wasm', '--only=b.wasm', '--only']),
+    ).toEqual(['a.wasm', 'b.wasm']);
   });
 });

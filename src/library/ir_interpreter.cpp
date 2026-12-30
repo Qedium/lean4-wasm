@@ -688,6 +688,76 @@ private:
         throw exception(sstream() << "unexpected instruction kind " << static_cast<unsigned>(expr_tag(e)));
     }
 
+    /** \brief Fast path for saturated `Ap` targeting an interpreter stub closure in the same
+        environment/options. Pushes the callee frame directly onto `m_call_stack` instead of
+        bouncing through `apply_n -> stub_k_aux -> stub_m_aux -> with_interpreter -> stub_m -> run`.
+        Returns `true` if a frame was pushed, or `false` to fall back to `apply_n`. */
+    bool begin_stub_ap(expr const & e, size_t dest_var) {
+        object * cls = var(expr_ap_fun(e)).m_obj;
+        if (is_scalar(cls) || !is_closure(cls) || !is_stub_fn(closure_fun(cls))) {
+            return false;
+        }
+        unsigned fixed = closure_num_fixed(cls);
+        unsigned arity = closure_arity(cls);
+        size_t n = expr_ap_args(e).size();
+        if (fixed < 3 || static_cast<size_t>(fixed) + n != arity) {
+            return false;
+        }
+        object * raw_env = closure_get(cls, 0);
+        object * raw_opts = closure_get(cls, 1);
+        if (raw_env != m_env.raw() || raw_opts != m_opts.raw()) {
+            return false;
+        }
+        object * raw_decl = closure_get(cls, 2);
+        if (decl_tag(TO_REF(decl, raw_decl)) != decl_kind::Fun) {
+            return false;
+        }
+        // Mirror `apply_exact` / `lean_apply_*` ownership rules: `cls` is consumed by `Ap`.
+        // Fixed args 0..2 are (env, opts, decl); fixed args 3..fixed-1 and incoming `args`
+        // are transferred (owned) to the callee frame.
+        size_t old_size = m_arg_stack.size();
+        bool excl = is_exclusive(cls);
+        if (excl) {
+            for (unsigned i = 3; i < fixed; i++) {
+                m_arg_stack.push_back(closure_get(cls, i));
+            }
+            for (size_t i = 0; i < n; i++) {
+                m_arg_stack.push_back(eval_arg(expr_ap_args(e)[i]).m_obj);
+            }
+            lean_free_object(cls);
+            dec(raw_env);
+            dec(raw_opts);
+        } else {
+            for (unsigned i = 3; i < fixed; i++) {
+                object * a = closure_get(cls, i);
+                inc(a);
+                m_arg_stack.push_back(a);
+            }
+            for (size_t i = 0; i < n; i++) {
+                m_arg_stack.push_back(eval_arg(expr_ap_args(e)[i]).m_obj);
+            }
+            inc(raw_decl);
+            dec_ref(cls);
+        }
+        decl d(raw_decl);
+        push_eval_frame(d, old_size, true, dest_var, type::TObject, false, false);
+        // `eval_frame` keeps raw pointers `m_b`/`m_entry` into `d`'s body. If `d` is not already
+        // pinned by `m_symbol_cache`, defer its `dec` until the callee frame returns (or unwinds).
+        auto cached = m_symbol_cache.find(decl_fun_id(d));
+        bool pinned = (cached != m_symbol_cache.end() && cached->second.m_decl.raw() == d.raw());
+        if (!pinned) {
+            if (m_pending_ops.size() >= c_max_pending_ref_ops) {
+                throw exception(sstream() << "interpreter: deferred tail-call reference-count ops limit ("
+                                          << c_max_pending_ref_ops << ") exceeded; call is too deep");
+            }
+            uint32_t ops_mark = checked_u32_index(m_pending_ops.size(), "pending_ops");
+            m_pending_ops.push_back(pending_ref_op { raw_decl, 1, false });
+            m_pending_segments.push_back(ops_mark);
+            (void)d.steal();
+        }
+        return true;
+    }
+
     /** \brief Evaluate `e` in the current (top) frame.
         Returns `true` and sets `out` when the value is immediately available. Returns `false`
         when evaluating a call/constant had to push a new frame; the value is then delivered
@@ -701,6 +771,9 @@ private:
                 // nullary function ("constant")
                 return begin_load(expr_fap_fun(e), t, dest_var, out);
             }
+        }
+        if (expr_tag(e) == expr_kind::Ap && begin_stub_ap(e, dest_var)) {
+            return false;
         }
         out = eval_expr_value(e, t);
         return true;
@@ -1422,6 +1495,26 @@ private:
     static object * stub_14_aux(object * x_1, object * x_2, object * x_3, object * x_4, object * x_5, object * x_6, object * x_7, object * x_8, object * x_9, object * x_10, object * x_11, object * x_12, object * x_13, object * x_14) { object * args[] = { x_1, x_2, x_3, x_4, x_5, x_6, x_7, x_8, x_9, x_10, x_11, x_12, x_13, x_14 }; return interpreter::stub_m_aux(args); }
     static object * stub_15_aux(object * x_1, object * x_2, object * x_3, object * x_4, object * x_5, object * x_6, object * x_7, object * x_8, object * x_9, object * x_10, object * x_11, object * x_12, object * x_13, object * x_14, object * x_15) { object * args[] = { x_1, x_2, x_3, x_4, x_5, x_6, x_7, x_8, x_9, x_10, x_11, x_12, x_13, x_14, x_15 }; return interpreter::stub_m_aux(args); }
     static object * stub_16_aux(object * x_1, object * x_2, object * x_3, object * x_4, object * x_5, object * x_6, object * x_7, object * x_8, object * x_9, object * x_10, object * x_11, object * x_12, object * x_13, object * x_14, object * x_15, object * x_16) { object * args[] = { x_1, x_2, x_3, x_4, x_5, x_6, x_7, x_8, x_9, x_10, x_11, x_12, x_13, x_14, x_15, x_16 }; return interpreter::stub_m_aux(args); }
+
+    static bool is_stub_fn(void * fn) {
+        return fn == reinterpret_cast<void *>(stub_m_aux)
+            || fn == reinterpret_cast<void *>(stub_1_aux)
+            || fn == reinterpret_cast<void *>(stub_2_aux)
+            || fn == reinterpret_cast<void *>(stub_3_aux)
+            || fn == reinterpret_cast<void *>(stub_4_aux)
+            || fn == reinterpret_cast<void *>(stub_5_aux)
+            || fn == reinterpret_cast<void *>(stub_6_aux)
+            || fn == reinterpret_cast<void *>(stub_7_aux)
+            || fn == reinterpret_cast<void *>(stub_8_aux)
+            || fn == reinterpret_cast<void *>(stub_9_aux)
+            || fn == reinterpret_cast<void *>(stub_10_aux)
+            || fn == reinterpret_cast<void *>(stub_11_aux)
+            || fn == reinterpret_cast<void *>(stub_12_aux)
+            || fn == reinterpret_cast<void *>(stub_13_aux)
+            || fn == reinterpret_cast<void *>(stub_14_aux)
+            || fn == reinterpret_cast<void *>(stub_15_aux)
+            || fn == reinterpret_cast<void *>(stub_16_aux);
+    }
 
     void * get_stub(unsigned params) {
         switch (params) {

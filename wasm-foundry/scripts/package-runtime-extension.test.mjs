@@ -227,14 +227,16 @@ describe('package-runtime-extension', () => {
     writeFileSync(join(src, 'Std', 'A.lean'), 'import Std.B\n');
     writeFileSync(join(src, 'Std', 'B.lean'), 'def b := 1\n');
 
-    expect(() =>
-      packageRuntimeExtension([
-        `--oleans=${oleanDir}`,
-        `--out=${outDir}`,
-        '--prefix=Std',
-        '--name=../escaped',
-      ]),
-    ).toThrow(/无效的 --name/);
+    for (const badName of ['../escaped', 'foo..bar', 'lean-std..']) {
+      expect(() =>
+        packageRuntimeExtension([
+          `--oleans=${oleanDir}`,
+          `--out=${outDir}`,
+          '--prefix=Std',
+          `--name=${badName}`,
+        ]),
+      ).toThrow(/无效的 --name/);
+    }
 
     const dotFile = join(outDir, '..ondemand-index.json');
     packageRuntimeExtension([

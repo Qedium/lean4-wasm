@@ -50,7 +50,7 @@ emconfigure ./configure \
   --disable-shared \
   --with-pic \
   CC="emcc -sMEMORY64=1" \
-  CFLAGS="-O2 -sMEMORY64=1 -msimd128" \
+  CFLAGS="-O2 -sMEMORY64=1 -msimd128 -mextended-const" \
   AR=emar \
   RANLIB=emranlib
 make -j"${JOBS:-3}"

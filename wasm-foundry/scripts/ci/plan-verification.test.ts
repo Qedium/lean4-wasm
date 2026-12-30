@@ -1,8 +1,10 @@
+import { CliError } from '../lib/cli.ts';
 import { describe, expect, it } from 'vitest';
 import {
   classifyVerificationPath,
   computeVerificationPlan,
   renderPlanOutputs,
+  readGitPaths,
   renderVerificationPlan,
 } from './plan-verification.ts';
 
@@ -219,5 +221,11 @@ describe('renderVerificationPlan / renderPlanOutputs', () => {
     const docs = renderPlanOutputs(computeVerificationPlan(['README.md']));
     expect(docs).toContain('unit_tests=false\n');
     expect(docs).toContain('cross_diff_suites=\n');
+  });
+
+  it('readGitPaths 拒绝空 --base、选项前缀、范围符与控制字符', () => {
+    for (const badBase of ['', '--output=/tmp/evil', '-R', 'a..b', 'main branch', 'main\0HEAD']) {
+      expect(() => readGitPaths(process.cwd(), badBase)).toThrow(CliError);
+    }
   });
 });

@@ -325,7 +325,10 @@ export const auditWasmForThreeEngines = (buf: Uint8Array): EngineAuditReport => 
             const nc = br.u32();
             for (let k = 0; k < nc; k++) {
               const ck = br.u8();
-              if (ck === 0 || ck === 2) br.u32();
+              if (ck === 0 || ck === 1) br.u32();
+              else if (ck !== 2 && ck !== 3) {
+                throw new Error(`Invalid try_table catch kind: 0x${ck.toString(16)}`);
+              }
               br.u32();
             }
           }

@@ -130,6 +130,38 @@ describe('verify-dual-checkers (Layer 3B)', () => {
         },
       ),
     ).toThrow(/sanity check 违背/);
+
+    // 反例 leanexport 返回 0 但输出为空 -> 必须 fail-closed 阻断，不得误判为 nanoda 拒绝成功
+    let rejectNanodaCalled = false;
+    let exportCalls = 0;
+    expect(() =>
+      runDualCheckerSuite(
+        {
+          oleanDir: '/tmp/oleans',
+          moduleName: 'CertProofs',
+          bootLib: '/tmp/boot/lib/lean',
+          theorems: CERT_THEOREM_NAMES,
+          leanexport: '/tmp/bin/leanexport',
+          nanoda: '/tmp/bin/nanoda_bin',
+          rejectModuleName: 'CertRejectSorry',
+          timeoutMs: 10_000,
+        },
+        (cmd) => {
+          if (cmd === '/tmp/bin/leanexport') {
+            exportCalls += 1;
+            return exportCalls === 1
+              ? { status: 0, stdout: '{"meta":{}}\n', stderr: '' }
+              : { status: 0, stdout: '   \n', stderr: '' };
+          }
+          if (exportCalls >= 2) {
+            rejectNanodaCalled = true;
+            return { status: 1, stdout: '', stderr: 'unexpected EOF' };
+          }
+          return { status: 0, stdout: 'ok\n', stderr: '' };
+        },
+      ),
+    ).toThrow(/导出的反例 CertRejectSorry NDJSON 为空/);
+    expect(rejectNanodaCalled).toBe(false);
   });
 
   it('parseDualCheckerOptions 校验必填参数组合', () => {

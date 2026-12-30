@@ -18,12 +18,12 @@ jobs:
       contents: write
       pull-requests: write
       actions: write
-    uses: Qedium/.github/.github/workflows/_reusable-domino-leaf-batch.yml@8a0861b329ed8d5dd6956e251b338a1851f92b6e # main
+    uses: Qedium/.github/.github/workflows/_reusable-domino-leaf-batch.yml@a4a9412301911e601c87bae3a5be5fd1b2fa171b # main
     with:
       base_branch: main
       ci_workflow: ci.yml
       max_batch_size: 4
       ci_routes_path: .github/ci-routes.json
-      control_plane_ref: 8a0861b329ed8d5dd6956e251b338a1851f92b6e
+      control_plane_ref: a4a9412301911e601c87bae3a5be5fd1b2fa171b
     secrets:
       ci_bot_token: ${{ secrets.CI_BOT_TOKEN }}

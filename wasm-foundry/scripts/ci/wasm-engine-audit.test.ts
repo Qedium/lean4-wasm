@@ -96,4 +96,34 @@ describe('wasm-engine-audit', () => {
     expect(md).toContain('Legacy `try` (`0x06`)');
     expect(md).toContain('1 → 0 (-1)');
   });
+
+  it('decodes try_table (0x1f) catch, catch_ref, catch_all, and catch_all_ref without losing sync', () => {
+    const body = [
+      0x1f,
+      0x40, // try_table void
+      0x04, // 4 catch clauses
+      0x00,
+      0x00,
+      0x00, // catch tag=0 label=0
+      0x01,
+      0x00,
+      0x00, // catch_ref tag=0 label=0
+      0x02,
+      0x00, // catch_all label=0
+      0x03,
+      0x00, // catch_all_ref label=0
+      0x0b, // end try_table
+      0x12,
+      0x00, // return_call 0 (must still be decoded cleanly)
+    ];
+    const report = auditWasmForThreeEngines(buildWasm('eh_table_fn', body));
+    expect(report.totals.tryTable).toBe(1);
+    expect(report.totals.legacyTry).toBe(0);
+    expect(report.totals.returnCall).toBe(1);
+
+    const invalidBody = [0x1f, 0x40, 0x01, 0x04, 0x00, 0x0b];
+    expect(() => auditWasmForThreeEngines(buildWasm('bad_eh', invalidBody))).toThrow(
+      /Invalid try_table catch kind: 0x4/,
+    );
+  });
 });

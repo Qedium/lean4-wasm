@@ -22,7 +22,7 @@ jobs:
       contents: read
       issues: write
     steps:
-      - uses: Qedium/.github/.github/actions/sync-issue-checklist@949bcdf80520e34f453e80c398a269a16a673164
+      - uses: Qedium/.github/.github/actions/sync-issue-checklist@a4a9412301911e601c87bae3a5be5fd1b2fa171b
         with:
           node-version: '24'
           github-token: ${{ secrets.GITHUB_TOKEN }}
