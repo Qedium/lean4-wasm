@@ -346,6 +346,9 @@ export const runDualCheckerSuite = (
           [options.rejectModuleName, '--', ...rejTargets],
           { env: leanPathEnv, timeoutMs: options.timeoutMs },
         );
+        if (!rejExport.stdout.trim()) {
+          throw new Error(`[leanexport] 导出的反例 ${options.rejectModuleName} NDJSON 为空`);
+        }
         const rejNdjson = join(workDir, `${options.rejectModuleName}.ndjson`);
         writeFileSync(rejNdjson, rejExport.stdout, 'utf8');
         const rejCfg = join(workDir, 'nanoda-reject-config.json');
