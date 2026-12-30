@@ -65,6 +65,12 @@ emcc "${WASM64_ARCH_FLAGS[@]}" "$WASM64_OPT_LEVEL" -pthread -fwasm-exceptions @"
 # 禁止再额外追加 `wasm-opt -O3 --all-features`：既重复耗费 6–10 GB 峰值 CI 内存，
 # 也可能引入不兼容 Safari 27.3 Memory64 的 post-MVP 指令。
 
+# 可选的独立后链接尾调用栈指针提升 pass（Refs: #225）。设 WASM64_HOIST_SP=0 可关闭。
+WASM64_HOIST_SP="${WASM64_HOIST_SP:-1}"
+if [ "$WASM64_HOIST_SP" = "1" ]; then
+  node "$SCRIPT_DIR/post-link-hoist-sp.ts" --in "$DIST/lean-lsp.wasm" --out "$DIST/lean-lsp.wasm"
+fi
+
 ls -l "$DIST/lean-lsp.mjs" "$DIST/lean-lsp.wasm"
 if [ "$MODE" = "--release" ]; then
   zstd -19 -T0 -f -q "$DIST/lean-lsp.wasm" -o "$DIST/lean-lsp.wasm.zst"
