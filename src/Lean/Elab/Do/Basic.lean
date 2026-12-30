@@ -644,36 +644,53 @@ def MutVar.stateValue (mv : MutVar) : MetaM Expr := do
   if mv.erased then mkErasedMkApp v else return v
 
 /--
-Given a list of mut vars `vars` and an FVar `tupleVar` binding a tuple, bind the mut vars to the
-fields of the tuple and call `k` in the resulting local context.
+Given a list of mut vars `vars` and an FVar `tupleVar` binding a balanced product tuple,
+bind the mut vars to the fields of the tuple and call `k` in the resulting local context.
 -/
 def bindMutVarsFromTuple (vars : List Name) (tupleVar : FVarId) (k : DoElabM Expr) : DoElabM Expr := do
   let erasedVars := (← read).mutVars.filter fun mv => mv.erased && vars.contains mv.getId
   -- Like the erased rebindings themselves, the projections contribute only aliases here.
   let k := withErasedProjs erasedVars k (info := false)
-  go vars tupleVar (← tupleVar.getType) #[] k
+  let vars := vars.toArray
+  if vars.isEmpty then
+    k
+  else
+    go vars 0 vars.size tupleVar (← tupleVar.getType) #[] fun letFVars =>
+      return ← mkLetFVars letFVars (← k)
 where
-  go vars tupleVar tupleTy letFVars k := do
+  go (vars : Array Name) (lo hi : Nat) (tupleVar : FVarId) (tupleTy : Expr)
+      (letFVars : Array Expr) (k : Array Expr → DoElabM Expr) : DoElabM Expr := do
     let tuple := mkFVar tupleVar
-    match vars with
-    | []  => mkLetFVars letFVars (← k)
-    | [x] =>
+    if hi - lo ≤ 1 then
+      let x := vars[lo]!
       withLetDecl x tupleTy tuple fun xf => do
         registerMutVarAlias x
-        mkLetFVars (letFVars.push xf) (← k)
-    | [x, y] =>
+        k (letFVars.push xf)
+    else if hi - lo == 2 then
       let (fst, fstTy, snd, sndTy) ← getProdFields tuple tupleTy
+      let x := vars[lo]!
+      let y := vars[lo + 1]!
       withLetDecl x fstTy fst fun xf =>
       withLetDecl y sndTy snd fun yf => do
         registerMutVarAlias x
         registerMutVarAlias y
-        mkLetFVars (letFVars.push xf |>.push yf) (← k)
-    | x :: xs => do
+        k (letFVars.push xf |>.push yf)
+    else
+      let mid := lo + (hi - lo) / 2
       let (fst, fstTy, snd, sndTy) ← getProdFields tuple tupleTy
-      withLetDecl x fstTy fst fun xf => do
-        registerMutVarAlias x
-        withLetDecl (← tupleVar.getUserName) sndTy snd fun r => do
-          go xs r.fvarId! sndTy (letFVars |>.push xf |>.push r) k
+      let baseName ← tupleVar.getUserName
+      if mid - lo == 1 then
+        let x := vars[lo]!
+        withLetDecl x fstTy fst fun xf => do
+          registerMutVarAlias x
+          withLetDecl baseName sndTy snd fun r =>
+            go vars mid hi r.fvarId! sndTy (letFVars.push xf |>.push r) k
+      else
+        withLetDecl baseName fstTy fst fun l =>
+        withLetDecl baseName sndTy snd fun r => do
+          go vars lo mid l.fvarId! fstTy (letFVars.push l |>.push r) fun letFVars =>
+          go vars mid hi r.fvarId! sndTy letFVars k
+  termination_by hi - lo
 
 /--
   Backtrackable state for the `TermElabM` monad.

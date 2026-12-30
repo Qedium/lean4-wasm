@@ -58,8 +58,22 @@ def ControlStack.stateT (baseMonadInfo : MonadInfo) (muts : Array MutVar) (σ : 
     let resultType ← stM dec.resultType
     let k : DoElabM Expr := do
       let p ← getFVarFromUserName resultName
-      bindMutVarsFromTuple (dec.resultName :: mutVarNames.toList) p.fvarId! do
-        dec.k
+      let (fst, fstTy, snd, sndTy) ← getProdFields p (← p.fvarId!.getType)
+      withLetDecl dec.resultName fstTy fst fun r => do
+        registerMutVarAlias dec.resultName
+        match mutVarNames.toList with
+        | [] =>
+          mkLetFVars #[r] (← dec.k)
+        | [x] =>
+          withLetDecl x sndTy snd fun xf => do
+            registerMutVarAlias x
+            let erasedVars := (← read).mutVars.filter fun mv => mv.erased && mv.getId == x
+            let body ← withErasedProjs erasedVars dec.k (info := false)
+            mkLetFVars #[r, xf] body
+        | _ =>
+          withLetDecl (← p.fvarId!.getUserName) sndTy snd fun s => do
+            let body ← bindMutVarsFromTuple mutVarNames.toList s.fvarId! dec.k
+            mkLetFVars #[r, s] body
     base.restoreCont { resultName, resultType, k }
 where
   mutVarNames := muts.map (·.getId)
