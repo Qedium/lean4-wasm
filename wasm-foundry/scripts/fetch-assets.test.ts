@@ -106,7 +106,11 @@ describe('fetch-assets', () => {
       new Response('server error', { status: 503 }),
       new Response('ok', { status: 200 }),
     ];
-    const fetchImpl = vi.fn(async () => responses.shift());
+    const fetchImpl = vi.fn(async () => {
+      const res = responses.shift();
+      if (!res) throw new Error('unexpected fetch');
+      return res;
+    });
 
     const result = await fetchWithRetry('https://example.com/a.bin', {}, 3, {
       fetchImpl,

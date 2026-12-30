@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildOnDemandIndex, findChunkIndex } from './package-wasm32-ondemand.ts';
 
-let work;
+let work = '';
 
 beforeEach(() => {
   work = mkdtempSync(join(tmpdir(), 'lean-ondemand-pkg-test-'));

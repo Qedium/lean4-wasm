@@ -3,7 +3,7 @@ import { planModules } from './mathlib-loader.mjs';
 
 describe('planModules', () => {
   const sampleIndex = {
-    schema: 1,
+    schema: 1 as const,
     modules: {
       'Mathlib.Init': { chunk: 'chunk-0', imports: [], bytes: 100, depth: 0 },
       'Mathlib.Tactic.Ring': {

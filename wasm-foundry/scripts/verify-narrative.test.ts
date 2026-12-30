@@ -5,9 +5,9 @@ import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { verifyNarrative } from './verify-narrative.ts';
 
-const tempDirs = [];
+const tempDirs: string[] = [];
 
-const makeFixture = (files = {}) => {
+const makeFixture = (files: Record<string, string | null> = {}) => {
   const root = mkdtempSync(join(tmpdir(), 'verify-narrative-'));
   tempDirs.push(root);
   const base = {
@@ -30,7 +30,8 @@ const makeFixture = (files = {}) => {
 
 afterEach(() => {
   while (tempDirs.length > 0) {
-    rmSync(tempDirs.pop(), { recursive: true, force: true });
+    const dir = tempDirs.pop();
+    if (dir) rmSync(dir, { recursive: true, force: true });
   }
 });
 

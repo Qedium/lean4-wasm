@@ -9,11 +9,11 @@ import { packageRuntimeExtension } from './package-runtime-extension.ts';
 import { buildOnDemandIndex, parseLeanImports } from './package-wasm32-ondemand.ts';
 
 const script = 'scripts/package-runtime-extension.ts';
-let work;
-let oleanDir;
-let outDir;
+let work = '';
+let oleanDir = '';
+let outDir = '';
 
-const run = (extraArgs = []) =>
+const run = (extraArgs: string[] = []) =>
   packageRuntimeExtension([
     `--oleans=${oleanDir}`,
     '--prefix=Std',
@@ -55,7 +55,8 @@ afterEach(() => {
   rmSync(work, { recursive: true, force: true, maxRetries: 3 });
 });
 
-const runWithSrc = (srcDir, extraArgs = []) => run([`--src=${srcDir}`, ...extraArgs]);
+const runWithSrc = (srcDir: string, extraArgs: string[] = []) =>
+  run([`--src=${srcDir}`, ...extraArgs]);
 
 describe('package-runtime-extension', () => {
   it('只打包指定前缀，并写出可切片的 chunks 与 index', () => {
@@ -65,7 +66,7 @@ describe('package-runtime-extension', () => {
     expect(index.schemaVersion).toBe(1);
     expect(index.root).toBe('/lean/lib/lean');
     expect(index.modules).toBe(3);
-    expect(index.files.map((file) => file.path)).toEqual([
+    expect(index.files.map((file: { path: string }) => file.path)).toEqual([
       'Std.ir',
       'Std.ir.sig',
       'Std.olean',
@@ -81,7 +82,9 @@ describe('package-runtime-extension', () => {
     expect(index.chunks.length).toBeGreaterThan(1);
 
     const pack = Buffer.concat(
-      index.chunks.map((chunk) => zstdDecompressSync(readFileSync(join(outDir, chunk.path)))),
+      index.chunks.map((chunk: { path: string }) =>
+        zstdDecompressSync(readFileSync(join(outDir, chunk.path))),
+      ),
     );
     expect(pack.length).toBe(index.totalBytes);
     for (const file of index.files) {
@@ -130,9 +133,12 @@ describe('package-runtime-extension', () => {
     expect(onDemand.modules['Std.A'].depth).toBe(1);
     expect(onDemand.modules.Std.depth).toBe(2);
 
-    const chunkIds = new Set(onDemand.chunks.map((c) => c.id));
+    const chunkIds = new Set(onDemand.chunks.map((c: { id: string }) => c.id));
     expect(onDemand.chunks.length).toBe(packIndex.chunks.length);
-    for (const entry of Object.values(onDemand.modules)) {
+    for (const entry of Object.values(onDemand.modules) as Array<{
+      chunk: string;
+      bytes: number;
+    }>) {
       expect(entry.chunk).toMatch(/^chunk-\d{4}$/);
       expect(chunkIds.has(entry.chunk)).toBe(true);
       expect(entry.bytes).toBeGreaterThan(0);
@@ -201,8 +207,8 @@ describe('package-runtime-extension', () => {
       bytes: 27,
       depth: 0,
     });
-    expect(idx.chunks[0].dependsOn).toEqual(['chunk-0001']);
-    expect(idx.chunks[1].dependsOn).toEqual([]);
+    expect(idx.chunks[0]?.dependsOn).toEqual(['chunk-0001']);
+    expect(idx.chunks[1]?.dependsOn).toEqual([]);
   });
 
   it.each(['0', '-16', '1.5', '123abc', 'NaN', '99999999999999999999'])(

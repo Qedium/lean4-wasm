@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { loadAssetsEnv, resolveAssetsEnvFile } from './assets-env.ts';
 
-const tempDirs = [];
+const tempDirs: string[] = [];
 const makeTempDir = () => {
   const dir = mkdtempSync(join(tmpdir(), 'assets-env-test-'));
   tempDirs.push(dir);
@@ -13,7 +13,8 @@ const makeTempDir = () => {
 
 afterEach(() => {
   while (tempDirs.length > 0) {
-    rmSync(tempDirs.pop(), { recursive: true, force: true });
+    const dir = tempDirs.pop();
+    if (dir) rmSync(dir, { recursive: true, force: true });
   }
 });
 

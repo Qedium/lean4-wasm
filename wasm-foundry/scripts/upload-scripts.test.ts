@@ -50,8 +50,8 @@ describe('upload-assets', () => {
   });
 
   it('handleRemoteProbeError 在非 s3 模式下记录失败并返回 true 以计入 failures', () => {
-    const errors = [];
-    const logger = { error: (msg) => errors.push(msg) };
+    const errors: string[] = [];
+    const logger = { error: (msg: string) => errors.push(msg) };
     const asset = { key: 'wasm-lean4/v1/lean.wasm.gz.bin' };
 
     expect(handleRemoteProbeError(asset, null, { s3: false, logger })).toBe(false);
@@ -65,8 +65,12 @@ describe('upload-assets', () => {
   });
 
   it('resolveUploadBucket 在 staging 路由且未设 staging secret（含空串）时回退默认 staging 桶', () => {
-    const stagingRoute = { channel: 'staging', ref: 'refs/heads/exp/test', branchSlug: 'exp-test' };
-    const prodRoute = { channel: 'prod', ref: 'refs/heads/main', branchSlug: null };
+    const stagingRoute = {
+      channel: 'staging' as const,
+      ref: 'refs/heads/exp/test',
+      branchSlug: 'exp-test',
+    };
+    const prodRoute = { channel: 'prod' as const, ref: 'refs/heads/main', branchSlug: null };
 
     expect(
       resolveUploadBucket({
@@ -264,7 +268,7 @@ describe('upload-modelscope', () => {
 
   it('resolveModelScopeTargetRepo 在 staging 通道下按规范化名称拦截生产仓（含 --repo 与大小写/尾斜杠变体）', () => {
     const stagingRoute = {
-      channel: 'staging',
+      channel: 'staging' as const,
       keyRoot: 'wasm-lean4-staging/exp-test',
       branch: 'master',
       modelScopeRepo: 'HQZMSu/lean4-assets-staging',
@@ -355,7 +359,14 @@ describe('upload-modelscope', () => {
     const asset = { name: 'lean.wasm.zst', bytes: 100, ranged: true };
     const url = 'https://cdn-lfs.modelscope.cn/datasets/org/repo/lean.wasm.zst';
 
-    const makeResponse = (body, { status = 206, contentRange, cors = '*' } = {}) =>
+    const makeResponse = (
+      body: BodyInit,
+      {
+        status = 206,
+        contentRange,
+        cors = '*',
+      }: { status?: number; contentRange?: string; cors?: string } = {},
+    ) =>
       new Response(body, {
         status,
         headers: {
@@ -364,7 +375,7 @@ describe('upload-modelscope', () => {
         },
       });
 
-    const requestedRanges = [];
+    const requestedRanges: string[] = [];
     const okFetch = vi.fn(async (_reqUrl, init) => {
       const range = init.headers.Range;
       requestedRanges.push(range);
@@ -424,7 +435,7 @@ describe('upload-modelscope', () => {
 
     // 尾部字节内容不符应报 not-ready
     const corruptedTail = tail.slice();
-    corruptedTail[15] ^= 0xff;
+    corruptedTail[15] = (corruptedTail[15] ?? 0) ^ 0xff;
     const corruptFetch = vi.fn(async (_reqUrl, init) => {
       if (init.headers.Range === 'bytes=0-15') {
         return makeResponse(head, { contentRange: 'bytes 0-15/100' });
@@ -473,7 +484,7 @@ describe('upload-modelscope', () => {
         asset,
         workDir: '/tmp/ms',
         execCmdBuffer: (_cmd, _args, opts) => {
-          capturedMaxBuffer = opts.maxBuffer;
+          capturedMaxBuffer = opts.maxBuffer ?? 0;
           return validPointer;
         },
       }),
@@ -588,13 +599,20 @@ describe('isUploadedS3ObjectVerified', () => {
   });
 
   it('describeAsset / bytesEqual / readLocalSlice / removeTree / runWithConcurrency 覆盖本地与并发原语', async () => {
-    expect(describeAsset({ name: 'lean.wasm.gz.bin', uncompressedBytes: 1024 })).toContain('1,024');
-    expect(describeAsset({ name: 'lean.mjs' })).toBe('Emscripten glue');
-    expect(describeAsset({ name: 'lean-init.index.json' })).toBe('Init olean 分片索引');
-    expect(describeAsset({ name: 'lean-init-00.pack.gz.bin' })).toBe('Init olean pack');
-    expect(describeAsset({ name: 'producer-receipt.json' })).toBe('构建回执');
-    expect(describeAsset({ name: 'runner-worker.js' })).toBe('Worker 入口');
-    expect(describeAsset({ name: 'other.bin' })).toBe('');
+    const msEntry = (extra: { name: string; uncompressedBytes?: number }) => ({
+      bytes: 0,
+      sha256: '0'.repeat(64),
+      ...extra,
+    });
+    expect(describeAsset(msEntry({ name: 'lean.wasm.gz.bin', uncompressedBytes: 1024 }))).toContain(
+      '1,024',
+    );
+    expect(describeAsset(msEntry({ name: 'lean.mjs' }))).toBe('Emscripten glue');
+    expect(describeAsset(msEntry({ name: 'lean-init.index.json' }))).toBe('Init olean 分片索引');
+    expect(describeAsset(msEntry({ name: 'lean-init-00.pack.gz.bin' }))).toBe('Init olean pack');
+    expect(describeAsset(msEntry({ name: 'producer-receipt.json' }))).toBe('构建回执');
+    expect(describeAsset(msEntry({ name: 'runner-worker.js' }))).toBe('Worker 入口');
+    expect(describeAsset(msEntry({ name: 'other.bin' }))).toBe('');
 
     expect(bytesEqual(new Uint8Array([1, 2]), new Uint8Array([1, 2]))).toBe(true);
     expect(bytesEqual(new Uint8Array([1, 2]), new Uint8Array([1, 3]))).toBe(false);

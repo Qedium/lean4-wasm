@@ -12,7 +12,7 @@ import {
   validateManifest,
 } from './verify-manifest.ts';
 
-const tempDirs = [];
+const tempDirs: string[] = [];
 const makeTempDir = async () => {
   const dir = await mkdtemp(join(tmpdir(), 'verify-manifest-test-'));
   tempDirs.push(dir);
@@ -22,14 +22,14 @@ const makeTempDir = async () => {
 afterEach(async () => {
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
-    await rm(dir, { recursive: true, force: true });
+    if (dir) await rm(dir, { recursive: true, force: true });
   }
 });
 
 const root = resolve(import.meta.dirname, '..');
-const sha = (char) => char.repeat(64);
+const sha = (char: string) => char.repeat(64);
 
-const baseAsset = (overrides = {}) => ({
+const baseAsset = (overrides: Record<string, unknown> = {}) => ({
   name: 'lean.mjs',
   key: 'wasm-lean4/4.36.0/lean.mjs',
   source: 'lean.mjs',
@@ -39,7 +39,15 @@ const baseAsset = (overrides = {}) => ({
   ...overrides,
 });
 
-const makeWasm32 = (overrides = {}) => {
+type ManifestAssets = Parameters<typeof computeRuntimeCacheKey>[1];
+type ManifestExtensions = NonNullable<Parameters<typeof computeRuntimeCacheKey>[2]>;
+
+const makeWasm32 = (
+  overrides: Record<string, unknown> & {
+    assets?: ManifestAssets;
+    extensions?: ManifestExtensions;
+  } = {},
+) => {
   const assets = overrides.assets ?? [baseAsset()];
   const extensions = overrides.extensions;
   const manifest = {
@@ -66,7 +74,7 @@ describe('verify-manifest', () => {
     for (const [file, arch] of [
       ['config/lean4-runtime.json', 'wasm32'],
       ['config/lean4-wasm64-runtime.json', 'wasm64'],
-    ]) {
+    ] as const) {
       const manifest = JSON.parse(await readFile(resolve(root, file), 'utf8'));
       const errors = await validateManifest(manifest, { arch, rootDir: root });
       expect(errors).toEqual([]);
@@ -115,8 +123,8 @@ describe('verify-manifest', () => {
   });
 
   it('校验 extension.mode、depIndexAsset 与 25 MiB 上限', () => {
-    const errors = [];
-    const record = (message) => errors.push(message);
+    const errors: string[] = [];
+    const record = (message: string) => errors.push(message);
     const keys = new Set(['wasm-lean4/4.36.0/lean.mjs']);
     const dep = {
       name: 'mathlib-ondemand-index.json.zst',
@@ -153,8 +161,8 @@ describe('verify-manifest', () => {
     );
     expect(errors).toEqual([]);
 
-    const badErrors = [];
-    const badRecord = (message) => badErrors.push(message);
+    const badErrors: string[] = [];
+    const badRecord = (message: string) => badErrors.push(message);
     validateExtensionList(
       [
         {
@@ -184,7 +192,7 @@ describe('verify-manifest', () => {
   });
 
   it('on-demand 扩展缺少 depIndexAsset 时失败', () => {
-    const errors = [];
+    const errors: string[] = [];
     validateExtensionList(
       [
         {
@@ -211,12 +219,12 @@ describe('verify-manifest', () => {
   });
 
   it('validateAssetEntry 拒绝重复 key 与非法编码', () => {
-    const errors = [];
+    const errors: string[] = [];
     const keys = new Set(['wasm-lean4/4.36.0/lean.mjs']);
     validateAssetEntry(baseAsset(), 'assets[0]', (message) => errors.push(message), { keys });
     expect(errors.some((error) => error.includes('key 重复'))).toBe(true);
 
-    const encodingErrors = [];
+    const encodingErrors: string[] = [];
     validateAssetEntry(
       baseAsset({ key: 'wasm-lean4/4.36.0/other', encoding: 'brotli' }),
       'assets[1]',
@@ -242,7 +250,7 @@ describe('verify-manifest', () => {
     const topErrors = await validateManifest(topManifest, { arch: 'wasm32', rootDir: root });
     expect(topErrors.some((error) => error.includes('.name'))).toBe(true);
 
-    const extErrors = [];
+    const extErrors: string[] = [];
     validateExtensionList(
       [
         {
@@ -286,7 +294,7 @@ describe('verify-manifest', () => {
 
   it('允许合法单段 asset.name', () => {
     for (const validName of ['lean.wasm', 'olean-chunk-0.tar.zst', 'ext.index.json']) {
-      const errors = [];
+      const errors: string[] = [];
       validateAssetEntry(
         baseAsset({ name: validName, key: `wasm-lean4/4.36.0/${validName}` }),
         'assets[0]',
@@ -299,7 +307,7 @@ describe('verify-manifest', () => {
 
 describe('resolveLocalAssetPath', () => {
   it('允许 rootDir 内的规范化相对路径', () => {
-    const errors = [];
+    const errors: string[] = [];
     const resolved = resolveLocalAssetPath(
       root,
       'scripts/assets/runner-worker.js',
@@ -322,7 +330,7 @@ describe('resolveLocalAssetPath', () => {
     './scripts/assets/runner-worker.js',
     'scripts//assets/runner-worker.js',
   ])('拒绝越界、绝对或非法段路径: %s', (badLocal) => {
-    const errors = [];
+    const errors: string[] = [];
     const resolved = resolveLocalAssetPath(root, badLocal, 'assets[0]', (message) =>
       errors.push(message),
     );
@@ -332,7 +340,10 @@ describe('resolveLocalAssetPath', () => {
 });
 
 describe('validateManifest local 资产安全与 fail-closed 校验', () => {
-  const makeLocalManifest = (local, overrides = {}) => {
+  const makeLocalManifest = (
+    local: string,
+    overrides: { content?: Buffer; bytes?: number; sha256?: string } = {},
+  ) => {
     const content = overrides.content ?? Buffer.from('console.log("ok");\n');
     const bytes = overrides.bytes ?? content.length;
     const sha256 = overrides.sha256 ?? createHash('sha256').update(content).digest('hex');

@@ -12,7 +12,7 @@ import {
 } from './prepare-extra-extension.ts';
 
 const script = resolve('scripts/prepare-extra-extension.ts');
-let work;
+let work = '';
 
 beforeEach(() => {
   work = mkdtempSync(join(tmpdir(), 'lean-extra-ext-test-'));
@@ -141,7 +141,7 @@ describe('prepare-extra-extension', () => {
   });
 
   it('isModuleFile 正确处理多行/嵌套块注释并忽略注释内的 module 关键字', () => {
-    const write = (name, lines) => {
+    const write = (name: string, lines: string[]) => {
       const p = join(work, name);
       writeFileSync(p, lines.join('\n'));
       return p;
