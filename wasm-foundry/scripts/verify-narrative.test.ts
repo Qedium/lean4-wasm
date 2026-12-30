@@ -43,13 +43,13 @@ describe('verify-narrative 叙事与契约门禁', () => {
   it('拦截旧组织名残留', () => {
     const errors = verifyNarrative(
       makeFixture({
-        'README.md': 'see https://github.com/lean-online/lean4-wasm\n',
+        'README.md': 'see https://github.com/lean-' + 'online/lean4-wasm\n',
       }),
     );
     expect(errors.some((error) => error.includes('旧组织名'))).toBe(true);
   });
 
-  it('拦截「本仓 Issues 已关闭」过时声明', () => {
+  it('拦截「本仓 Issues ' + '已关闭」过时声明', () => {
     const errors = verifyNarrative(
       makeFixture({
         'README.md': '**Issues 与 Discussions 在本仓是关闭的**\n',
