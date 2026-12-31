@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { loadAssetsEnv } from './lib/assets-env.ts';
 import { isMainModule } from './lib/entry.ts';
 import { assetSources } from './lib/manifest-sources.ts';
-import { buildAwsArgs, sha256Hex } from './lib/publish-primitives.ts';
+import { buildAwsArgs, isS3NotFoundMessage, sha256Hex } from './lib/publish-primitives.ts';
 import {
   classifyExistingObject,
   immutableReleasePrefix,
@@ -289,7 +289,7 @@ export const headS3 = (
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    if (/404|NoSuchKey|Not Found/i.test(message)) return { etag: '', total: 0, notFound: true };
+    if (isS3NotFoundMessage(message)) return { etag: '', total: 0, notFound: true };
     return { etag: '', total: 0, error: message };
   }
 };
