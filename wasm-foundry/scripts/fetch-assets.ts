@@ -10,6 +10,7 @@ import {
   type AssetSourceManifest,
 } from './lib/manifest-sources.ts';
 import { sha256Hex } from './lib/publish-primitives.ts';
+import { normalizeReleasePath } from './lib/release-paths.ts';
 
 /**
  * Downloads the pinned Lean 4.35.0 Init runtime used by @wasm-idle/lsp.
@@ -254,6 +255,47 @@ const fetchPrecompressedFallback = async (
   }
 };
 
+const resolveContainedPath = (
+  baseDir: string,
+  rawPath: string | undefined,
+  label: string,
+): string => {
+  if (typeof rawPath !== 'string' || rawPath.trim() === '') {
+    throw new Error(`${label} 不能为空`);
+  }
+  const safeRel = normalizeReleasePath(rawPath, { label });
+  const resolvedBase = path.resolve(baseDir);
+  const resolvedTarget = path.resolve(resolvedBase, safeRel);
+  const rel = path.relative(resolvedBase, resolvedTarget);
+  if (
+    !rel ||
+    rel === '..' ||
+    rel.startsWith('../') ||
+    rel.startsWith('..\\') ||
+    path.isAbsolute(rel)
+  ) {
+    throw new Error(`${label} 路径越界，必须位于允许目录内: ${JSON.stringify(rawPath)}`);
+  }
+  return resolvedTarget;
+};
+
+export const resolveFetchTargetPath = (
+  targetOutDir: string,
+  assetName: string | undefined,
+): string => {
+  if (typeof assetName !== 'string' || assetName.trim() === '') {
+    throw new Error('asset.name 不能为空');
+  }
+  const safeRel = normalizeReleasePath(assetName, { label: 'asset.name' });
+  if (safeRel.includes('/')) {
+    throw new Error(`asset.name 必须是单层文件名，不允许包含子目录: ${JSON.stringify(assetName)}`);
+  }
+  return resolveContainedPath(targetOutDir, safeRel, 'asset.name');
+};
+
+export const resolveLocalAssetPath = (rootDir: string, localPath: string | undefined): string =>
+  resolveContainedPath(rootDir, localPath, 'asset.local');
+
 const runCli = async (): Promise<void> => {
   const manifest = JSON.parse(
     readFileSync(path.join(root, 'config', 'lean4-runtime.json'), 'utf8'),
@@ -270,7 +312,7 @@ const runCli = async (): Promise<void> => {
   });
 
   for (const asset of assetsToPrepare) {
-    const target = path.join(outDir, asset.name);
+    const target = resolveFetchTargetPath(outDir, asset.name);
     if (isValidAssetFile(target, asset)) {
       reused += 1;
       console.log(`reuse  ${asset.name}`);
@@ -279,8 +321,9 @@ const runCli = async (): Promise<void> => {
 
     let data: Buffer;
     let label = 'local';
-    if (asset.local && existsSync(path.join(root, asset.local))) {
-      data = readFileSync(path.join(root, asset.local));
+    const localPath = asset.local ? resolveLocalAssetPath(root, asset.local) : null;
+    if (localPath && existsSync(localPath)) {
+      data = readFileSync(localPath);
       verifyAssetBytes(asset, data);
     } else if (asset.encoding === 'zstd') {
       // 优先尝试镜像/主源直接拉取已压缩分片，或者同时把 GitHub Release 的预压缩同名文件作为 Node 构建期直连源，
