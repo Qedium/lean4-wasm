@@ -86,6 +86,15 @@ describe('withExponentialBackoff', () => {
     );
     expect(isS3NotFoundMessage('socket hung up after 4040ms')).toBe(false);
     expect(isS3NotFoundMessage('request id: 9840412')).toBe(false);
+    expect(
+      isS3NotFoundMessage(
+        'An error occurred (404) when calling HeadObject: Not Found (RequestId: abc-503-def)',
+      ),
+    ).toBe(true);
+    expect(isS3NotFoundMessage('NoSuchKey after 500ms (512 bytes)')).toBe(true);
+    expect(isS3NotFoundMessage('HTTP/1.1 503 Service Unavailable: Not Found')).toBe(false);
+    expect(isS3NotFoundMessage('An error occurred (500): InternalError (Not Found)')).toBe(false);
+    expect(isS3NotFoundMessage('502')).toBe(false);
   });
 });
 
