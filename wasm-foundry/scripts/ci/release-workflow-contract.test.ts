@@ -151,4 +151,13 @@ describe('发布脚本不可变路径与防覆盖契约', () => {
     expect(content).toContain('immutableReleasePrefix');
     expect(content).toContain('resolveReleaseRoute');
   });
+
+  it('wasm64-publish-r2.sh 使用有界 S3 404 判断且两个发布脚本均传递 extension.id', () => {
+    const r2 = read('wasm-foundry/scripts/ci/wasm64-publish-r2.sh');
+    const ms = read('wasm-foundry/scripts/ci/wasm64-publish-modelscope.sh');
+    expect(r2).not.toMatch(/\/404\|NoSuchKey\|Not Found\/i/);
+    expect(r2).toContain('isS3NotFoundError');
+    expect(r2).toMatch(/resolveImmutableAssetKey\(\{[\s\S]*?id:\s*extension\.id[\s\S]*?\}\)/);
+    expect(ms).toMatch(/resolveImmutableAssetKey\(\{[\s\S]*?id:\s*extension\.id[\s\S]*?\}\)/);
+  });
 });

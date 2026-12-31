@@ -7,6 +7,7 @@ import {
   deriveLeanVersionFromManifest,
   immutableReleasePrefix,
   isPreconditionFailed,
+  isS3NotFoundError,
   isStagingReleasePath,
   normalizeReleasePath,
   orderAssetsPointerLast,
@@ -197,10 +198,53 @@ describe('release-paths: 防覆盖与回滚窗口', () => {
     ).toBe('conflict');
   });
 
-  it('识别 412 PreconditionFailed 条件写入冲突', () => {
+  it('识别 412 PreconditionFailed 条件写入冲突，不被 execFileSync --if-none-match 命令行误伤', () => {
     expect(isPreconditionFailed(new Error('HTTP 412 Precondition Failed'))).toBe(true);
     expect(isPreconditionFailed(new Error('PreconditionFailed'))).toBe(true);
     expect(isPreconditionFailed(new Error('network timeout'))).toBe(false);
+
+    const slowDown = Object.assign(
+      new Error(
+        'Command failed: aws --endpoint-url https://r2.example s3api put-object --bucket b --key k --if-none-match *\nAn error occurred (503) when calling PutObject: SlowDown',
+      ),
+      { stderr: 'An error occurred (503) when calling PutObject: SlowDown\n' },
+    );
+    expect(isPreconditionFailed(slowDown)).toBe(false);
+
+    const real412 = Object.assign(
+      new Error(
+        'Command failed: aws s3api put-object --bucket b --key k --if-none-match *\nAn error occurred (412) when calling the PutObject operation: PreconditionFailed',
+      ),
+      {
+        stderr:
+          'An error occurred (412) when calling the PutObject operation: PreconditionFailed\n',
+      },
+    );
+    expect(isPreconditionFailed(real412)).toBe(true);
+  });
+
+  it('isS3NotFoundError 仅匹配真实 S3 404/NoSuchKey，不误判 5xx、RequestId 或 CLI 缺失', () => {
+    expect(
+      isS3NotFoundError(
+        new Error('An error occurred (404) when calling the HeadObject operation: Not Found'),
+      ),
+    ).toBe(true);
+    expect(isS3NotFoundError(new Error('NoSuchKey: object missing'))).toBe(true);
+    expect(
+      isS3NotFoundError(
+        new Error(
+          'An error occurred (503) when calling the HeadObject operation: Service Unavailable (RequestId: req-40499)',
+        ),
+      ),
+    ).toBe(false);
+    expect(isS3NotFoundError(new Error('aws: command not found'))).toBe(false);
+    expect(
+      isS3NotFoundError(
+        new Error(
+          'Command failed: aws s3api head-object --key wasm-lean4/4.36.0-w64-404abc/lean.wasm\nConnection timed out',
+        ),
+      ),
+    ).toBe(false);
   });
 
   it('ModelScope 既有文件用 LFS pointer 或字节哈希核对，禁止原地覆盖', () => {

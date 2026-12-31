@@ -27,6 +27,7 @@ import {
   buildAwsArgs,
   buildModelScopeCredentialHelper,
   ensureLfsGitattributes,
+  isS3NotFoundMessage,
   sha256File,
   withExponentialBackoff,
   type AwsExecutor,
@@ -253,14 +254,7 @@ export const buildPublishPlan = (options: {
 const defaultAwsExecutor: AwsExecutor = (args) =>
   execFileSync('aws', [...args], { encoding: 'utf8' });
 
-/** 判定 S3 head-object 错误消息是否为明确的 404/NoSuchKey，避免 5xx 或 RequestId 含 404 子串被误判。 */
-export const isS3NotFoundMessage = (message: string): boolean => {
-  if (/(?:^|\D)5\d\d(?:\D|$)/.test(message)) return false;
-  return (
-    /^\s*404\s*$/.test(message) ||
-    /\(\s*404\s*\)|\b(?:HTTP|status)\s*:?\s*404\b|\bNoSuchKey\b|\bNot\s*Found\b/i.test(message)
-  );
-};
+export { isS3NotFoundMessage };
 
 /** 幂等上传资产到 R2（远端 ContentLength + Metadata.sha256 均命中时跳过）。 */
 export const uploadPlanToR2 = (options: {

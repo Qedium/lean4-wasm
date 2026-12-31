@@ -752,6 +752,18 @@ describe('upload-assets in-process flows', () => {
       },
     );
     expect(err.error).toContain('AccessDenied');
+
+    const timeout4040 = headS3(
+      { key: 'wasm-lean4/4.36.0-abc/timeout.mjs' },
+      {
+        bucketName: 'b',
+        awsImpl: () => {
+          throw new Error('socket hung up after 4040ms (request id: 9840412)');
+        },
+      },
+    );
+    expect(timeout4040.notFound).toBeUndefined();
+    expect(timeout4040.error).toContain('4040ms');
   });
 
   it('probeRemote 支持 fetch 206、fetch 失败回退 curl、404 notFound 与非 404 抛出', async () => {
