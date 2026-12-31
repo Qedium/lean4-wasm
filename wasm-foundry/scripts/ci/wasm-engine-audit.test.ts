@@ -13,6 +13,18 @@ const encodeU32 = (value: number): number[] => {
   return bytes;
 };
 
+const encodeU64 = (value: bigint): number[] => {
+  const bytes: number[] = [];
+  let v = value;
+  do {
+    let b = Number(v & 0x7fn);
+    v >>= 7n;
+    if (v !== 0n) b |= 0x80;
+    bytes.push(b);
+  } while (v !== 0n);
+  return bytes;
+};
+
 const encodeStr = (s: string): number[] => {
   const raw = [...Buffer.from(s, 'utf8')];
   return [...encodeU32(raw.length), ...raw];
@@ -125,5 +137,114 @@ describe('wasm-engine-audit', () => {
     expect(() => auditWasmForThreeEngines(buildWasm('bad_eh', invalidBody))).toThrow(
       /Invalid try_table catch kind: 0x4/,
     );
+  });
+
+  it('decodes unsigned u64 memarg offsets (including bit-6-set final LEB128 bytes) without sign extension', () => {
+    const body = [
+      // i32.load align=2 offset=0x40 (64 B — final byte 0x40 has bit 6 set; must NOT go negative)
+      0x41,
+      0x00,
+      0x28,
+      0x02,
+      ...encodeU64(0x40n),
+      0x1a,
+      // i32.load align=2 offset=0x8000000 (128 MiB -> largeMemOffset1M)
+      0x41,
+      0x00,
+      0x28,
+      0x02,
+      ...encodeU64(0x8000000n),
+      0x1a,
+      // i32.load align=2 offset=(1n << 62n) -> largeMemOffset4G
+      0x41,
+      0x00,
+      0x28,
+      0x02,
+      ...encodeU64(1n << 62n),
+      0x1a,
+      // i32.load align=2 offset=0xffff_ffff_ffff_ffffn (max u64) -> largeMemOffset4G
+      0x41,
+      0x00,
+      0x28,
+      0x02,
+      ...encodeU64(0xffff_ffff_ffff_ffffn),
+      0x1a,
+      // i64.const -1 (signed LEB128 0x7f) must continue decoding cleanly
+      0x42,
+      0x7f,
+      0x1a,
+    ];
+    const report = auditWasmForThreeEngines(buildWasm('u64_memarg_fn', body));
+    expect(report.totals.largeMemOffset1M).toBe(1);
+    expect(report.totals.largeMemOffset4G).toBe(2);
+  });
+
+  it('rejects overflowing or overlong 10-byte LEB128 u64 memarg offsets', () => {
+    const overflow10thByte = [
+      0x41, 0x00, 0x28, 0x02, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x02, 0x1a,
+    ];
+    expect(() => auditWasmForThreeEngines(buildWasm('bad_u64_overflow', overflow10thByte))).toThrow(
+      /Invalid LEB128 u64/,
+    );
+
+    const overlong10thByte = [
+      0x41, 0x00, 0x28, 0x02, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x00,
+      0x1a,
+    ];
+    expect(() => auditWasmForThreeEngines(buildWasm('bad_u64_overlong', overlong10thByte))).toThrow(
+      /Invalid LEB128 u64/,
+    );
+  });
+
+  it('parses Memory64 table and memory imports with u64 limits cleanly', () => {
+    const magic = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+    const typeSec = encodeSection(1, [1, 0x60, 0, 0]);
+    const importPayload = [
+      3,
+      // 1) Memory64 memory import: flags=0x05 (has max + memory64), min=1, max=(1n << 42n)
+      ...encodeStr('env'),
+      ...encodeStr('memory'),
+      0x02,
+      0x05,
+      ...encodeU64(1n),
+      ...encodeU64(1n << 42n),
+      // 2) Table64 table import: funcref (0x70), flags=0x05, min=1, max=(1n << 40n)
+      ...encodeStr('env'),
+      ...encodeStr('tbl'),
+      0x01,
+      0x70,
+      0x05,
+      ...encodeU64(1n),
+      ...encodeU64(1n << 40n),
+      // 3) Function import after Memory64/Table64 entries to verify stream alignment
+      ...encodeStr('env'),
+      ...encodeStr('host_fn'),
+      0x00,
+      ...encodeU32(0),
+    ];
+    const importSec = encodeSection(2, importPayload);
+    const funcSec = encodeSection(3, [1, 0]);
+    const nestedTry = [...Array(16).fill([0x06, 0x40]).flat(), 0x12, 0x01, ...Array(16).fill(0x0b)];
+    const fnBody = [0, ...nestedTry, 0x0b];
+    const codeSec = encodeSection(10, [1, ...encodeU32(fnBody.length), ...fnBody]);
+    const fnNames = [1, ...encodeU32(1), ...encodeStr('mem64_fn')];
+    const nameSec = encodeSection(0, [
+      ...encodeStr('name'),
+      1,
+      ...encodeU32(fnNames.length),
+      ...fnNames,
+    ]);
+    const wasm = new Uint8Array([
+      ...magic,
+      ...typeSec,
+      ...importSec,
+      ...funcSec,
+      ...codeSec,
+      ...nameSec,
+    ]);
+    const report = auditWasmForThreeEngines(wasm);
+    expect(report.totals.returnCall).toBe(1);
+    expect(report.topByTryNest[0]?.index).toBe(1);
+    expect(report.topByTryNest[0]?.name).toBe('mem64_fn');
   });
 });
