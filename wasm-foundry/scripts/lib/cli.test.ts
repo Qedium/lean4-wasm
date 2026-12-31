@@ -117,4 +117,10 @@ describe('parseFlagMap', () => {
     expect(parsed.get('bucket')).toBe('');
     expect(parsed.get('other')).toBe('val');
   });
+
+  it('stops option parsing at bare -- sentinel without recording an empty key', () => {
+    expect([...parseFlagMap(['--', 'foo']).entries()]).toEqual([]);
+    expect([...parseFlagMap(['--a', '1', '--', '--b', '2']).entries()]).toEqual([['a', '1']]);
+    expect([...parseFlagMap(['--a', '--']).entries()]).toEqual([['a', 'true']]);
+  });
 });
