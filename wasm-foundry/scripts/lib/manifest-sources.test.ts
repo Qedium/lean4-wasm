@@ -39,4 +39,41 @@ describe('manifest-sources', () => {
       { label: 'R2', url: '/cdn/wasm-lean4/4.35.0/lean.mjs?r=z12345678' },
     ]);
   });
+
+  it('空或带首尾斜杠的 mirror.prefix 回退并规范化，缺失前缀或资产名时不生成 undefined URL', () => {
+    const plain = { name: 'lean.mjs', key: 'wasm-lean4/4.35.0/lean.mjs' };
+    const emptyPrefix = { ...manifest, mirror: { ...manifest.mirror, prefix: '' } };
+    expect(
+      assetSources(emptyPrefix, plain, 'https://site.test/cdn/', { includeMirror: true }),
+    ).toContainEqual({
+      label: 'ModelScope',
+      url: 'https://modelscope.cn/datasets/example/lean4-assets/resolve/master/z12345678/lean.mjs',
+    });
+
+    const slashedPrefix = { ...manifest, mirror: { ...manifest.mirror, prefix: '/sub/v1/' } };
+    expect(
+      assetSources(slashedPrefix, plain, 'https://site.test/cdn/', { includeMirror: true }),
+    ).toContainEqual({
+      label: 'ModelScope',
+      url: 'https://modelscope.cn/datasets/example/lean4-assets/resolve/master/sub/v1/lean.mjs',
+    });
+
+    const missingBoth = {
+      primary: manifest.primary,
+      mirror: { label: 'ModelScope', baseUrl: manifest.mirror.baseUrl },
+    };
+    const missingUrls = assetSources(missingBoth, plain, 'https://site.test/cdn/', {
+      includeMirror: true,
+    });
+    expect(missingUrls.every((item) => !item.url.includes('undefined'))).toBe(true);
+    expect(missingUrls.some((item) => item.label === 'ModelScope')).toBe(false);
+
+    const missingName = assetSources(
+      manifest,
+      { key: 'wasm-lean4/4.35.0/lean.mjs' },
+      'https://site.test/cdn/',
+      { includeMirror: true },
+    );
+    expect(missingName.some((item) => item.label === 'ModelScope')).toBe(false);
+  });
 });
