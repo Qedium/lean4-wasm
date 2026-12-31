@@ -351,9 +351,35 @@ export const classifyExistingObject = (
   return 'conflict';
 };
 
+const extractCliErrorText = (error: unknown): string => {
+  const err = error as { stderr?: unknown; message?: unknown } | null | undefined;
+  const stderr =
+    typeof err?.stderr === 'string'
+      ? err.stderr
+      : Buffer.isBuffer(err?.stderr)
+        ? err.stderr.toString('utf8')
+        : '';
+  const raw = stderr.trim() || (error instanceof Error ? error.message : String(error ?? ''));
+  return raw.replace(/^Command failed:.*(?:\r?\n|$)/i, '');
+};
+
 export const isPreconditionFailed = (error: unknown): boolean => {
-  const text = error instanceof Error ? error.message : String(error ?? '');
-  return /(^|\D)412(\D|$)|PreconditionFailed|If-None-Match|conditional/i.test(text);
+  const text = extractCliErrorText(error);
+  if (/(?:^|\D)5\d\d(?:\D|$)/.test(text)) return false;
+  return /(?:^\s*412\s*$|\(\s*412\s*\)|\b(?:HTTP|status)\s*:?\s*412\b|\bPreconditionFailed\b|\bPrecondition\s+Failed\b|\bConditionalRequestConflict\b|At least one of the pre-conditions you specified did not hold)/i.test(
+    text,
+  );
+};
+
+export const isS3NotFoundError = (error: unknown): boolean => {
+  const text = extractCliErrorText(error);
+  if (/(?:^|\D)5\d\d(?:\D|$)/.test(text)) return false;
+  return (
+    /\(\s*404\s*\)/.test(text) ||
+    /\b(?:HTTP|status)\s*:?\s*404\b/i.test(text) ||
+    /\bNoSuchKey\b/i.test(text) ||
+    /(?:An error occurred|HeadObject|GetObject|404)[^\n]*\bNot Found\b/i.test(text)
+  );
 };
 
 export const parseLfsPointerSha256 = (text: string): string | undefined =>

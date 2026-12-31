@@ -127,18 +127,26 @@ node --input-type=module -e '
   }
   fs.writeFileSync(attrPath, attrs);
 
-  const allAssets = orderAssetsPointerLast(
-    [
-      ...manifest.assets,
-      ...(manifest.extensions || []).flatMap((extension) => [
-        ...(extension.assets || []),
-        ...(extension.depIndexAsset ? [extension.depIndexAsset] : []),
-      ]),
-    ].map((asset) => ({
+  const allAssets = orderAssetsPointerLast([
+    ...manifest.assets.map((asset) => ({
       ...asset,
       key: resolveImmutableAssetKey({ key: asset.key, name: asset.name, prefix }),
     })),
-  );
+    ...(manifest.extensions || []).flatMap((extension) =>
+      [
+        ...(extension.assets || []),
+        ...(extension.depIndexAsset ? [extension.depIndexAsset] : []),
+      ].map((asset) => ({
+        ...asset,
+        key: resolveImmutableAssetKey({
+          key: asset.key,
+          name: asset.name,
+          id: extension.id,
+          prefix,
+        }),
+      })),
+    ),
+  ]);
   const seenNames = new Set();
   for (const asset of allAssets) {
     if (seenNames.has(asset.name)) {

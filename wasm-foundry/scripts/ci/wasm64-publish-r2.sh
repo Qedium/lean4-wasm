@@ -38,6 +38,7 @@ node --input-type=module -e '
     classifyExistingObject,
     immutableReleasePrefix,
     isPreconditionFailed,
+    isS3NotFoundError,
     orderAssetsPointerLast,
     resolveImmutableAssetKey,
     resolveReleaseRoute,
@@ -48,7 +49,7 @@ node --input-type=module -e '
   const backoff = (attempt, baseMs = 500, maxMs = 8000) =>
     Math.min(maxMs, baseMs * 2 ** (attempt - 1));
   const errorText = (error) => String(error?.stderr || error?.message || error);
-  const isNotFound = (error) => /404|NoSuchKey|Not Found/i.test(errorText(error));
+  const isNotFound = (error) => isS3NotFoundError(error);
   const withRetry = (label, fn, { attempts = 5, baseMs = 500, maxMs = 8000 } = {}) => {
     let lastError;
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
@@ -81,18 +82,26 @@ node --input-type=module -e '
       ? (process.env.R2_BUCKET_STAGING || process.env.R2_STAGING_BUCKET || configuredBucket)
       : configuredBucket;
   const endpoint = process.env.R2_ENDPOINT;
-  const allAssets = orderAssetsPointerLast(
-    [
-      ...manifest.assets,
-      ...(manifest.extensions || []).flatMap((extension) => [
-        ...(extension.assets || []),
-        ...(extension.depIndexAsset ? [extension.depIndexAsset] : []),
-      ]),
-    ].map((asset) => ({
+  const allAssets = orderAssetsPointerLast([
+    ...manifest.assets.map((asset) => ({
       ...asset,
       key: resolveImmutableAssetKey({ key: asset.key, name: asset.name, prefix }),
     })),
-  );
+    ...(manifest.extensions || []).flatMap((extension) =>
+      [
+        ...(extension.assets || []),
+        ...(extension.depIndexAsset ? [extension.depIndexAsset] : []),
+      ].map((asset) => ({
+        ...asset,
+        key: resolveImmutableAssetKey({
+          key: asset.key,
+          name: asset.name,
+          id: extension.id,
+          prefix,
+        }),
+      })),
+    ),
+  ]);
 
   const headObject = (key) =>
     withRetry(`head ${key}`, () => {
