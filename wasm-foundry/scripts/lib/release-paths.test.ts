@@ -300,4 +300,42 @@ describe('release-paths: 防覆盖与回滚窗口', () => {
     ).toEqual(['4.36.0-z22222222', '4.36.0-z11111111']);
     expect(selectPrunableReleaseDirs(['4.36.0-z11111111'], '4.36.0-z11111111', 1)).toEqual([]);
   });
+
+  it('--prune 按架构/产物族分桶，发布 wasm32 不删 wasm64/mathlib，保留 legacy SHA 清理语义', () => {
+    expect(
+      selectPrunableReleaseDirs(
+        [
+          '4.36.0-z11111111',
+          '4.36.0-z22222222',
+          '4.36.0-z33333333',
+          '4.36.0-w64-9a4c8e2e',
+          '4.36.0-wasm64',
+          '4.36.0-mathlib-abcdef01',
+        ],
+        '4.36.0-z33333333',
+        1,
+      ),
+    ).toEqual(['4.36.0-z11111111']);
+
+    expect(
+      selectPrunableReleaseDirs(
+        ['4.36.0-w64-1', '4.36.0-w64-2', '4.36.0-w64-3', '4.36.0-z11111111'],
+        '4.36.0-w64-3',
+        1,
+      ),
+    ).toEqual(['4.36.0-w64-1']);
+
+    expect(
+      selectPrunableReleaseDirs(
+        ['custom-dir', '4.36.0-z11111111', '4.36.0-z22222222'],
+        'custom-dir',
+        1,
+      ),
+    ).toEqual([]);
+
+    expect(selectPrunableReleaseDirs(['aaa1111', 'bbb2222', 'ccc3333'], '', 1)).toEqual([
+      'bbb2222',
+      'aaa1111',
+    ]);
+  });
 });

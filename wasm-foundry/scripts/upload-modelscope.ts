@@ -38,7 +38,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadAssetsEnv } from './lib/assets-env.ts';
-import { parseFlagMap } from './lib/cli.ts';
+import { CliError, parseFlagMap } from './lib/cli.ts';
 import { isMainModule } from './lib/entry.ts';
 import {
   buildModelScopeCredentialHelper,
@@ -265,12 +265,21 @@ const rootDir =
     : (requestedRoot ?? releasePrefix);
 const repoBranch = releaseRoute?.branch ?? 'master';
 const token = process.env.MODELSCOPE_TOKEN ?? '';
-const dryRun = args.has('dry-run');
-const verifyOnly = args.has('verify-only');
-const strictCors = args.has('strict-cors');
-const prune = args.has('prune');
-const metadata = args.has('metadata');
-const keep = args.has('keep');
+/** 严格解析布尔 CLI 标志，避免 --prune=false 或 --prune= 误触发破坏性分支。 */
+export const readBooleanFlag = (flagMap: ReadonlyMap<string, string>, name: string): boolean => {
+  if (!flagMap.has(name)) return false;
+  const raw = (flagMap.get(name) ?? '').trim().toLowerCase();
+  if (raw === 'true' || raw === '1') return true;
+  if (raw === 'false' || raw === '0') return false;
+  throw new CliError(`布尔参数 --${name} 取值非法: ${JSON.stringify(flagMap.get(name))}`);
+};
+
+const dryRun = readBooleanFlag(args, 'dry-run');
+const verifyOnly = readBooleanFlag(args, 'verify-only');
+const strictCors = readBooleanFlag(args, 'strict-cors');
+const prune = readBooleanFlag(args, 'prune');
+const metadata = readBooleanFlag(args, 'metadata');
+const keep = readBooleanFlag(args, 'keep');
 
 const assetDir = join(root, 'public', 'wasm-lean4');
 // 扩展包按需发布，不进入构建期下载目录；用 --extensions 指向解压后的扩展产物目录。
@@ -307,8 +316,8 @@ export const selectModelScopeAssets = <T>({
 const selectedAssets = selectModelScopeAssets({
   coreAssets: manifest.assets,
   extAssets: extensionAssets,
-  extensionsOnly: args.has('extensions-only'),
-  coreOnly: args.has('core-only'),
+  extensionsOnly: readBooleanFlag(args, 'extensions-only'),
+  coreOnly: readBooleanFlag(args, 'core-only'),
   hasExplicitExtDir: hasExplicitExtensionDir,
   extDirExists: existsSync(extensionDir),
 });
