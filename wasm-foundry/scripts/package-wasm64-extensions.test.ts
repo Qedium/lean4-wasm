@@ -263,4 +263,27 @@ describe('packageWasm64Extensions', () => {
       expect(() => packageWasm64Extensions({ specPath, outDir: join(root, 'out') })).toThrow();
     }
   });
+
+  it('拒绝不同扩展共用相同 prefix，防止平铺输出目录互相覆盖', () => {
+    const root = workspace();
+    const libDir = join(root, 'lib');
+    writeLib(libDir, {
+      'Std/Data.olean': 'std-data',
+      'Extra/Mod.olean': 'extra-mod',
+    });
+    const specPath = join(root, 'dup-prefix-spec.json');
+    writeFileSync(
+      specPath,
+      JSON.stringify({
+        keyPrefix: 'wasm-lean4/extensions',
+        extensions: [
+          { id: 'ext-a', label: 'Ext A', lib: libDir, roots: ['Std'], prefix: 'lean-shared' },
+          { id: 'ext-b', label: 'Ext B', lib: libDir, roots: ['Extra'], prefix: 'lean-shared' },
+        ],
+      }),
+    );
+    expect(() => packageWasm64Extensions({ specPath, outDir: join(root, 'out') })).toThrow(
+      /ext-b.*prefix 重复: lean-shared/,
+    );
+  });
 });

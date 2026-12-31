@@ -88,6 +88,7 @@ const readSpec = (path: string): SpecFile => {
     throw new CliError('扩展 spec 的 extensions 不能为空');
   }
   const ids = new Set<string>();
+  const prefixes = new Set<string>();
   for (const extension of raw.extensions) {
     if (!extension || typeof extension !== 'object') throw new CliError('扩展条目必须是对象');
     const { id, label, lib, roots, prefix } = extension as Partial<SpecExtension>;
@@ -106,6 +107,10 @@ const readSpec = (path: string): SpecFile => {
     if (typeof prefix !== 'string' || !/^[a-z][a-z0-9-]*$/.test(prefix)) {
       throw new CliError(`扩展 ${id} 的 prefix 非法: ${String(prefix)}`);
     }
+    if (prefixes.has(prefix)) {
+      throw new CliError(`扩展 ${id} 的 prefix 重复: ${prefix}`);
+    }
+    prefixes.add(prefix);
     const known = new Set([
       ...(raw.extensions ?? []).map((item) => item.id),
       ...(raw.knownExtensions ?? []),
