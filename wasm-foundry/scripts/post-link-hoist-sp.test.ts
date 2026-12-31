@@ -349,6 +349,142 @@ describe('post-link-hoist-sp', () => {
     expect(Buffer.from(res.bytes).equals(Buffer.from(wasm))).toBe(true);
   });
 
+  it('conservatively skips functions where global.get $sp escapes as a call argument or stored value', () => {
+    const escapeViaCall = buildModule({
+      types: [funcType([I32], [I32])],
+      functions: [0, 0],
+      spType: 'i32',
+      spInit: 1024,
+      exports: [['entry', 0, 1]],
+      bodies: [
+        funcBody([], [0x20, 0x00]),
+        funcBody(
+          [[1, I32]],
+          [
+            0x23,
+            0x00, // global.get $sp
+            0x41,
+            0x10, // i32.const 16
+            0x6b, // i32.sub
+            0x22,
+            0x01, // local.tee $fp
+            0x24,
+            0x00, // global.set $sp
+            0x23,
+            0x00, // global.get $sp (aliases $fp, escapes as call arg!)
+            0x10,
+            0x00, // call func 0
+            0x20,
+            0x01, // local.get $fp
+            0x41,
+            0x10, // i32.const 16
+            0x6a, // i32.add
+            0x24,
+            0x00, // global.set $sp
+          ],
+        ),
+      ],
+    });
+
+    const callRes = hoistShadowStackSp(escapeViaCall);
+    expect(callRes.stats.hoistedTailCalls).toBe(0);
+    expect(callRes.stats.skippedEscapingFp).toBe(1);
+    expect(Buffer.from(callRes.bytes).equals(Buffer.from(escapeViaCall))).toBe(true);
+
+    const escapeViaStore = buildModule({
+      types: [funcType([I32], [I32])],
+      functions: [0, 0],
+      spType: 'i32',
+      spInit: 1024,
+      exports: [['entry', 0, 1]],
+      bodies: [
+        funcBody([], [0x20, 0x00]),
+        funcBody(
+          [[1, I32]],
+          [
+            0x23,
+            0x00, // global.get $sp
+            0x41,
+            0x10, // i32.const 16
+            0x6b, // i32.sub
+            0x22,
+            0x01, // local.tee $fp
+            0x24,
+            0x00, // global.set $sp
+            0x20,
+            0x01, // local.get $fp (store base)
+            0x23,
+            0x00, // global.get $sp (stored as value — escapes!)
+            0x36,
+            0x02,
+            0x00, // i32.store
+            0x20,
+            0x00, // local.get 0
+            0x10,
+            0x00, // call func 0
+            0x20,
+            0x01, // local.get $fp
+            0x41,
+            0x10, // i32.const 16
+            0x6a, // i32.add
+            0x24,
+            0x00, // global.set $sp
+          ],
+        ),
+      ],
+    });
+
+    const storeRes = hoistShadowStackSp(escapeViaStore);
+    expect(storeRes.stats.hoistedTailCalls).toBe(0);
+    expect(storeRes.stats.skippedEscapingFp).toBe(1);
+    expect(Buffer.from(storeRes.bytes).equals(Buffer.from(escapeViaStore))).toBe(true);
+  });
+
+  it('still hoists when global.get $sp is used only as a non-escaping load base and epilogue restore', () => {
+    const wasm = buildModule({
+      types: [funcType([I32], [I32])],
+      functions: [0, 0],
+      spType: 'i32',
+      spInit: 1024,
+      exports: [['entry', 0, 1]],
+      bodies: [
+        funcBody([], [0x20, 0x00]),
+        funcBody(
+          [[1, I32]],
+          [
+            0x23,
+            0x00, // global.get $sp
+            0x41,
+            0x10, // i32.const 16
+            0x6b, // i32.sub
+            0x22,
+            0x01, // local.tee $fp
+            0x24,
+            0x00, // global.set $sp
+            0x23,
+            0x00, // global.get $sp (non-escaping load base)
+            0x28,
+            0x02,
+            0x00, // i32.load
+            0x10,
+            0x00, // call func 0
+            0x23,
+            0x00, // global.get $sp
+            0x41,
+            0x10, // i32.const 16
+            0x6a, // i32.add
+            0x24,
+            0x00, // global.set $sp
+          ],
+        ),
+      ],
+    });
+
+    const res = hoistShadowStackSp(wasm);
+    expect(res.stats.hoistedTailCalls).toBe(1);
+    expect(res.stats.skippedEscapingFp).toBe(0);
+  });
+
   it('conservatively skips tail call when caller and callee result types differ', () => {
     // func 0: () -> i32
     // func 1: () -> void  (calls func 0, drops result, restores sp)
