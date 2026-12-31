@@ -48,13 +48,17 @@ export class FrameDecoder {
       const headerEnd = indexOfSequence(this.#inbox, HEADER_END);
       if (headerEnd === -1) return messages;
       const header = decoder.decode(this.#inbox.subarray(0, headerEnd));
-      const match = /Content-Length:\s*(\d+)/i.exec(header);
+      const match = /^Content-Length:[ \t]*(\d+)[ \t]*\r?$/im.exec(header);
       if (!match) {
         // 不是 LSP 帧：丢掉这段头，继续找下一个。
         this.#inbox = this.#inbox.subarray(headerEnd + HEADER_END.length);
         continue;
       }
-      const bodyEnd = headerEnd + HEADER_END.length + Number(match[1]);
+      const contentLength = Number(match[1]);
+      if (!Number.isSafeInteger(contentLength)) {
+        throw new FrameError(`非法的 Content-Length: ${match[1]}`);
+      }
+      const bodyEnd = headerEnd + HEADER_END.length + contentLength;
       if (this.#inbox.length < bodyEnd) return messages;
       const body = decoder.decode(this.#inbox.subarray(headerEnd + HEADER_END.length, bodyEnd));
       this.#inbox = this.#inbox.subarray(bodyEnd);
