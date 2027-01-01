@@ -85,10 +85,14 @@ export const assetSources = (
   add(manifest.primary.label, primaryBaseUrl || manifest.primary.baseUrl, asset.key);
 
   if (options.includeMirror && manifest.mirror) {
-    const prefix = manifest.mirror.prefix ?? manifest.cacheKey;
-    add(manifest.mirror.label, manifest.mirror.baseUrl, `${prefix}/${asset.name}`, {
-      cacheKey: false,
-    });
+    const rawPrefix = manifest.mirror.prefix?.trim() || manifest.cacheKey?.trim();
+    const prefix = rawPrefix?.replace(/^\/+|\/+$/g, '');
+    const assetName = asset.name?.trim();
+    if (prefix && assetName) {
+      add(manifest.mirror.label, manifest.mirror.baseUrl, `${prefix}/${assetName}`, {
+        cacheKey: false,
+      });
+    }
   }
 
   if (asset.encoding !== 'zstd' && manifest.fallback) {
