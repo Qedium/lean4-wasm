@@ -573,29 +573,34 @@ export const uploadPlanToModelScope = (options: {
     GIT_LFS_SKIP_SMUDGE: '1',
   };
   const helper = buildModelScopeCredentialHelper();
+  const credentialArgs = ['-c', 'credential.helper=', '-c', `credential.helper=${helper}`];
 
   rmSync(options.workDir, { recursive: true, force: true });
-  withExponentialBackoff(
-    'modelscope clone',
-    () =>
-      execCmd(
-        'git',
-        [
-          '-c',
-          'credential.helper=',
-          '-c',
-          `credential.helper=${helper}`,
-          'clone',
-          '--depth',
-          '1',
-          repoUrl,
-          options.workDir,
-        ],
-        { env },
-      ),
-    retry,
-    log,
-  );
+  const remoteBranchExists =
+    branch !== 'master' &&
+    Boolean(
+      withExponentialBackoff(
+        'modelscope ls-remote',
+        () =>
+          execCmd(
+            'git',
+            [...credentialArgs, 'ls-remote', '--heads', repoUrl, `refs/heads/${branch}`],
+            { env },
+          ),
+        retry,
+        log,
+      ).trim(),
+    );
+  const cloneArgs = [
+    ...credentialArgs,
+    'clone',
+    '--depth',
+    '1',
+    ...(remoteBranchExists ? ['--branch', branch] : []),
+    repoUrl,
+    options.workDir,
+  ];
+  withExponentialBackoff('modelscope clone', () => execCmd('git', cloneArgs, { env }), retry, log);
   execCmd('git', ['config', 'user.name', 'github-actions[bot]'], { cwd: options.workDir, env });
   execCmd(
     'git',
@@ -607,7 +612,7 @@ export const uploadPlanToModelScope = (options: {
   );
   execCmd('git', ['config', 'credential.helper', ''], { cwd: options.workDir, env });
   execCmd('git', ['config', '--add', 'credential.helper', helper], { cwd: options.workDir, env });
-  if (branch !== 'master') {
+  if (branch !== 'master' && !remoteBranchExists) {
     execCmd('git', ['checkout', '-B', branch], { cwd: options.workDir, env });
   }
   withExponentialBackoff(

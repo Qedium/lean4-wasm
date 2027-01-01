@@ -830,4 +830,171 @@ describe('verifyModelScopeHeadAsset', () => {
     expect(logs[0]).toContain('modelscope://HQZMSu/lean4-assets/wasm-lean4/4.36.0-wasm64/demo.bin');
     expect(logs[0]).not.toContain('//demo.bin');
   });
+
+  it('远端 staging 分支已存在时直接 clone --branch staging 并跳过 checkout -B', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'publish-ms-staging-exists-'));
+    tempDirs.push(dir);
+    const binary = Buffer.from([0x10, 0x20, 0x30, 0x40]);
+    const digest = sha256(binary);
+    const filePath = path.join(dir, 'demo.bin');
+    writeFileSync(filePath, binary);
+    const workDir = path.join(dir, 'work');
+    const calls: string[][] = [];
+
+    const execCmd = vi.fn((_cmd: string, args: readonly string[]) => {
+      calls.push([...args]);
+      if (args.includes('ls-remote') && args.includes('--heads')) {
+        return 'deadbeef00000000000000000000000000000000\trefs/heads/staging\n';
+      }
+      if (args.includes('clone')) {
+        mkdirSync(workDir, { recursive: true });
+      }
+      if (args[0] === 'status') return '?? wasm-lean4-staging/demo.bin\n';
+      return '';
+    });
+
+    const res = uploadPlanToModelScope({
+      entries: [
+        {
+          name: 'demo.bin',
+          filePath,
+          key: 'wasm-lean4-staging/demo.bin',
+          bytes: binary.byteLength,
+          sha256: digest,
+          contentType: 'application/octet-stream',
+        },
+      ],
+      extensionId: 'mathlib-full',
+      repo: 'HQZMSu/lean4-assets-staging',
+      prefix: 'wasm-lean4-staging',
+      workDir,
+      token: 'secret-token',
+      branch: 'staging',
+      execCmd,
+      execCmdBuffer: () => binary,
+      log: () => {},
+      retry: { attempts: 1, sleep: () => {} },
+    });
+
+    expect(res).toEqual({ copied: 1, pushed: true });
+    const lsRemoteCall = calls.find(
+      (args) => args.includes('ls-remote') && args.includes('--heads'),
+    );
+    expect(lsRemoteCall).toBeDefined();
+    expect(lsRemoteCall).toContain('credential.helper=');
+    expect(lsRemoteCall).toContain('refs/heads/staging');
+
+    const cloneCall = calls.find((args) => args.includes('clone'));
+    expect(cloneCall).toBeDefined();
+    const branchIdx = cloneCall!.indexOf('--branch');
+    expect(branchIdx).toBeGreaterThan(-1);
+    expect(cloneCall![branchIdx + 1]).toBe('staging');
+
+    expect(calls.some((args) => args[0] === 'checkout' && args[1] === '-B')).toBe(false);
+  });
+
+  it('远端 staging 分支不存在时 clone 默认分支并执行 checkout -B staging', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'publish-ms-staging-missing-'));
+    tempDirs.push(dir);
+    const binary = Buffer.from([0x11, 0x22, 0x33, 0x44]);
+    const digest = sha256(binary);
+    const filePath = path.join(dir, 'demo.bin');
+    writeFileSync(filePath, binary);
+    const workDir = path.join(dir, 'work');
+    const calls: string[][] = [];
+
+    const execCmd = vi.fn((_cmd: string, args: readonly string[]) => {
+      calls.push([...args]);
+      if (args.includes('ls-remote') && args.includes('--heads')) {
+        return '';
+      }
+      if (args.includes('clone')) {
+        mkdirSync(workDir, { recursive: true });
+      }
+      if (args[0] === 'status') return '?? wasm-lean4-staging/demo.bin\n';
+      return '';
+    });
+
+    const res = uploadPlanToModelScope({
+      entries: [
+        {
+          name: 'demo.bin',
+          filePath,
+          key: 'wasm-lean4-staging/demo.bin',
+          bytes: binary.byteLength,
+          sha256: digest,
+          contentType: 'application/octet-stream',
+        },
+      ],
+      extensionId: 'mathlib-full',
+      repo: 'HQZMSu/lean4-assets-staging',
+      prefix: 'wasm-lean4-staging',
+      workDir,
+      token: 'secret-token',
+      branch: 'staging',
+      execCmd,
+      execCmdBuffer: () => binary,
+      log: () => {},
+      retry: { attempts: 1, sleep: () => {} },
+    });
+
+    expect(res).toEqual({ copied: 1, pushed: true });
+    const cloneCall = calls.find((args) => args.includes('clone'));
+    expect(cloneCall).toBeDefined();
+    expect(cloneCall).not.toContain('--branch');
+
+    expect(
+      calls.some((args) => args[0] === 'checkout' && args[1] === '-B' && args[2] === 'staging'),
+    ).toBe(true);
+  });
+
+  it('ls-remote 遇到鉴权或网络错误时直接抛错 fail-closed，不回退到 checkout -B', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'publish-ms-staging-err-'));
+    tempDirs.push(dir);
+    const binary = Buffer.from([0xaa, 0xbb, 0xcc, 0xdd]);
+    const digest = sha256(binary);
+    const filePath = path.join(dir, 'demo.bin');
+    writeFileSync(filePath, binary);
+    const workDir = path.join(dir, 'work');
+    const calls: string[][] = [];
+
+    const execCmd = vi.fn((_cmd: string, args: readonly string[]) => {
+      calls.push([...args]);
+      if (args.includes('ls-remote') && args.includes('--heads')) {
+        throw new Error('fatal: Authentication failed for https://www.modelscope.cn/ (403)');
+      }
+      if (args.includes('clone')) {
+        mkdirSync(workDir, { recursive: true });
+      }
+      return '';
+    });
+
+    expect(() =>
+      uploadPlanToModelScope({
+        entries: [
+          {
+            name: 'demo.bin',
+            filePath,
+            key: 'wasm-lean4-staging/demo.bin',
+            bytes: binary.byteLength,
+            sha256: digest,
+            contentType: 'application/octet-stream',
+          },
+        ],
+        extensionId: 'mathlib-full',
+        repo: 'HQZMSu/lean4-assets-staging',
+        prefix: 'wasm-lean4-staging',
+        workDir,
+        token: 'secret-token',
+        branch: 'staging',
+        execCmd,
+        execCmdBuffer: () => binary,
+        log: () => {},
+        retry: { attempts: 2, sleep: () => {} },
+      }),
+    ).toThrow(/Authentication failed.*403/);
+
+    expect(calls.some((args) => args.includes('clone'))).toBe(false);
+    expect(calls.some((args) => args[0] === 'checkout')).toBe(false);
+  });
 });
