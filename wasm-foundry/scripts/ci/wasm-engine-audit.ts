@@ -95,6 +95,7 @@ interface BinaryReader {
   u8(): number;
   u32(): number;
   s32(): number;
+  u64(): bigint;
   s64(): bigint;
   str(): string;
 }
@@ -136,6 +137,19 @@ const makeReader = (buf: Uint8Array, start = 0, end = buf.length): BinaryReader 
       if (shift < 32 && (b & 0x40) !== 0) res |= ~0 << shift;
       return res;
     },
+    u64() {
+      let res = 0n;
+      let shift = 0n;
+      while (true) {
+        const b = this.u8();
+        if (shift === 63n && (b & 0xfe) !== 0) {
+          throw new Error('Invalid LEB128 u64');
+        }
+        res |= BigInt(b & 0x7f) << shift;
+        if ((b & 0x80) === 0) return res;
+        shift += 7n;
+      }
+    },
     s64() {
       let res = 0n;
       let shift = 0n;
@@ -161,7 +175,7 @@ const makeReader = (buf: Uint8Array, start = 0, end = buf.length): BinaryReader 
 const readMemArgOffset = (r: BinaryReader): bigint => {
   const align = r.u32();
   if ((align & 0x40) !== 0) r.u32();
-  return r.s64();
+  return r.u64();
 };
 
 export const auditWasmForThreeEngines = (buf: Uint8Array): EngineAuditReport => {
@@ -192,15 +206,12 @@ export const auditWasmForThreeEngines = (buf: Uint8Array): EngineAuditReport => 
         if (kind === 0) {
           r.u32();
           numImports++;
-        } else if (kind === 1) {
-          r.u8();
+        } else if (kind === 1 || kind === 2) {
+          if (kind === 1) r.u8();
           const flags = r.u32();
-          r.u32();
-          if ((flags & 1) !== 0) r.u32();
-        } else if (kind === 2) {
-          const flags = r.u32();
-          r.u32();
-          if ((flags & 1) !== 0) r.u32();
+          const readLimit = (flags & 0x04) !== 0 ? () => r.u64() : () => r.u32();
+          readLimit();
+          if ((flags & 1) !== 0) readLimit();
         } else if (kind === 3) {
           r.u8();
           r.u8();
