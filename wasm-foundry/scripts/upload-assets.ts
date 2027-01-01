@@ -88,6 +88,7 @@ interface RemoteProbeResult {
 }
 
 interface ProbeHeaders {
+  readonly status?: number;
   readonly etag: string;
   readonly contentRange: string;
   readonly contentLength: string;
@@ -304,7 +305,7 @@ export const parseProbeTotal = (headers?: Partial<ProbeHeaders>): number => {
     }
   }
   const contentLength = String(headers?.contentLength ?? '').trim();
-  if (/^\d+$/.test(contentLength)) {
+  if (headers?.status !== 206 && /^\d+$/.test(contentLength)) {
     return Number(contentLength);
   }
   throw new Error(
@@ -339,6 +340,11 @@ export const parseCurlProbeHeaders = (output: unknown): ProbeHeaders => {
   };
   if (!headers.contentRange && !headers.contentLength) {
     throw new Error(`HTTP ${status} missing content-range and content-length`);
+  }
+  if (status === 206 && !/\/\s*\d+\s*$/.test(headers.contentRange)) {
+    throw new Error(
+      `HTTP 206 missing valid total length in content-range (${JSON.stringify(headers.contentRange)})`,
+    );
   }
   return headers;
 };
@@ -382,6 +388,7 @@ export const probeRemote = async (
       const response = await fetchImpl(target, { headers: { Range: 'bytes=0-0' } });
       if (!response.ok && response.status !== 206) throw new Error(`HTTP ${response.status}`);
       return {
+        status: response.status,
         etag: response.headers.get('etag') ?? '',
         contentRange: response.headers.get('content-range') ?? '',
         contentLength: response.headers.get('content-length') ?? '',

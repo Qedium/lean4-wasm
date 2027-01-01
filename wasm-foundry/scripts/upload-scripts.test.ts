@@ -105,6 +105,17 @@ describe('upload-assets', () => {
     expect(() => parseProbeTotal({ contentRange: 'bytes 0-0/*', contentLength: '' })).toThrow(
       /missing valid total length/,
     );
+    expect(() =>
+      parseProbeTotal({ status: 206, contentRange: 'bytes 0-0/*', contentLength: '1' }),
+    ).toThrow(/missing valid total length/);
+    expect(
+      parseProbeTotal({ status: 206, contentRange: 'bytes 0-0/512', contentLength: '1' }),
+    ).toBe(512);
+    expect(() =>
+      parseCurlProbeHeaders(
+        'HTTP/2 206\r\netag: "abc"\r\ncontent-range: bytes 0-0/*\r\ncontent-length: 1\r\n\r\n',
+      ),
+    ).toThrow(/HTTP 206 missing valid total length/);
 
     const ok200 = parseCurlProbeHeaders(
       'HTTP/2 200\r\netag: "abc123"\r\ncontent-length: 4096\r\n\r\n',
