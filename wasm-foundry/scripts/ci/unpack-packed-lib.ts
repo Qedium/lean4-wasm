@@ -94,11 +94,15 @@ export const unpackPackedLib = (options: UnpackOptions): UnpackResult => {
   const indexPath = requireFile(options.indexPath, 'index');
   const chunksDir = requireDir(options.chunksDir ?? dirname(indexPath), 'chunksDir');
   const parsed = JSON.parse(readFileSync(indexPath, 'utf8')) as Partial<PackIndexFile>;
-  if (!Array.isArray(parsed.chunks) || !Array.isArray(parsed.files)) {
+  const rawChunks: unknown = parsed.chunks;
+  const rawFiles: unknown = parsed.files;
+  if (!parsed.chunks || !parsed.files || !Array.isArray(rawChunks) || !Array.isArray(rawFiles)) {
     throw new CliError(`索引格式非法: ${indexPath}`);
   }
+  const chunks: readonly PackChunk[] = parsed.chunks;
+  const files: readonly PackFileEntry[] = parsed.files;
 
-  const decompressedChunks = parsed.chunks.map((chunk) => {
+  const decompressedChunks = chunks.map((chunk) => {
     const chunkFile = resolveChunkFile(chunksDir, chunk.path);
     const raw = Buffer.from(zstdDecompressSync(readFileSync(chunkFile)));
     if (raw.byteLength !== chunk.uncompressedBytes) {
@@ -113,7 +117,7 @@ export const unpackPackedLib = (options: UnpackOptions): UnpackResult => {
   mkdirSync(options.outDir, { recursive: true });
 
   let totalBytes = 0;
-  for (const entry of parsed.files) {
+  for (const entry of files) {
     const dest = resolveContainedPath(options.outDir, entry.path, 'entry.path');
     if (
       !Number.isSafeInteger(entry.offset) ||
@@ -133,7 +137,7 @@ export const unpackPackedLib = (options: UnpackOptions): UnpackResult => {
     totalBytes += slice.byteLength;
   }
 
-  return { files: parsed.files.length, bytes: totalBytes };
+  return { files: files.length, bytes: totalBytes };
 };
 
 const SPEC: Record<string, FlagSpec> = {

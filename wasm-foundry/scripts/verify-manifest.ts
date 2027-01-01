@@ -188,8 +188,9 @@ export const validateExtensionList = (
       recordError(`${label}.assets 必须是非空数组`);
     } else {
       if (
-        !extension.assets.some((asset) =>
-          String((isRecord(asset) ? asset.name : undefined) ?? '').endsWith('.index.json'),
+        !extension.assets.some(
+          (asset) =>
+            isRecord(asset) && typeof asset.name === 'string' && asset.name.endsWith('.index.json'),
         )
       ) {
         recordError(`${label}.assets 缺少 .index.json`);
@@ -319,7 +320,7 @@ export const validateManifest = async (
     manifest.fallback.baseUrl &&
     !isHttps(manifest.fallback.baseUrl)
   ) {
-    fail(`fallback.baseUrl 必须是 https 地址，实际为 ${String(manifest.fallback.baseUrl)}`);
+    fail(`fallback.baseUrl 必须是 https 地址，实际为 ${JSON.stringify(manifest.fallback.baseUrl)}`);
   }
 
   if (manifest.mirror !== undefined) {

@@ -156,9 +156,7 @@ export const parseCliArgs = parseFlagMap;
 const PROD_MODELSCOPE_REPO_LOWER = 'hqzmsu/lean4-assets';
 
 const normalizeModelScopeRepo = (value: unknown): string =>
-  String(value ?? '')
-    .trim()
-    .replace(/\/+$/, '');
+  (typeof value === 'string' ? value : '').trim().replace(/\/+$/, '');
 
 export const assertSafeAssetBasename = (name: unknown): string => {
   if (
@@ -236,10 +234,11 @@ const releasePrefix = isMain
   : '';
 const configuredRepo = process.env.MODELSCOPE_REPO ?? '';
 const stagingRepoEnv = (process.env.MODELSCOPE_STAGING_REPO ?? '').trim();
+const cliRepo = args.get('repo');
 const repo = isMain
   ? resolveModelScopeTargetRepo({
       releaseRoute,
-      cliRepo: args.get('repo'),
+      ...(cliRepo === undefined ? {} : { cliRepo }),
       configuredRepo,
       stagingRepoEnv,
     })
@@ -449,7 +448,7 @@ const VERIFY_ATTEMPTS = 30;
 const VERIFY_CONCURRENCY = 4;
 
 const taggedError = (code: string, message: string, extra: { host?: string } = {}): TaggedError =>
-  Object.assign(new Error(message), { code, ...extra }) as TaggedError;
+  Object.assign<Error, { code: string; host?: string }>(new Error(message), { code, ...extra });
 
 const RANGE_PROBE_BYTES = 16;
 
@@ -763,7 +762,7 @@ export const describeAsset = (asset: ModelScopeAssetEntry): string => {
   return '';
 };
 
-const writeMetadata = async (work: string): Promise<void> => {
+const writeMetadata = (work: string): void => {
   if (!metadata) return;
   const assetRows = manifest.assets
     .map(
@@ -862,7 +861,7 @@ https://modelscope.cn/${repoPrefix}/${repo}/resolve/${repoBranch}/${rootDir}/<na
   writeFileSync(join(work, rootDir, 'SHA256SUMS'), sums);
 };
 
-const upload = async (): Promise<void> => {
+const upload = (): void => {
   if (!token) fail('上传需要 MODELSCOPE_TOKEN');
   const work = mkdtempSync(join(tmpdir(), 'modelscope-upload-'));
   try {
@@ -985,7 +984,7 @@ const upload = async (): Promise<void> => {
       copyFileSync(localFileOf(asset), destination);
     }
 
-    await writeMetadata(work);
+    writeMetadata(work);
 
     withRetry('git add', () =>
       execFileSync('git', ['add', '-A'], { cwd: work, stdio: 'pipe', env: gitEnv }),
@@ -1125,7 +1124,7 @@ const main = async (): Promise<void> => {
     for (const asset of selectedAssets) console.log(`  ${remoteUrl(asset.name)}`);
     return;
   }
-  if (!verifyOnly) await upload();
+  if (!verifyOnly) upload();
   await verifyRemote();
   console.log(
     'modelscope: 完成；把 config/lean4-runtime.json 的 mirror.baseUrl 指向上面的目录即可',

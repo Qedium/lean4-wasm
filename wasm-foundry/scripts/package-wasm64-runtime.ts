@@ -126,7 +126,7 @@ export const packageWasm64Runtime = (options: PackageWasm64Options): Wasm64Runti
     files: initFiles,
     outDir,
     prefix: 'lean-init-64',
-    chunkBytes: options.chunkBytes,
+    ...(options.chunkBytes === undefined ? {} : { chunkBytes: options.chunkBytes }),
     level: options.level ?? 19,
   });
 
@@ -245,7 +245,7 @@ export const packageWasm64Runtime = (options: PackageWasm64Options): Wasm64Runti
     immutableReleasePrefix({
       leanVersion,
       cacheKey,
-      ref: options.ref,
+      ...(options.ref === undefined ? {} : { ref: options.ref }),
     });
   assets = assets.map((asset) => ({ ...asset, key: `${finalKeyPrefix}/${asset.name}` }));
   if (extensions) {
@@ -322,23 +322,33 @@ const main = (): void => {
   if (level !== undefined && (!Number.isInteger(level) || level < 1 || level > 22)) {
     throw new CliError(`--level 必须是 1..22 的整数，收到 ${level}`);
   }
+  const leanVersion = optionalString(parsed, 'lean-version');
+  const keyPrefix = optionalString(parsed, 'key-prefix');
+  const ref = optionalString(parsed, 'ref');
+  const fallbackBaseUrl = optionalString(parsed, 'fallback-base');
+  const mirrorBaseUrl = optionalString(parsed, 'mirror-base');
+  const mirrorLabel = optionalString(parsed, 'mirror-label');
+  const mirrorPrefix = optionalString(parsed, 'mirror-prefix');
+  const bucket = optionalString(parsed, 'bucket');
+  const extensionsPath = optionalString(parsed, 'extensions');
+  const extensionsDir = optionalString(parsed, 'extensions-dir');
   const manifest = packageWasm64Runtime({
     gluePath: requireString(parsed, 'glue'),
     wasmPath: requireString(parsed, 'wasm'),
     wasmZstPath: requireString(parsed, 'wasm-zst'),
     libDir: requireString(parsed, 'lib'),
     outDir: requireString(parsed, 'out'),
-    leanVersion: optionalString(parsed, 'lean-version'),
-    keyPrefix: optionalString(parsed, 'key-prefix'),
-    ref: optionalString(parsed, 'ref'),
-    fallbackBaseUrl: optionalString(parsed, 'fallback-base'),
-    mirrorBaseUrl: optionalString(parsed, 'mirror-base'),
-    mirrorLabel: optionalString(parsed, 'mirror-label'),
-    mirrorPrefix: optionalString(parsed, 'mirror-prefix'),
-    bucket: optionalString(parsed, 'bucket'),
-    level,
-    extensionsPath: optionalString(parsed, 'extensions'),
-    extensionsDir: optionalString(parsed, 'extensions-dir'),
+    ...(leanVersion === undefined ? {} : { leanVersion }),
+    ...(keyPrefix === undefined ? {} : { keyPrefix }),
+    ...(ref === undefined ? {} : { ref }),
+    ...(fallbackBaseUrl === undefined ? {} : { fallbackBaseUrl }),
+    ...(mirrorBaseUrl === undefined ? {} : { mirrorBaseUrl }),
+    ...(mirrorLabel === undefined ? {} : { mirrorLabel }),
+    ...(mirrorPrefix === undefined ? {} : { mirrorPrefix }),
+    ...(bucket === undefined ? {} : { bucket }),
+    ...(level === undefined ? {} : { level }),
+    ...(extensionsPath === undefined ? {} : { extensionsPath }),
+    ...(extensionsDir === undefined ? {} : { extensionsDir }),
   });
   console.log(
     `packaged ${manifest.assets.length} wasm64 assets (cacheKey=${manifest.cacheKey}) -> ${requireString(parsed, 'out')}`,

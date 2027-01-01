@@ -61,26 +61,32 @@ const send = (res: ServerResponse, status: number, type: string, body: string | 
 };
 
 const createStaticServer = (outDir: string) => {
-  return createServer(async (req, res) => {
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-    const pathname = decodeURIComponent(url.pathname);
-    let root = SCRIPT_DIR;
-    let filePath = join(SCRIPT_DIR, pathname === '/' ? 'index.html' : pathname.slice(1));
-    if (pathname.startsWith('/out/')) {
-      root = outDir;
-      filePath = join(outDir, pathname.slice('/out/'.length));
-    }
-    if (!resolve(filePath).startsWith(`${resolve(root)}${sep}`)) {
-      send(res, 403, 'text/plain; charset=utf-8', 'forbidden');
-      return;
-    }
-    try {
-      const body = await readFile(filePath);
-      send(res, 200, MIME[extname(filePath)] ?? 'application/octet-stream', body);
-    } catch {
-      process.stderr.write(`[404] ${filePath}\n`);
-      send(res, 404, 'text/plain; charset=utf-8', 'not found');
-    }
+  return createServer((req, res) => {
+    const handle = async (): Promise<void> => {
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+      const pathname = decodeURIComponent(url.pathname);
+      let root = SCRIPT_DIR;
+      let filePath = join(SCRIPT_DIR, pathname === '/' ? 'index.html' : pathname.slice(1));
+      if (pathname.startsWith('/out/')) {
+        root = outDir;
+        filePath = join(outDir, pathname.slice('/out/'.length));
+      }
+      if (!resolve(filePath).startsWith(`${resolve(root)}${sep}`)) {
+        send(res, 403, 'text/plain; charset=utf-8', 'forbidden');
+        return;
+      }
+      try {
+        const body = await readFile(filePath);
+        send(res, 200, MIME[extname(filePath)] ?? 'application/octet-stream', body);
+      } catch {
+        process.stderr.write(`[404] ${filePath}\n`);
+        send(res, 404, 'text/plain; charset=utf-8', 'not found');
+      }
+    };
+    void handle().catch(() => {
+      if (!res.headersSent) send(res, 500, 'text/plain; charset=utf-8', 'internal error');
+      else res.destroy();
+    });
   });
 };
 
@@ -146,7 +152,7 @@ const main = async (): Promise<void> => {
 
     await page.goto(url, { waitUntil: 'load', timeout });
     const handle = await page.waitForFunction(
-      () => Reflect.get(globalThis, '__depthResults') ?? null,
+      (): unknown => (Reflect.get(globalThis, '__depthResults') as unknown) ?? null,
       undefined,
       { timeout },
     );

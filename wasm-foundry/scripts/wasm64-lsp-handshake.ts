@@ -91,16 +91,19 @@ const main = async (): Promise<void> => {
 
   lean.FS.chdir('/workspace');
 
-  const exit = (async (): Promise<number> => {
+  const exit = new Promise<number>((resolveExit, rejectExit) => {
     try {
       const code = lean.callMain(['-j2', '--server']);
-      return typeof code === 'number' ? code : 0;
+      resolveExit(typeof code === 'number' ? code : 0);
     } catch (error: unknown) {
       const status = error as { name?: string; status?: number };
-      if (status.name === 'ExitStatus' && typeof status.status === 'number') return status.status;
-      throw error;
+      if (status.name === 'ExitStatus' && typeof status.status === 'number') {
+        resolveExit(status.status);
+        return;
+      }
+      rejectExit(error instanceof Error ? error : new Error(String(error)));
     }
-  })();
+  });
 
   const timeout = new Promise<'timeout'>((resolveTimeout) =>
     setTimeout(() => resolveTimeout('timeout'), 180_000),

@@ -362,7 +362,7 @@ const main = async (): Promise<void> => {
     targets.push(
       ...extractManifestAssetUrls(raw, {
         manifestPath: manifestArg,
-        r2BaseUrl,
+        ...(r2BaseUrl === undefined ? {} : { r2BaseUrl }),
       }),
     );
   }

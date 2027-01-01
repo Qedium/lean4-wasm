@@ -635,14 +635,17 @@ const main = (): void => {
     parsed.flags['zstd-level'] === undefined ? undefined : requireNumber(parsed, 'zstd-level');
   const chunkBytes =
     parsed.flags['chunk-bytes'] === undefined ? undefined : requireNumber(parsed, 'chunk-bytes');
+  const baselineConfigPath = optionalString(parsed, 'baseline-config');
+  const leanVersion = optionalString(parsed, 'lean-version');
+  const mathlibTag = optionalString(parsed, 'mathlib-tag');
   const result = measureMathlibTactics({
     mathlibRoot: requireString(parsed, 'mathlib-root'),
     mathlibProject: requireString(parsed, 'mathlib-project'),
     baselineIndexPath: requireString(parsed, 'baseline-index'),
-    baselineConfigPath: optionalString(parsed, 'baseline-config'),
     outDir: requireString(parsed, 'out'),
-    leanVersion: optionalString(parsed, 'lean-version'),
-    mathlibTag: optionalString(parsed, 'mathlib-tag'),
+    ...(baselineConfigPath === undefined ? {} : { baselineConfigPath }),
+    ...(leanVersion === undefined ? {} : { leanVersion }),
+    ...(mathlibTag === undefined ? {} : { mathlibTag }),
     ...(level === undefined ? {} : { zstdLevel: level }),
     ...(chunkBytes === undefined ? {} : { chunkBytes }),
     ...(targets === undefined ? {} : { targets }),

@@ -341,8 +341,8 @@ const main = (): void => {
   const resolved = selected.map((pkg) =>
     resolveUpstreamPackage(pkg, {
       fetch: fetchMode,
-      destDir,
-      localPath,
+      ...(destDir === undefined ? {} : { destDir }),
+      ...(localPath === undefined ? {} : { localPath }),
     }),
   );
 

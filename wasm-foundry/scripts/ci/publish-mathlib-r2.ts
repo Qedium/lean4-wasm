@@ -158,7 +158,8 @@ export const buildPublishPlan = (options: {
   }
   const parsed = JSON.parse(readFileSync(extensionsPath, 'utf8')) as ExtensionManifestEntry[];
   const base = parsed[0];
-  if (!base || !Array.isArray(base.assets) || base.assets.length === 0) {
+  const rawAssets: unknown = base?.assets;
+  if (!base || !Array.isArray(rawAssets) || rawAssets.length === 0) {
     throw new Error(`${extensionsPath} 不包含有效的扩展条目`);
   }
 
@@ -493,7 +494,7 @@ export const verifyModelScopeHeadAsset = (options: {
   const execCmdBuffer = options.execCmdBuffer ?? defaultBinaryCmdExecutor;
   const raw = execCmdBuffer('git', ['show', `HEAD:${canonicalPrefix}/${options.entry.name}`], {
     cwd: options.workDir,
-    env: options.env,
+    ...(options.env === undefined ? {} : { env: options.env }),
     maxBuffer: Math.max(MIN_GIT_SHOW_MAX_BUFFER, options.entry.bytes + 1024),
   });
   const existingState = toExistingReleaseState(raw);
@@ -732,9 +733,10 @@ export const resolvePublishR2Bucket = (options: {
   if (options.explicitBucket) return options.bucket;
   const env = options.env ?? process.env;
   const route = resolveReleaseRoute(options.ref);
+  const stagingBucket = env.R2_BUCKET_STAGING?.trim() || env.R2_STAGING_BUCKET?.trim();
   return resolveR2BucketForRoute(route, {
     prodBucket: options.bucket,
-    stagingBucket: env.R2_BUCKET_STAGING?.trim() || env.R2_STAGING_BUCKET?.trim() || undefined,
+    ...(stagingBucket ? { stagingBucket } : {}),
   });
 };
 

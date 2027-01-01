@@ -179,7 +179,7 @@ export const validateCiRoutesManifest = (raw: unknown): CiRoutesManifest => {
       paths.push(p.trim());
     }
     if (rec.tier !== undefined && rec.tier !== 'root' && rec.tier !== 'leaf') {
-      throw new Error(`CI lane "${laneName}" has invalid tier "${String(rec.tier)}".`);
+      throw new Error(`CI lane "${laneName}" has invalid tier ${JSON.stringify(rec.tier)}.`);
     }
     const tier: LaneTier = rec.tier === 'leaf' ? 'leaf' : 'root';
     const always = Boolean(rec.always);

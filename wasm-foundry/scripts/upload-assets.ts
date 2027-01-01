@@ -185,6 +185,9 @@ const s3 = has('--s3') || process.env.R2_S3 === '1';
 const extensionDir =
   option('--extensions') ?? process.env.LEAN_EXTENSION_DIR ?? path.join(root, 'work', 'extensions');
 // 空字符串同样视为未设置：GitHub Actions 里缺失的 secret 会变成空串。
+const cliProfile = option('--profile');
+const cliEndpoint = option('--endpoint');
+const cliBucket = option('--bucket');
 const {
   profile,
   endpoint,
@@ -193,9 +196,9 @@ const {
   s3,
   local,
   cli: {
-    profile: option('--profile'),
-    endpoint: option('--endpoint'),
-    bucket: option('--bucket'),
+    ...(cliProfile === undefined ? {} : { profile: cliProfile }),
+    ...(cliEndpoint === undefined ? {} : { endpoint: cliEndpoint }),
+    ...(cliBucket === undefined ? {} : { bucket: cliBucket }),
   },
   env: process.env,
   manifest,
@@ -209,15 +212,21 @@ export const resolveUploadBucket = ({
   readonly releaseRoute: { readonly channel?: string } | null;
   readonly configuredBucket?: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
-}): string | undefined =>
-  route?.channel === 'staging'
-    ? resolveR2BucketForRoute(route as ReleaseRoute, {
-        prodBucket,
-        stagingBucket: env.R2_BUCKET_STAGING?.trim() || env.R2_STAGING_BUCKET?.trim() || undefined,
-      })
-    : prodBucket;
+}): string | undefined => {
+  if (route?.channel !== 'staging') return prodBucket;
+  const stagingBucket = env.R2_BUCKET_STAGING?.trim() || env.R2_STAGING_BUCKET?.trim();
+  return resolveR2BucketForRoute(route as ReleaseRoute, {
+    ...(prodBucket === undefined ? {} : { prodBucket }),
+    ...(stagingBucket ? { stagingBucket } : {}),
+  });
+};
 
-const bucket = resolveUploadBucket({ releaseRoute, configuredBucket, env: process.env }) ?? '';
+const bucket =
+  resolveUploadBucket({
+    releaseRoute,
+    ...(configuredBucket === undefined ? {} : { configuredBucket }),
+    env: process.env,
+  }) ?? '';
 // 主源是站点同源 /cdn/ 网关；探测时补一个可达的站点域名。
 const probeOrigin = process.env.LEAN_ASSET_ORIGIN?.trim() || 'https://criticalthinking.de5.net';
 
@@ -246,8 +255,8 @@ const wrangler = (argv: readonly string[]): void => {
 
 const awsArgs = (argv: readonly string[]): string[] =>
   buildAwsArgs(argv, {
-    profile,
-    endpoint,
+    ...(profile === undefined ? {} : { profile }),
+    ...(endpoint === undefined ? {} : { endpoint }),
     region: process.env.AWS_REGION ?? 'auto',
   });
 
@@ -282,11 +291,11 @@ export const headS3 = (
       Metadata?: { sha256?: unknown };
     };
     return {
-      etag: String(meta.ETag ?? '')
+      etag: (typeof meta.ETag === 'string' ? meta.ETag : '')
         .replace(/^"|"$/g, '')
         .replace(/-\d+$/, ''),
       total: Number(meta.ContentLength ?? 0),
-      sha256: String(meta.Metadata?.sha256 ?? ''),
+      sha256: typeof meta.Metadata?.sha256 === 'string' ? meta.Metadata.sha256 : '',
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -314,7 +323,7 @@ export const parseProbeTotal = (headers?: Partial<ProbeHeaders>): number => {
 };
 
 export const parseCurlProbeHeaders = (output: unknown): ProbeHeaders => {
-  const blocks = String(output ?? '')
+  const blocks = (typeof output === 'string' ? output : '')
     .trim()
     .split(/\r?\n\r?\n/)
     .filter((block) => /^HTTP\//i.test(block.trim()));
@@ -543,7 +552,7 @@ export const runUploadCli = async ({
         key: resolveImmutableAssetKey({
           key: asset.key,
           name: asset.name,
-          id: asset.extensionId,
+          ...(asset.extensionId === undefined ? {} : { id: asset.extensionId }),
           prefix: releasePrefixValue,
         }),
       })),
@@ -593,7 +602,7 @@ export const runUploadCli = async ({
           notFound: remote.notFound === true,
           bytes: remote.total,
           total: remote.total,
-          sha256: remote.sha256,
+          ...(remote.sha256 === undefined ? {} : { sha256: remote.sha256 }),
           etag: remote.etag,
         }
       : null;
@@ -682,7 +691,7 @@ export const runUploadCli = async ({
           exists: !raced.notFound,
           notFound: raced.notFound === true,
           bytes: raced.total,
-          sha256: raced.sha256,
+          ...(raced.sha256 === undefined ? {} : { sha256: raced.sha256 }),
           etag: raced.etag,
         };
         if (
@@ -744,7 +753,7 @@ export const runUploadCli = async ({
           classifyExistingObject(
             {
               exists: !raced.notFound,
-              notFound: raced.notFound,
+              ...(raced.notFound === undefined ? {} : { notFound: raced.notFound }),
               bytes: raced.total,
               etag: raced.etag,
             },

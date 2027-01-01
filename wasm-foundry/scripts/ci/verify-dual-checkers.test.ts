@@ -62,7 +62,7 @@ describe('verify-dual-checkers (Layer 3B)', () => {
         timeoutMs: 30_000,
       },
       (cmd, args, opts) => {
-        calls.push({ cmd, args, env: opts.env });
+        calls.push({ cmd, args, ...(opts.env === undefined ? {} : { env: opts.env }) });
         if (cmd === '/tmp/bin/leanexport') {
           return { status: 0, stdout: '{"meta":{}}\n', stderr: '' };
         }
