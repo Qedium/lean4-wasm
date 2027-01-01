@@ -101,7 +101,9 @@ export const parseFlagMap = (argv: readonly string[]): Map<string, string> => {
   const args = new Map<string, string>();
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
-    if (!arg || !arg.startsWith('--')) continue;
+    if (!arg) continue;
+    if (arg === '--') break;
+    if (!arg.startsWith('--')) continue;
     const eqIndex = arg.indexOf('=');
     if (eqIndex >= 0) {
       args.set(arg.slice(2, eqIndex), arg.slice(eqIndex + 1));
