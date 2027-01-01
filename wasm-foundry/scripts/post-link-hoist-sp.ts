@@ -374,9 +374,15 @@ const decodeBody = (buf: Uint8Array, start: number, end: number): DecodedInstr[]
       } else if (op === 0x07) {
         // legacy catch
         r.u32();
-      } else if (op === 0x18 || op === 0x19) {
-        // legacy delegate / catch_all
-        if (op === 0x18) r.u32();
+      } else if (op === 0x18) {
+        // legacy delegate terminates its enclosing try block (no trailing `end`)
+        r.u32();
+        if (controlStack.length > 0) {
+          const wasTry = controlStack.pop();
+          if (wasTry === 1) tryDepth--;
+        }
+      } else if (op === 0x19) {
+        // legacy catch_all stays inside the enclosing try block until `end`
       } else if (op === 0x08 || op === 0x09) {
         // throw, rethrow
         idx = r.u32();

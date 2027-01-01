@@ -528,6 +528,50 @@ describe('post-link-hoist-sp', () => {
     expect(Buffer.from(res.bytes).equals(Buffer.from(wasm))).toBe(true);
   });
 
+  it('pops tryDepth and controlStack on legacy delegate (0x18) without trailing end', () => {
+    const wasm = buildModule({
+      types: [funcType([I32], [I32])],
+      functions: [0, 0, 0, 0],
+      spType: 'i32',
+      spInit: 1024,
+      exports: [],
+      bodies: [
+        // func 0: leaf
+        funcBody([], [0x20, 0x00]),
+        // func 1: try (void) { nop } delegate 0; followed by hoistable tail call
+        funcBody(
+          [[1, I32]],
+          [
+            0x23, 0x00, 0x41, 0x10, 0x6b, 0x22, 0x01, 0x24, 0x00, 0x06, 0x40, 0x01, 0x18, 0x00,
+            0x20, 0x00, 0x10, 0x00, 0x20, 0x01, 0x41, 0x10, 0x6a, 0x24, 0x00,
+          ],
+        ),
+        // func 2: nested block (i32) { try (void) { nop } delegate 0; tail_call; return }
+        funcBody(
+          [[1, I32]],
+          [
+            0x23, 0x00, 0x41, 0x10, 0x6b, 0x22, 0x01, 0x24, 0x00, 0x02, 0x7f, 0x06, 0x40, 0x01,
+            0x18, 0x00, 0x20, 0x00, 0x10, 0x00, 0x20, 0x01, 0x41, 0x10, 0x6a, 0x24, 0x00, 0x0f,
+            0x0b,
+          ],
+        ),
+        // func 3: tail call INSIDE try { ... } delegate 0 must still be skipped conservatively
+        funcBody(
+          [[1, I32]],
+          [
+            0x23, 0x00, 0x41, 0x10, 0x6b, 0x22, 0x01, 0x24, 0x00, 0x06, 0x7f, 0x20, 0x00, 0x10,
+            0x00, 0x20, 0x01, 0x41, 0x10, 0x6a, 0x24, 0x00, 0x0f, 0x18, 0x00,
+          ],
+        ),
+      ],
+    });
+
+    const res = hoistShadowStackSp(wasm);
+    expect(res.stats.hoistedTailCalls).toBe(2);
+    expect(res.stats.rewrittenFunctions).toBe(2);
+    expect(res.stats.skippedTryCatch).toBe(1);
+  });
+
   it('supports CLI --in / --out / --json and --dry-run', () => {
     const dir = mkdtempSync(join(tmpdir(), 'hoist-sp-test-'));
     try {
