@@ -401,16 +401,31 @@ export const classifyExistingReleaseFile = (
   return digest === expected.sha256.toLowerCase() ? 'skip' : 'conflict';
 };
 
-/** 保留 current + 至少 1 个历史版本作为回滚窗口，其余旧版本才允许清理。 */
+const WASM64_RELEASE_TOKEN_RE = /(?:^|-)w(?:asm)?64(?:-|$)/i;
+const WASM32_RELEASE_TOKEN_RE = /-z[0-9a-f]+$/i;
+
+const classifyReleaseDirLane = (name: string): 'wasm64' | 'mathlib' | 'wasm32' | 'other' => {
+  const lower = name.toLowerCase();
+  if (WASM64_RELEASE_TOKEN_RE.test(lower)) return 'wasm64';
+  if (lower.includes('-mathlib')) return 'mathlib';
+  if (WASM32_RELEASE_TOKEN_RE.test(lower)) return 'wasm32';
+  return 'other';
+};
+
+/** 保留 current + 至少 1 个同架构/同产物族历史版本作为回滚窗口，其余旧版本才允许清理。 */
 export const selectPrunableReleaseDirs = (
   existingNames: readonly string[],
   currentName: string,
   keepPrevious = 1,
 ): string[] => {
   const keep = Math.max(0, Math.floor(keepPrevious));
-  const others = [...new Set(existingNames.filter((name) => name !== currentName))]
-    .sort()
-    .reverse();
+  let pool = existingNames.filter((name) => name !== currentName);
+  if (currentName !== '') {
+    const lane = classifyReleaseDirLane(currentName);
+    if (lane === 'other') return [];
+    pool = pool.filter((name) => classifyReleaseDirLane(name) === lane);
+  }
+  const others = [...new Set(pool)].sort().reverse();
   const retained = new Set(others.slice(0, keep));
   return others.filter((name) => !retained.has(name));
 };

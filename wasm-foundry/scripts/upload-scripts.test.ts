@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
+import { parseFlagMap } from './lib/cli.ts';
 import {
   handleRemoteProbeError,
   headS3,
@@ -22,6 +23,7 @@ import {
   assertSafeAssetBasename,
   buildModelScopeCloneArgs,
   buildRangeProbes,
+  readBooleanFlag,
   bytesEqual,
   describeAsset,
   hasRemoteBranchHead,
@@ -1054,5 +1056,18 @@ describe('upload-assets in-process flows', () => {
     expect(
       parseOnlyArgs(['--only', '--dry-run', '--only', 'a.wasm', '--only=b.wasm', '--only']),
     ).toEqual(['a.wasm', 'b.wasm']);
+  });
+
+  it('readBooleanFlag 严格解析 --flag=false/0 与非法值，防止 --prune=false 触发删除', () => {
+    expect(readBooleanFlag(parseFlagMap(['--prune']), 'prune')).toBe(true);
+    expect(readBooleanFlag(parseFlagMap(['--prune=true']), 'prune')).toBe(true);
+    expect(readBooleanFlag(parseFlagMap(['--prune=1']), 'prune')).toBe(true);
+    expect(readBooleanFlag(parseFlagMap(['--prune=false']), 'prune')).toBe(false);
+    expect(readBooleanFlag(parseFlagMap(['--prune', '0']), 'prune')).toBe(false);
+    expect(readBooleanFlag(parseFlagMap([]), 'prune')).toBe(false);
+    expect(() => readBooleanFlag(parseFlagMap(['--prune=yes']), 'prune')).toThrow(
+      /布尔参数 --prune/,
+    );
+    expect(() => readBooleanFlag(parseFlagMap(['--prune=']), 'prune')).toThrow(/布尔参数 --prune/);
   });
 });
