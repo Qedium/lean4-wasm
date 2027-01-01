@@ -405,7 +405,8 @@ const decodeBody = (buf: Uint8Array, start: number, end: number): DecodedInstr[]
         const n = r.u32();
         for (let k = 0; k < n; k++) {
           const ck = r.u8();
-          if (ck === 0 || ck === 2) r.u32();
+          if (ck === 0 || ck === 1) r.u32();
+          else if (ck !== 2 && ck !== 3) return null;
           r.u32();
         }
         controlStack.push(1);
