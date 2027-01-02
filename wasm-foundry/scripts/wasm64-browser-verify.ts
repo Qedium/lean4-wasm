@@ -74,54 +74,60 @@ const send = (
   res.end(body);
 };
 
-const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
-  // 跨源隔离是 SharedArrayBuffer（pthreads）可用的前提，与线上 _headers 保持一致。
-  const headers = {
-    'Cross-Origin-Opener-Policy': 'same-origin',
-    'Cross-Origin-Embedder-Policy': 'require-corp',
-    'Cross-Origin-Resource-Policy': 'same-origin',
-    'Cache-Control': 'no-store',
-  };
-  const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-  if (url.pathname === '/') {
-    send(res, 200, { ...headers, 'Content-Type': 'text/html; charset=utf-8' }, PAGE);
-    return;
-  }
-  if (url.pathname === '/favicon.ico') {
-    send(res, 204, headers);
-    return;
-  }
-  // 官方 64 位 Init oleans：按清单按需读取，避免复制整个 toolchain。
-  if (libDir && url.pathname.startsWith('/lean-lib/')) {
-    const rel = decodeURIComponent(url.pathname.slice('/lean-lib/'.length));
-    const filePath = resolve(libDir, rel);
-    if (!filePath.startsWith(libDir + sep)) {
+const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+  const handle = async (): Promise<void> => {
+    // 跨源隔离是 SharedArrayBuffer（pthreads）可用的前提，与线上 _headers 保持一致。
+    const headers = {
+      'Cross-Origin-Opener-Policy': 'same-origin',
+      'Cross-Origin-Embedder-Policy': 'require-corp',
+      'Cross-Origin-Resource-Policy': 'same-origin',
+      'Cache-Control': 'no-store',
+    };
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if (url.pathname === '/') {
+      send(res, 200, { ...headers, 'Content-Type': 'text/html; charset=utf-8' }, PAGE);
+      return;
+    }
+    if (url.pathname === '/favicon.ico') {
+      send(res, 204, headers);
+      return;
+    }
+    // 官方 64 位 Init oleans：按清单按需读取，避免复制整个 toolchain。
+    if (libDir && url.pathname.startsWith('/lean-lib/')) {
+      const rel = decodeURIComponent(url.pathname.slice('/lean-lib/'.length));
+      const filePath = resolve(libDir, rel);
+      if (!filePath.startsWith(libDir + sep)) {
+        send(res, 403, headers);
+        return;
+      }
+      try {
+        const body = await readFile(filePath);
+        send(res, 200, { ...headers, 'Content-Type': 'application/octet-stream' }, body);
+      } catch {
+        console.log(`[404] ${url.pathname}`);
+        send(res, 404, headers);
+      }
+      return;
+    }
+    const filePath = resolve(distDir, `.${decodeURIComponent(url.pathname)}`);
+    if (filePath !== distDir && !filePath.startsWith(distDir + sep)) {
       send(res, 403, headers);
       return;
     }
     try {
       const body = await readFile(filePath);
-      send(res, 200, { ...headers, 'Content-Type': 'application/octet-stream' }, body);
+      const type = MIME_TYPES[extname(filePath)] ?? 'application/octet-stream';
+      send(res, 200, { ...headers, 'Content-Type': type }, body);
     } catch {
+      // 404 的路径要打出来：pthread worker 或旁路资源缺失会直接表现为启动异常。
       console.log(`[404] ${url.pathname}`);
       send(res, 404, headers);
     }
-    return;
-  }
-  const filePath = resolve(distDir, `.${decodeURIComponent(url.pathname)}`);
-  if (filePath !== distDir && !filePath.startsWith(distDir + sep)) {
-    send(res, 403, headers);
-    return;
-  }
-  try {
-    const body = await readFile(filePath);
-    const type = MIME_TYPES[extname(filePath)] ?? 'application/octet-stream';
-    send(res, 200, { ...headers, 'Content-Type': type }, body);
-  } catch {
-    // 404 的路径要打出来：pthread worker 或旁路资源缺失会直接表现为启动异常。
-    console.log(`[404] ${url.pathname}`);
-    send(res, 404, headers);
-  }
+  };
+  void handle().catch(() => {
+    if (!res.headersSent) res.writeHead(500).end();
+    else res.destroy();
+  });
 });
 
 await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
@@ -160,7 +166,7 @@ const runMode = async (mode: string): Promise<ProbeResult> => {
     }),
     pageError,
   ]);
-  const result = (await page.evaluate('window.__probeResult')) as ProbeResult;
+  const result = await page.evaluate<ProbeResult>('window.__probeResult');
   await page.close();
   return result;
 };

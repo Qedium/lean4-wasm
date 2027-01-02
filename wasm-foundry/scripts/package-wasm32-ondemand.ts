@@ -150,7 +150,8 @@ export const oleanPathToModule = (relPath: string): string =>
 
 /** 根据文件字节偏移定位所属 pack chunk 的索引；越界或 chunks 为空时显式抛错。 */
 export const findChunkIndex = (offset: number, chunks: readonly PackChunkLike[]): number => {
-  if (!Array.isArray(chunks) || chunks.length === 0) {
+  const rawChunks: unknown = chunks;
+  if (!Array.isArray(rawChunks) || chunks.length === 0) {
     throw new Error(`无法定位偏移 ${offset}：chunks 不能为空`);
   }
   for (let i = 0; i < chunks.length; i += 1) {

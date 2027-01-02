@@ -254,23 +254,27 @@ export const applyImmutableManifestKeys = <T extends ReleaseManifestLike>(
     stripTrailingSlash: true,
   });
   for (const asset of manifest.assets ?? []) {
-    asset.key = resolveImmutableAssetKey({ key: asset.key, name: asset.name, prefix: normalized });
+    asset.key = resolveImmutableAssetKey({
+      ...(asset.key === undefined ? {} : { key: asset.key }),
+      ...(asset.name === undefined ? {} : { name: asset.name }),
+      prefix: normalized,
+    });
   }
   for (const extension of manifest.extensions ?? []) {
     for (const asset of extension.assets ?? []) {
       asset.key = resolveImmutableAssetKey({
-        key: asset.key,
-        name: asset.name,
-        id: extension.id,
+        ...(asset.key === undefined ? {} : { key: asset.key }),
+        ...(asset.name === undefined ? {} : { name: asset.name }),
+        ...(extension.id === undefined ? {} : { id: extension.id }),
         prefix: normalized,
       });
     }
     if (extension.depIndexAsset) {
       const asset = extension.depIndexAsset;
       asset.key = resolveImmutableAssetKey({
-        key: asset.key,
-        name: asset.name,
-        id: extension.id,
+        ...(asset.key === undefined ? {} : { key: asset.key }),
+        ...(asset.name === undefined ? {} : { name: asset.name }),
+        ...(extension.id === undefined ? {} : { id: extension.id }),
         prefix: normalized,
       });
     }
@@ -359,7 +363,15 @@ const extractCliErrorText = (error: unknown): string => {
       : Buffer.isBuffer(err?.stderr)
         ? err.stderr.toString('utf8')
         : '';
-  const raw = stderr.trim() || (error instanceof Error ? error.message : String(error ?? ''));
+  const fallback =
+    error instanceof Error
+      ? error.message
+      : typeof error === 'string'
+        ? error
+        : error == null
+          ? ''
+          : (JSON.stringify(error) ?? '');
+  const raw = stderr.trim() || fallback;
   return raw.replace(/^Command failed:.*(?:\r?\n|$)/i, '');
 };
 

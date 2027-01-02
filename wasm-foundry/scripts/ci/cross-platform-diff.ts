@@ -348,69 +348,83 @@ export const createCrossDiffStaticServer = ({
   manifest,
   serializedCases,
 }: CrossDiffStaticServerInput) =>
-  createServer(async (req: IncomingMessage, res: ServerResponse) => {
-    const headers = {
-      'Cross-Origin-Opener-Policy': 'same-origin',
-      'Cross-Origin-Embedder-Policy': 'require-corp',
-      'Cross-Origin-Resource-Policy': 'same-origin',
-      'Cache-Control': 'no-store',
-    };
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-    if (url.pathname === '/') {
-      send(res, 200, { ...headers, 'Content-Type': 'text/html; charset=utf-8' }, PAGE_HTML);
-      return;
-    }
-    if (url.pathname === '/cross-diff-cases.json') {
-      send(res, 200, { ...headers, 'Content-Type': 'application/json' }, serializedCases);
-      return;
-    }
-    if (url.pathname === '/cross-diff-manifest.json') {
-      send(res, 200, { ...headers, 'Content-Type': 'application/json' }, JSON.stringify(manifest));
-      return;
-    }
-    if (url.pathname.startsWith('/lean-lib/')) {
-      const rel = decodeRequestPath(url.pathname.slice('/lean-lib/'.length));
-      if (rel === undefined) {
+  createServer((req: IncomingMessage, res: ServerResponse) => {
+    const handle = async (): Promise<void> => {
+      const headers = {
+        'Cross-Origin-Opener-Policy': 'same-origin',
+        'Cross-Origin-Embedder-Policy': 'require-corp',
+        'Cross-Origin-Resource-Policy': 'same-origin',
+        'Cache-Control': 'no-store',
+      };
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+      if (url.pathname === '/') {
+        send(res, 200, { ...headers, 'Content-Type': 'text/html; charset=utf-8' }, PAGE_HTML);
+        return;
+      }
+      if (url.pathname === '/cross-diff-cases.json') {
+        send(res, 200, { ...headers, 'Content-Type': 'application/json' }, serializedCases);
+        return;
+      }
+      if (url.pathname === '/cross-diff-manifest.json') {
+        send(
+          res,
+          200,
+          { ...headers, 'Content-Type': 'application/json' },
+          JSON.stringify(manifest),
+        );
+        return;
+      }
+      if (url.pathname.startsWith('/lean-lib/')) {
+        const rel = decodeRequestPath(url.pathname.slice('/lean-lib/'.length));
+        if (rel === undefined) {
+          send(res, 400, headers);
+          return;
+        }
+        for (const dir of libDirs) {
+          const resolvedDir = resolve(dir);
+          const filePath = resolve(resolvedDir, rel);
+          if (!filePath.startsWith(resolvedDir + sep)) continue;
+          try {
+            const body = await readFile(filePath);
+            send(res, 200, { ...headers, 'Content-Type': 'application/octet-stream' }, body);
+            return;
+          } catch {
+            // 尝试下一层目录。
+          }
+        }
+        send(res, 404, headers);
+        return;
+      }
+      const decodedPathname = decodeRequestPath(url.pathname);
+      if (decodedPathname === undefined) {
         send(res, 400, headers);
         return;
       }
-      for (const dir of libDirs) {
-        const resolvedDir = resolve(dir);
-        const filePath = resolve(resolvedDir, rel);
-        if (!filePath.startsWith(resolvedDir + sep)) continue;
-        try {
-          const body = await readFile(filePath);
-          send(res, 200, { ...headers, 'Content-Type': 'application/octet-stream' }, body);
-          return;
-        } catch {
-          // 尝试下一层目录。
-        }
+      const resolvedDist = resolve(distDir);
+      const filePath = resolve(resolvedDist, `.${decodedPathname}`);
+      if (filePath !== resolvedDist && !filePath.startsWith(resolvedDist + sep)) {
+        send(res, 403, headers);
+        return;
       }
-      send(res, 404, headers);
-      return;
-    }
-    const decodedPathname = decodeRequestPath(url.pathname);
-    if (decodedPathname === undefined) {
-      send(res, 400, headers);
-      return;
-    }
-    const resolvedDist = resolve(distDir);
-    const filePath = resolve(resolvedDist, `.${decodedPathname}`);
-    if (filePath !== resolvedDist && !filePath.startsWith(resolvedDist + sep)) {
-      send(res, 403, headers);
-      return;
-    }
-    try {
-      const body = await readFile(filePath);
-      send(
-        res,
-        200,
-        { ...headers, 'Content-Type': MIME_TYPES[extname(filePath)] ?? 'application/octet-stream' },
-        body,
-      );
-    } catch {
-      send(res, 404, headers);
-    }
+      try {
+        const body = await readFile(filePath);
+        send(
+          res,
+          200,
+          {
+            ...headers,
+            'Content-Type': MIME_TYPES[extname(filePath)] ?? 'application/octet-stream',
+          },
+          body,
+        );
+      } catch {
+        send(res, 404, headers);
+      }
+    };
+    void handle().catch(() => {
+      if (!res.headersSent) res.writeHead(500).end();
+      else res.destroy();
+    });
   });
 
 export interface ChromeCrossDiffDeps {
@@ -504,7 +518,7 @@ export const runChromeCrossDiff = async (
       }),
       pageError,
     ]);
-    const probe = (await page.evaluate('window.__probeResult')) as BrowserProbeResponse;
+    const probe = await page.evaluate<BrowserProbeResponse>('window.__probeResult');
     await page.close();
     const map = new Map<string, CrossSideResult>();
     for (const item of probe.crossDiffResults ?? []) {

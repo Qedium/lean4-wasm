@@ -217,7 +217,7 @@ export const mergeRuntimeManifest = (
   const cacheKey = computeRuntimeCacheKey(sourceArch, filteredAssets, mergedExtensions);
   merged.cacheKey = cacheKey;
   const normalizedRef = options.ref?.trim() || undefined;
-  const leanVersion = deriveLeanVersionFromManifest(merged as ReleaseManifestLike);
+  const leanVersion = deriveLeanVersionFromManifest(merged);
   if (leanVersion) {
     if (!normalizedRef && (hasStagingManifestPaths(source) || hasStagingManifestPaths(target))) {
       throw new CliError(
@@ -229,7 +229,7 @@ export const mergeRuntimeManifest = (
       immutableReleasePrefix({
         leanVersion,
         cacheKey,
-        ref: normalizedRef,
+        ...(normalizedRef === undefined ? {} : { ref: normalizedRef }),
       }),
     );
   }
@@ -320,6 +320,7 @@ const main = (): void => {
   const dryRun = Boolean(parsed.flags['dry-run']) || Boolean(parsed.flags.check);
   const check = Boolean(parsed.flags.check);
 
+  const ref = optionalString(parsed, 'ref') ?? process.env.GITHUB_REF;
   const result = syncRuntimeManifestFile({
     sourcePath: requireString(parsed, 'source'),
     targetPath: requireString(parsed, 'target'),
@@ -328,7 +329,7 @@ const main = (): void => {
     preserveExtensions: parseCsv(optionalString(parsed, 'preserve-extension')),
     excludeLocalAssets: Boolean(parsed.flags['exclude-local-assets']),
     excludeAssets: parseCsv(optionalString(parsed, 'exclude-asset')),
-    ref: optionalString(parsed, 'ref') ?? process.env.GITHUB_REF,
+    ...(ref === undefined ? {} : { ref }),
   });
 
   const action = !result.changed ? 'up-to-date' : dryRun ? 'would-update' : 'updated';

@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { computeRuntimeCacheKey, type CacheKeyAsset, type CacheKeyExtension } from './cache-key.ts';
 
-const asset = (name: string, sha256?: string): CacheKeyAsset => ({ name, sha256 });
+const asset = (name: string, sha256?: string): CacheKeyAsset => ({
+  name,
+  ...(sha256 === undefined ? {} : { sha256 }),
+});
 
 describe('computeRuntimeCacheKey', () => {
   it('空资产与空扩展生成稳定的固定 digest 与前缀', () => {

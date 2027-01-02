@@ -203,7 +203,7 @@ export const planSlotCleanup = (input: PlanSlotCleanupInput): SlotCleanupPlan =>
         prefix,
         family: classifySlotFamily(prefix),
         versioned: isVersionedSlotPrefix(prefix),
-        lastModified: iso,
+        ...(iso === undefined ? {} : { lastModified: iso }),
         objectCount: item.objectCount ?? item.keys?.length ?? 0,
         totalBytes: item.totalBytes ?? 0,
         keys: [...(item.keys ?? [])],
@@ -250,7 +250,7 @@ export const planSlotCleanup = (input: PlanSlotCleanupInput): SlotCleanupPlan =>
         family: slot.family,
         status,
         reason,
-        lastModified: slot.lastModified,
+        ...(slot.lastModified === undefined ? {} : { lastModified: slot.lastModified }),
         objectCount: slot.objectCount,
         totalBytes: slot.totalBytes,
         keys: slot.keys,
@@ -401,8 +401,7 @@ export const listR2SlotPrefixes = (options: {
       const acc = buckets.get(slotPrefix) ?? {
         objectCount: 0,
         totalBytes: 0,
-        lastModified: undefined,
-        keys: [],
+        keys: [] as string[],
       };
       acc.objectCount += 1;
       acc.totalBytes += Number(item.Size ?? 0);
@@ -421,7 +420,7 @@ export const listR2SlotPrefixes = (options: {
     prefix,
     objectCount: stats.objectCount,
     totalBytes: stats.totalBytes,
-    lastModified: stats.lastModified,
+    ...(stats.lastModified === undefined ? {} : { lastModified: stats.lastModified }),
     keys: stats.keys,
   }));
 };
@@ -470,15 +469,16 @@ export const deleteR2SlotPrefixes = (
       ),
     );
     if (raw.trim().length > 0) {
-      let parsed: {
+      interface S3DeleteResponse {
         readonly Errors?: ReadonlyArray<{
           readonly Key?: unknown;
           readonly Code?: unknown;
           readonly Message?: unknown;
         }>;
-      };
+      }
+      let parsed: S3DeleteResponse;
       try {
-        parsed = JSON.parse(raw) as typeof parsed;
+        parsed = JSON.parse(raw) as S3DeleteResponse;
       } catch (error) {
         const detail = error instanceof Error ? error.message : String(error);
         throw new Error(
@@ -486,7 +486,8 @@ export const deleteR2SlotPrefixes = (
           { cause: error },
         );
       }
-      if (Array.isArray(parsed.Errors)) {
+      const rawErrors: unknown = parsed.Errors;
+      if (parsed.Errors && Array.isArray(rawErrors)) {
         for (const entry of parsed.Errors) {
           deleteErrors.push({
             key: typeof entry.Key === 'string' && entry.Key ? entry.Key : '<unknown>',
@@ -602,7 +603,7 @@ const runModelScopeCleanup = (options: {
           prefix,
           objectCount: stats.objectCount,
           totalBytes: stats.totalBytes,
-          lastModified,
+          ...(lastModified === undefined ? {} : { lastModified }),
         });
       }
     }
@@ -708,7 +709,7 @@ const SPEC: Record<string, FlagSpec> = {
 
 const foundryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
-const main = async (): Promise<void> => {
+const main = (): void => {
   const parsed = parseArgs(process.argv.slice(2), SPEC);
   const rawTarget = (optionalString(parsed, 'target') ?? 'both').trim().toLowerCase();
   if (rawTarget !== 'both' && rawTarget !== 'r2' && rawTarget !== 'modelscope') {

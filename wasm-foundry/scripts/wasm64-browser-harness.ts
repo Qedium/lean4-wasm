@@ -427,7 +427,8 @@ const runLspDoc = async (
         const msg = await waitMessage<LspMessage>(
           (frame) =>
             (frame.method === 'textDocument/publishDiagnostics' &&
-              String(frame.params?.uri ?? '').endsWith(uri)) ||
+              typeof frame.params?.uri === 'string' &&
+              frame.params.uri.endsWith(uri)) ||
             (waitUntilFinal && frame.method === '$/lean/ileanInfoFinal'),
           'publishDiagnostics',
         );

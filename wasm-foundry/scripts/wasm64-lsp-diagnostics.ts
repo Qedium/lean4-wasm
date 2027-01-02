@@ -278,13 +278,17 @@ export const createSession = ({
 
 const isPublishFor =
   (uri: string) =>
-  (message: LspMessage): boolean =>
-    message.method === 'textDocument/publishDiagnostics' &&
-    String((message.params as { uri?: unknown } | undefined)?.uri ?? '').endsWith(uri);
+  (message: LspMessage): boolean => {
+    const msgUri = (message.params as { uri?: unknown } | undefined)?.uri;
+    return (
+      message.method === 'textDocument/publishDiagnostics' &&
+      typeof msgUri === 'string' &&
+      msgUri.endsWith(uri)
+    );
+  };
 
 const diagnosticsOf = (message: LspMessage): Diagnostic[] =>
-  ((message.params as { diagnostics?: Diagnostic[] } | undefined)?.diagnostics ??
-    []) as Diagnostic[];
+  (message.params as { diagnostics?: Diagnostic[] } | undefined)?.diagnostics ?? [];
 
 const isIleanFinal = (message: LspMessage): boolean => message.method === '$/lean/ileanInfoFinal';
 
