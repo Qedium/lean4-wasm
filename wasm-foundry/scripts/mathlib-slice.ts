@@ -61,7 +61,7 @@ export const indexSources = (root: string): Map<string, string> => {
  * 这样文档注释里举例用的 `import Foo` 不会被误当成真依赖。
  */
 export const readImports = (text: string): string[] => {
-  const imports: string[] = [];
+  const imports = new Set<string>();
   let blockDepth = 0;
   let offset = 0;
   while (offset < text.length) {
@@ -100,9 +100,9 @@ export const readImports = (text: string): string[] => {
     if (!match) break;
     const imported = match[1];
     if (imported === undefined) break;
-    imports.push(imported);
+    imports.add(imported);
   }
-  return imports;
+  return [...imports];
 };
 
 export interface ClosureResult {

@@ -46,6 +46,18 @@ describe('readImports', () => {
     ].join('\n');
     expect(readImports(text)).toEqual(['Mathlib.A', 'Mathlib.B', 'Mathlib.C', 'Mathlib.D']);
   });
+
+  it('重复 import 按首次出现顺序去重（含修饰符与注释变体）', () => {
+    const text = [
+      'import Mathlib.C',
+      'public import Mathlib.A',
+      'import Mathlib.C -- 重复',
+      'import all Mathlib.B',
+      'meta import Mathlib.A',
+      '/- note -/ import Mathlib.B',
+    ].join('\n');
+    expect(readImports(text)).toEqual(['Mathlib.C', 'Mathlib.A', 'Mathlib.B']);
+  });
 });
 
 describe('collectClosure', () => {
