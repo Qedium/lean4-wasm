@@ -226,8 +226,8 @@ export const auditWasmForThreeEngines = (buf: Uint8Array): EngineAuditReport => 
     } else if (id === 11) {
       dataBytes += size;
     } else if (id === 0) {
-      nameBytes += size;
       if (r.str() === 'name') {
+        nameBytes += size;
         nameStart = r.pos;
         nameEnd = end;
       }
@@ -353,7 +353,8 @@ export const auditWasmForThreeEngines = (buf: Uint8Array): EngineAuditReport => 
           nest++;
           if (nest > fnMaxNest) fnMaxNest = nest;
           blockStack.push(0);
-        } else if (op === 0x0b) {
+        } else if (op === 0x0b || op === 0x18) {
+          if (op === 0x18) br.u32();
           if (blockStack.length > 0) {
             const wasTry = blockStack.pop();
             nest--;

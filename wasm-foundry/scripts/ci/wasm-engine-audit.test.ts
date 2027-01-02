@@ -248,3 +248,123 @@ describe('wasm-engine-audit', () => {
     expect(report.topByTryNest[0]?.name).toBe('mem64_fn');
   });
 });
+
+describe('auditWasmForThreeEngines', () => {
+  it('pops legacy try nesting on delegate (0x18) without a trailing end', () => {
+    const sequentialDelegates = Array.from({ length: 16 }, () => [0x06, 0x40, 0x18, 0x00]).flat();
+    const body = [...sequentialDelegates, 0x06, 0x40, 0x0b, 0x12, 0x00];
+    const report = auditWasmForThreeEngines(buildWasm('seq_delegate_fn', body));
+    expect(report.totals.legacyTry).toBe(17);
+    expect(report.totals.maxTryNesting).toBe(1);
+    expect(report.totals.maxNestingDepth).toBe(1);
+    expect(report.totals.returnCall).toBe(1);
+    expect(report.topByTryNest).toEqual([]);
+    expect(report.warnings.some((w) => w.includes('Deep `try` nesting'))).toBe(false);
+  });
+
+  it('consumes multi-byte LEB128 catch (0x07) and delegate (0x18) immediates cleanly', () => {
+    // 134 encodes as [0x86, 0x01]; 0x06 matches legacy `try` if not consumed as an immediate.
+    const multiByteIdx = encodeU32(134);
+    const body = [
+      0x06,
+      0x40, // try void
+      0x07,
+      ...multiByteIdx, // catch 134
+      0x0b, // end
+      0x06,
+      0x40, // try void
+      0x18,
+      ...multiByteIdx, // delegate 134
+      0x12,
+      0x00, // return_call 0
+    ];
+    const report = auditWasmForThreeEngines(buildWasm('multibyte_eh_fn', body));
+    expect(report.totals.legacyTry).toBe(2);
+    expect(report.totals.maxTryNesting).toBe(1);
+    expect(report.totals.maxNestingDepth).toBe(1);
+    expect(report.totals.returnCall).toBe(1);
+  });
+
+  it('preserves block and try nesting depth across nested try, block, catch, catch_all, and delegate', () => {
+    const body = [
+      0x06,
+      0x40, // outer try (nest=1, tryNest=1)
+      0x02,
+      0x40, // block (nest=2, tryNest=1)
+      0x06,
+      0x40, // inner try #1 (nest=3, tryNest=2)
+      0x18,
+      0x01, // delegate 1 (nest=2, tryNest=1)
+      0x06,
+      0x40, // inner try #2 (nest=3, tryNest=2)
+      0x07,
+      0x00, // catch 0 (nest=3, tryNest=2)
+      0x19, // catch_all (nest=3, tryNest=2)
+      0x0b, // end inner try #2 (nest=2, tryNest=1)
+      0x0b, // end block (nest=1, tryNest=1)
+      0x0b, // end outer try (nest=0, tryNest=0)
+      0x06,
+      0x40, // sibling try (nest=1, tryNest=1)
+      0x0b, // end sibling try (nest=0, tryNest=0)
+      0x12,
+      0x00, // return_call 0
+    ];
+    const report = auditWasmForThreeEngines(buildWasm('nested_eh_fn', body));
+    expect(report.totals.legacyTry).toBe(4);
+    expect(report.totals.maxTryNesting).toBe(2);
+    expect(report.totals.maxNestingDepth).toBe(3);
+    expect(report.totals.returnCall).toBe(1);
+  });
+
+  it('counts only the "name" custom section payload in totals.nameBytes', () => {
+    const magic = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+    const typeSec = encodeSection(1, [1, 0x60, 0, 0]);
+    const funcSec = encodeSection(3, [1, 0]);
+    const nestedTry = [...Array(16).fill([0x06, 0x40]).flat(), ...Array(16).fill(0x0b)];
+    const fnBody = [0, ...nestedTry, 0x0b];
+    const codeSec = encodeSection(10, [1, ...encodeU32(fnBody.length), ...fnBody]);
+
+    const producersSec = encodeSection(0, [...encodeStr('producers'), 0x01, 0x02, 0x03, 0x04]);
+    const debugSec = encodeSection(0, [...encodeStr('debug'), 0xaa, 0xbb, 0xcc, 0xdd, 0xee]);
+    const prefixCollisionSec = encodeSection(0, [...encodeStr('name_extra'), 0x10, 0x20]);
+
+    const fnNames = [1, ...encodeU32(0), ...encodeStr('target_fn')];
+    const namePayload = [...encodeStr('name'), 1, ...encodeU32(fnNames.length), ...fnNames];
+    const nameSec = encodeSection(0, namePayload);
+
+    const wasm = new Uint8Array([
+      ...magic,
+      ...typeSec,
+      ...funcSec,
+      ...codeSec,
+      ...producersSec,
+      ...debugSec,
+      ...prefixCollisionSec,
+      ...nameSec,
+    ]);
+    const report = auditWasmForThreeEngines(wasm);
+    expect(report.totals.nameBytes).toBe(namePayload.length);
+    expect(report.topByTryNest[0]?.name).toBe('target_fn');
+  });
+
+  it('reports zero nameBytes when only non-"name" custom sections are present', () => {
+    const magic = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+    const typeSec = encodeSection(1, [1, 0x60, 0, 0]);
+    const funcSec = encodeSection(3, [1, 0]);
+    const fnBody = [0, 0x01, 0x0b];
+    const codeSec = encodeSection(10, [1, ...encodeU32(fnBody.length), ...fnBody]);
+    const producersSec = encodeSection(0, [...encodeStr('producers'), 0x00]);
+    const targetFeaturesSec = encodeSection(0, [...encodeStr('target_features'), 0x00]);
+
+    const wasm = new Uint8Array([
+      ...magic,
+      ...typeSec,
+      ...funcSec,
+      ...codeSec,
+      ...producersSec,
+      ...targetFeaturesSec,
+    ]);
+    const report = auditWasmForThreeEngines(wasm);
+    expect(report.totals.nameBytes).toBe(0);
+  });
+});
