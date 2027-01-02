@@ -528,6 +528,63 @@ describe('post-link-hoist-sp', () => {
     expect(Buffer.from(res.bytes).equals(Buffer.from(wasm))).toBe(true);
   });
 
+  it('decodes try_table catch_ref (2 u32s), catch_all/catch_all_ref (1 u32), and rejects unknown catch kinds', () => {
+    const wasm = buildModule({
+      types: [funcType([I32], [I32])],
+      functions: [0, 0, 0, 0, 0],
+      spType: 'i32',
+      spInit: 1024,
+      exports: [],
+      bodies: [
+        // func 0: leaf
+        funcBody([], [0x20, 0x00]),
+        // func 1: try_table with catch_ref (0x01) tag=0 label=0x0b (0x0b equals `end` opcode!).
+        // Old bug read only 1 u32, decoding 0x0b as `end` and dropping tryDepth to 0 before the tail call.
+        funcBody(
+          [[1, I32]],
+          [
+            0x23, 0x00, 0x41, 0x10, 0x6b, 0x22, 0x01, 0x24, 0x00, 0x1f, 0x7f, 0x01, 0x01, 0x00,
+            0x0b, 0x20, 0x00, 0x10, 0x00, 0x20, 0x01, 0x41, 0x10, 0x6a, 0x24, 0x00, 0x0f, 0x0b,
+          ],
+        ),
+        // func 2: try_table with catch_all (0x02, label=0) and catch_all_ref (0x03, label=0),
+        // body is `nop` (0x01) + `end` (0x0b), followed by a hoistable tail call outside try_table.
+        // Old bug consumed 0x01 as a second u32 immediate for catch_all, desyncing the body.
+        funcBody(
+          [[1, I32]],
+          [
+            0x23, 0x00, 0x41, 0x10, 0x6b, 0x22, 0x01, 0x24, 0x00, 0x1f, 0x40, 0x02, 0x02, 0x00,
+            0x03, 0x00, 0x01, 0x0b, 0x20, 0x00, 0x10, 0x00, 0x20, 0x01, 0x41, 0x10, 0x6a, 0x24,
+            0x00,
+          ],
+        ),
+        // func 3: try_table with catch (0x00, tag=0, label=0), body `nop`, then hoistable tail call.
+        funcBody(
+          [[1, I32]],
+          [
+            0x23, 0x00, 0x41, 0x10, 0x6b, 0x22, 0x01, 0x24, 0x00, 0x1f, 0x40, 0x01, 0x00, 0x00,
+            0x00, 0x01, 0x0b, 0x20, 0x00, 0x10, 0x00, 0x20, 0x01, 0x41, 0x10, 0x6a, 0x24, 0x00,
+          ],
+        ),
+        // func 4: try_table with invalid catch kind 0x04 — decoder must bail out (return null)
+        // and refuse to hoist the trailing tail call.
+        funcBody(
+          [[1, I32]],
+          [
+            0x23, 0x00, 0x41, 0x10, 0x6b, 0x22, 0x01, 0x24, 0x00, 0x1f, 0x40, 0x01, 0x04, 0x00,
+            0x01, 0x0b, 0x20, 0x00, 0x10, 0x00, 0x20, 0x01, 0x41, 0x10, 0x6a, 0x24, 0x00,
+          ],
+        ),
+      ],
+    });
+
+    const res = hoistShadowStackSp(wasm);
+    // Only func 2 (catch_all + catch_all_ref) and func 3 (catch) should hoist their outer tail calls;
+    // func 1 (tail call inside catch_ref try_table) and func 4 (invalid catch kind 0x04) must not hoist.
+    expect(res.stats.hoistedTailCalls).toBe(2);
+    expect(res.stats.rewrittenFunctions).toBe(2);
+  });
+
   it('pops tryDepth and controlStack on legacy delegate (0x18) without trailing end', () => {
     const wasm = buildModule({
       types: [funcType([I32], [I32])],
