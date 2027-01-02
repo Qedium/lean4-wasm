@@ -49,18 +49,48 @@ describe('loadAssetsEnv', () => {
         "MODELSCOPE_TOKEN='ms-token-123'",
         'AWS_PROFILE=lean-r2',
         'EMPTY_VAR=""',
+        "EMPTY_SINGLE=''",
         'lower_ignored=nope',
         'EXISTING_KEY=from-file',
+        'INTENTIONAL_EMPTY=from-file',
       ].join('\n'),
     );
-    const env = { EXISTING_KEY: 'already-set' };
+    const env: Record<string, string | undefined> = {
+      EXISTING_KEY: 'already-set',
+      INTENTIONAL_EMPTY: '',
+    };
     const loaded = loadAssetsEnv(file, env);
     expect(loaded).toBe(3);
     expect(env).toEqual({
       EXISTING_KEY: 'already-set',
+      INTENTIONAL_EMPTY: '',
       R2_ENDPOINT: 'https://example.r2.cloudflarestorage.com',
       MODELSCOPE_TOKEN: 'ms-token-123',
       AWS_PROFILE: 'lean-r2',
+    });
+  });
+
+  it('preserves unmatched and mismatched outer quotes verbatim', () => {
+    const file = join(makeTempDir(), 'assets.env');
+    writeFileSync(
+      file,
+      [
+        'LEADING_DOUBLE="foo',
+        'TRAILING_DOUBLE=foo"',
+        'MISMATCH_DQ_SQ="abc\'',
+        'MISMATCH_SQ_DQ=\'abc"',
+        'SINGLE_QUOTE_CHAR="',
+      ].join('\n'),
+    );
+    const env: Record<string, string | undefined> = {};
+    const loaded = loadAssetsEnv(file, env);
+    expect(loaded).toBe(5);
+    expect(env).toEqual({
+      LEADING_DOUBLE: '"foo',
+      TRAILING_DOUBLE: 'foo"',
+      MISMATCH_DQ_SQ: '"abc\'',
+      MISMATCH_SQ_DQ: '\'abc"',
+      SINGLE_QUOTE_CHAR: '"',
     });
   });
 });

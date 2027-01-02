@@ -7,6 +7,16 @@ export const resolveAssetsEnvFile = (
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): string => env.ASSETS_ENV_FILE ?? join(homedir(), '.config', 'lean-init', 'assets.env');
 
+const stripMatchedOuterQuotes = (rawVal: string): string => {
+  if (rawVal.length >= 2) {
+    const first = rawVal[0];
+    if ((first === '"' || first === "'") && rawVal.endsWith(first)) {
+      return rawVal.slice(1, -1);
+    }
+  }
+  return rawVal;
+};
+
 /**
  * Load KEY=VALUE entries from an `assets.env` file into `env` without
  * overriding already-defined environment variables.
@@ -25,7 +35,7 @@ export const loadAssetsEnv = (
     const key = match[1];
     const rawVal = match[2];
     if (!key || rawVal === undefined) continue;
-    const value = rawVal.replace(/^["']|["']$/g, '');
+    const value = stripMatchedOuterQuotes(rawVal);
     if (value && env[key] === undefined) {
       env[key] = value;
       loaded += 1;
