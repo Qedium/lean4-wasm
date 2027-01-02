@@ -94,6 +94,8 @@ describe('withExponentialBackoff', () => {
     expect(isS3NotFoundMessage('NoSuchKey after 500ms (512 bytes)')).toBe(true);
     expect(isS3NotFoundMessage('HTTP/1.1 503 Service Unavailable: Not Found')).toBe(false);
     expect(isS3NotFoundMessage('An error occurred (500): InternalError (Not Found)')).toBe(false);
+    expect(isS3NotFoundMessage('500 InternalError: Not Found upstream gateway')).toBe(false);
+    expect(isS3NotFoundMessage('503: Not Found')).toBe(false);
     expect(isS3NotFoundMessage('502')).toBe(false);
   });
 });
