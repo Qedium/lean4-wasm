@@ -10,9 +10,9 @@ Trae 云端容器开局会自动加载根目录 [AGENTS.md](../../AGENTS.md)，�
 2. **先查队列再认领**：用 `gh issue list` / `gh issue view` 检查目标 Issue；遇到以下情况**必须自动跳过**：
    - 带 `status:deferred` 标签；
    - 已有开放中的关联 PR；
-   - 已有其他车道正在进行的 `status:in-progress` 认领；
+   - 已有正在进行的 `status:in-progress` 认领；
    - 带 `review:deep`、`impact:tcb`、`human:architecture`、`needs-human-review` 等人工门禁标签，或需改动受防篡改保护路径且未获维护者明确授权。
-3. **认领与范围锁**：认领单子时同步打上车道标签（`lane:agent-1..4`）与 `status:in-progress`；严格遵守 **1 Issue = 1 分支 = 1 PR**，严禁直推 `main`，严禁创建根目录 `TODO.md`。
+3. **认领与范围锁**：认领单子时打上 `status:in-progress` 作为防撞车锁；严格遵守 **1 Issue = 1 分支 = 1 PR**，严禁直推 `main`，严禁创建根目录 `TODO.md`。
 
 ## 2. 3.8 GB 沙箱红线与本地轻门禁
 

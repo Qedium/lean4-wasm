@@ -10,9 +10,9 @@ Trae Cloud automatically loads root [AGENTS.md](../../AGENTS.md) at session star
 2. **Inspect and auto-skip ineligible issues**: check targets with `gh issue list` / `gh issue view` and automatically skip any issue that:
    - carries `status:deferred`;
    - already has an open PR;
-   - already has an active `status:in-progress` claim on another lane;
+   - already has an active `status:in-progress` claim;
    - carries human-gate labels (`review:deep`, `impact:tcb`, `human:architecture`, `needs-human-review`) or requires editing anti-tamper protected paths without explicit maintainer authorization.
-3. **Claim and isolate scope**: apply your lane label (`lane:agent-1..4`) and `status:in-progress` before coding. Strictly follow **1 issue = 1 branch = 1 PR**, never push directly to `main`, and never create a root `TODO.md`.
+3. **Claim and isolate scope**: apply `status:in-progress` as the active-claim lock before coding. Strictly follow **1 issue = 1 branch = 1 PR**, never push directly to `main`, and never create a root `TODO.md`.
 
 ## 2. 3.8 GB Sandbox Guardrails & Lightweight Local Gates
 
