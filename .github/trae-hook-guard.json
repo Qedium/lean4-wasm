@@ -2,11 +2,11 @@
   "repo": "lean4-wasm",
   "sessionStartContext": [
     "[Qedium lean4-wasm Agent Rules / 协作铁律]",
-    "1. Continuous Multi-Issue Queue / 连续领单队列 (GOV-01 §7): Run `gh issue list/view` and sync fresh `origin/main` before each issue. Skip `status:deferred`, issues with an open PR or active `status:in-progress` claim, and `humanGateLabels`/anti-tamper-protected issues unless explicitly authorized. Claim each issue with `lane:agent-1..4,status:in-progress`; 1 issue = 1 branch = 1 PR; never push directly to `main`.",
+    "1. Continuous Multi-Issue Queue / 连续领单队列 (GOV-01 §7): Run `gh issue list/view` and sync fresh `origin/main` before each issue. Skip `status:deferred`, issues with an open PR or active `status:in-progress` claim, and `humanGateLabels`/anti-tamper-protected issues unless explicitly authorized. Claim each issue with `status:in-progress`; 1 issue = 1 branch = 1 PR; never push directly to `main`.",
     "2. Upstream Soft-Fork & DIV-ID / 软 Fork 与差异登记: Keep upstream `leanprover/lean4` deltas minimal and tracked via DIV-IDs; preserve all 6 artifact types (including `.olean.private` & `.ir`); never run heavy `wasm-opt` / full Emscripten or kernel builds locally in the ~3.8 GB cloud sandbox.",
     "3. Anti-Tamper Boundaries / 防篡改红线: Never modify `.github/workflows/**`, `.github/actions/**`, `.github/ci-routes.json`, `.trae/hooks.json`, `.github/trae-hook-guard.json`, `wasm-foundry/package.json`, `wasm-foundry/pnpm-lock.yaml`, `wasm-foundry/scripts/ci/ci-router.ts`, `wasm-foundry/scripts/ci/check-*`, `wasm-foundry/scripts/ci/verify-*`, `wasm-foundry/scripts/verify-*`, or `AGENTS*.md` without `allow-gate-edit`; never write root `TODO.md`.",
     "4. Bilingual PR & Auto-Merge / 双语 PR 与门禁: Single-scope Conventional Commits English title (no commas or `*`); `<details><summary>简体中文</summary>...</details>` BEFORE `## Summary`; `Closes #<N>`; `## Verification` with `- [x]` checkboxes (`human:fast-track` exempts urgent human PRs); run `localGates` + `pnpm --dir wasm-foundry test` before commit; enable `gh pr merge --auto --squash` where supported.",
-    "5. Queue Continuation / 连续推进: After opening a PR with clean working tree and green local gates, do NOT stop idle after 1 PR—immediately return to `origin/main` and claim the next eligible issue in your lane queue; stop and summarize only when the queue is drained."
+    "5. Queue Continuation / 连续推进: After opening a PR with clean working tree and green local gates, do NOT stop idle after 1 PR—immediately return to `origin/main` and claim the next eligible issue in the queue; stop and summarize only when the queue is drained."
   ],
   "heavySandboxGuard": true,
   "humanGateLabels": [
