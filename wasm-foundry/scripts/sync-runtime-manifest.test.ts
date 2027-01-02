@@ -242,6 +242,41 @@ describe('sync-runtime-manifest', () => {
     );
   });
 
+  it('带前导斜杠或首尾空白的 staging 前缀在缺 ref 时同样 fail-closed 拦截静默升生产', () => {
+    const slashSource = {
+      arch: 'wasm64',
+      cacheKey: 'old-staging-slash',
+      mirror: { prefix: '///wasm-lean4-staging/exp-demo/4.36.0-old-staging-slash' },
+      assets: [
+        {
+          name: 'lean.wasm.zst',
+          key: '  /wasm-lean4-staging/exp-demo/4.36.0-old-staging-slash/lean.wasm.zst  ',
+          sha256: 'a'.repeat(64),
+          bytes: 123,
+        },
+      ],
+    };
+    expect(() => mergeRuntimeManifest(slashSource, undefined)).toThrow(/wasm-lean4-staging/);
+    expect(() => mergeRuntimeManifest(slashSource, undefined, { ref: '   ' })).toThrow(
+      /wasm-lean4-staging/,
+    );
+
+    const spaceOnlyPrefix = {
+      arch: 'wasm64',
+      cacheKey: 'old-staging-space',
+      mirror: { prefix: '  wasm-lean4-staging/exp-demo/4.36.0-old-staging-space  ' },
+      assets: [
+        {
+          name: 'lean.wasm.zst',
+          key: 'wasm-lean4/4.36.0-old-staging-space/lean.wasm.zst',
+          sha256: 'a'.repeat(64),
+          bytes: 123,
+        },
+      ],
+    };
+    expect(() => mergeRuntimeManifest(spaceOnlyPrefix, undefined)).toThrow(/wasm-lean4-staging/);
+  });
+
   it('保留扩展的资产 key 发生漂移时准确报告 changed=true、不原地篡改入参且 --check 非零退出', () => {
     const source = makeWasm64('w64-base', [
       {

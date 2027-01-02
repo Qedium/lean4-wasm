@@ -61,8 +61,7 @@ export interface MergeManifestOptions {
 }
 
 const isStagingKey = (value: unknown): boolean =>
-  typeof value === 'string' &&
-  (value === 'wasm-lean4-staging' || value.startsWith('wasm-lean4-staging/'));
+  typeof value === 'string' && /^wasm-lean4-staging(?:\/|$)/.test(value.trim().replace(/^\/+/, ''));
 
 const hasStagingManifestPaths = (manifest: RuntimeManifest | undefined): boolean => {
   if (!manifest) return false;
